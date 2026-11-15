@@ -1,11 +1,13 @@
 import { memo, useState } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { AlertTriangle, Check, ChevronRight, Copy, Square } from 'lucide-react'
+import { AlertTriangle, Check, ChevronRight, Copy, GitBranch, Square } from 'lucide-react'
 import type { Message, ToolCallView } from '@shared/types'
 import { cn } from '../../lib/utils'
 import { ToolCallCard } from './ToolCallCard'
 import { formatCost } from '../../stores/models'
+import { useApp } from '../../stores/app'
+import { useChat } from '../../stores/chat'
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false)
@@ -117,6 +119,18 @@ export function OrphanToolMessage({ m }: { m: Message }) {
   )
 }
 
+/** Bu yanıta kadar olan konuşmayı yeni bir sohbete kopyalar (onay penceresiyle) */
+function ForkHere({ m }: { m: Message }) {
+  const requestFork = useApp((s) => s.requestFork)
+  const busy = useChat((s) => !!s.streams[m.sessionId])
+  if (busy) return null
+  return (
+    <button data-testid="fork-from-message" className="ml-auto flex items-center gap-1 hover:text-fg" title="Bu yanıta kadar olan konuşmayla yeni bir dal başlat" onClick={() => requestFork(m.sessionId, m.id)}>
+      <GitBranch className="size-3" /> Buradan dallandır
+    </button>
+  )
+}
+
 export function AssistantMessage({ m, tools }: { m: Message; tools?: Record<string, ToolCallView> }) {
   const meta = m.meta
   const calls = meta?.toolCalls ?? []
@@ -149,6 +163,7 @@ export function AssistantMessage({ m, tools }: { m: Message; tools?: Record<stri
           </span>
         )}
         {meta?.costUsd !== undefined && <span title="Tahmini maliyet">{formatCost(meta.costUsd)}</span>}
+        <ForkHere m={m} />
       </div>
     </div>
   )

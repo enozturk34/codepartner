@@ -1,5 +1,8 @@
 import { useState } from 'react'
 import {
+  Archive,
+  ArchiveRestore,
+  GitBranch,
   FolderOpen,
   FolderPlus,
   MessageSquare,
@@ -21,13 +24,17 @@ import { selectActiveProject, useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
 import { cn, relativeTime } from '../../lib/utils'
 import { Button } from '../ui/button'
-import { ConfirmDialog, Input, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../ui/primitives'
+import { ConfirmDialog, Dialog, Input, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../ui/primitives'
+import { groupSessions, type SessionItem } from '@shared/session-order'
 import { Logo } from './Logo'
 
 export function Sidebar() {
   const app = useApp()
   const project = useApp(selectActiveProject)
   const pinned = app.projects.filter((p) => p.pinned)
+  const groups = groupSessions(app.sessions)
+  const [showArchive, setShowArchive] = useState(false)
+  const row = (it: SessionItem) => <SessionRow key={it.session.id} item={it} active={it.session.id === app.activeSessionId} />
 
   return (
     <aside className="flex w-[264px] shrink-0 flex-col border-r border-border bg-panel">
@@ -61,15 +68,31 @@ export function Sidebar() {
           </Section>
         )}
 
+        {project && groups.pinned.length > 0 && <Section title="Sabitlenmiş sohbetler">{groups.pinned.map(row)}</Section>}
+
         {project && (
           <Section title="Sohbetler">
-            {app.sessions.length === 0 ? (
-              <p className="px-2 py-1.5 text-xs text-subtle">Bu projede henüz sohbet yok.</p>
+            {groups.recent.length === 0 ? (
+              <p className="px-2 py-1.5 text-xs text-subtle">{app.sessions.length ? 'Diğer sohbetler sabitlenmiş veya arşivde.' : 'Bu projede henüz sohbet yok.'}</p>
             ) : (
-              app.sessions.map((s) => <SessionRow key={s.id} session={s} active={s.id === app.activeSessionId} />)
+              groups.recent.map(row)
             )}
           </Section>
         )}
+
+        {project && groups.archived.length > 0 && (
+          <div className="mb-3">
+            <button
+              data-testid="archive-toggle"
+              className="flex w-full items-center gap-1 px-2 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wider text-subtle hover:text-muted"
+              onClick={() => setShowArchive(!showArchive)}
+            >
+              <ChevronDown className={cn('size-3.5 transition-transform', !showArchive && '-rotate-90')} /> Arşiv ({groups.archived.length})
+            </button>
+            {showArchive && <div className="flex flex-col gap-px">{groups.archived.map(row)}</div>}
+          </div>
+        )}
+        <ForkDialog />
       </div>
 
       <div className="flex flex-col gap-px border-t border-border px-2 pt-2">
@@ -213,7 +236,40 @@ function ProjectRow({ project, active }: { project: Project; active: boolean }) 
   )
 }
 
-function SessionRow({ session, active }: { session: Session; active: boolean }) {
+/** Dallandırma onayı: neyin kopyalandığı ve dosyaların ortak olduğu açıkça söylenir */
+function ForkDialog() {
+  const app = useApp()
+  const req = app.pendingFork
+  const src = req ? app.sessions.find((s) => s.id === req.sessionId) : null
+  const name = src?.title ?? ''
+  return (
+    <Dialog
+      open={!!req}
+      onOpenChange={(v) => !v && void app.resolveFork(false)}
+      title="Sohbet dallandırılsın mı?"
+      description={req?.messageId ? `"${name}" sohbetinin bu mesaja kadar olan kısmı yeni bir sohbete kopyalanır.` : `"${name}" sohbetinin tüm mesajları yeni bir sohbete kopyalanır.`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => void app.resolveFork(false)}>
+            Vazgeç
+          </Button>
+          <Button variant="primary" data-testid="fork-confirm" onClick={() => void app.resolveFork(true)}>
+            <GitBranch /> Dallandır
+          </Button>
+        </>
+      }
+    >
+      <ul data-testid="fork-dialog" className="list-disc space-y-1 pl-4 text-[12.5px] text-muted">
+        <li>Mesajlar, araç çağrıları ve sonuçları, model ve izin modu kopyalanır. "İzinleri atla" modu devredilmez.</li>
+        <li>Kullanım/maliyet kayıtları, ajan kayıtları ve checkpoint&apos;ler kopyalanmaz; maliyet iki kez sayılmaz.</li>
+        <li className="text-warning">Diskteki dosyalar dallanmaz: iki sohbet aynı proje klasöründe çalışır. Daldaki ajanın dosya değişiklikleri asıl sohbeti de etkiler.</li>
+      </ul>
+    </Dialog>
+  )
+}
+
+function SessionRow({ item, active }: { item: SessionItem; active: boolean }) {
+  const { session, depth, sourceTitle } = item
   const app = useApp()
   const streaming = useChat((s) => !!s.streams[session.id])
   const [editing, setEditing] = useState(false)
@@ -244,14 +300,26 @@ function SessionRow({ session, active }: { session: Session; active: boolean }) 
 
   return (
     <div
+      data-testid="session-row"
+      data-session-id={session.id}
+      data-fork={session.forkedFromSessionId ? 'true' : 'false'}
+      data-depth={depth}
+      data-pinned={session.pinnedAt ? 'true' : 'false'}
+      data-archived={session.archivedAt ? 'true' : 'false'}
+      title={sourceTitle ? `Dal: ${sourceTitle}` : undefined}
       className={cn(
         'group flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] hover:bg-hover',
+        depth === 1 && 'ml-4',
         active ? 'bg-hover text-fg' : 'text-muted'
       )}
     >
       <button className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => app.selectSession(session.id)}>
         {streaming ? (
           <span className="cp-dot mx-[5px] size-1.5 shrink-0 rounded-full bg-accent" />
+        ) : session.forkedFromSessionId ? (
+          <GitBranch className="size-4 shrink-0" />
+        ) : session.pinnedAt ? (
+          <Pin className="size-4 shrink-0" />
         ) : (
           <MessageSquare className="size-4 shrink-0" />
         )}
@@ -260,11 +328,16 @@ function SessionRow({ session, active }: { session: Session; active: boolean }) 
       </button>
       <Menu>
         <MenuTrigger asChild>
-          <button className="hidden group-hover:block data-[state=open]:block" aria-label="Sohbet işlemleri">
+          <button className="hidden group-hover:block data-[state=open]:block" aria-label="Sohbet işlemleri" data-testid="session-menu">
             <MoreHorizontal className="size-4" />
           </button>
         </MenuTrigger>
         <MenuContent align="end">
+          {!session.archivedAt && (
+            <MenuItem onSelect={() => void app.setSessionPinned(session.id, !session.pinnedAt)}>
+              {session.pinnedAt ? <PinOff /> : <Pin />} {session.pinnedAt ? 'Sabitlemeyi kaldır' : 'Sabitle'}
+            </MenuItem>
+          )}
           <MenuItem
             onSelect={() => {
               setTitle(session.title)
@@ -273,6 +346,13 @@ function SessionRow({ session, active }: { session: Session; active: boolean }) 
           >
             <Pencil /> Yeniden adlandır
           </MenuItem>
+          <MenuItem disabled={streaming} onSelect={() => app.requestFork(session.id)}>
+            <GitBranch /> Dallandır
+          </MenuItem>
+          <MenuItem onSelect={() => void app.setSessionArchived(session.id, !session.archivedAt)}>
+            {session.archivedAt ? <ArchiveRestore /> : <Archive />} {session.archivedAt ? 'Arşivden çıkar' : 'Arşivle'}
+          </MenuItem>
+          <MenuSeparator />
           <MenuItem danger onSelect={() => setConfirm(true)}>
             <Trash2 /> Sil
           </MenuItem>

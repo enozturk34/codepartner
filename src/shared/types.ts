@@ -34,6 +34,11 @@ export interface Session {
   /** Alt ajan oturumuysa ana oturum */
   parentId: string | null
   agentRole: SubagentRole | null
+  /** Dallandırılmış oturumsa kaynak oturum ve dallandırılan mesaj (null → oturumun tamamı) */
+  forkedFromSessionId: string | null
+  forkedFromMessageId: string | null
+  pinnedAt: number | null
+  archivedAt: number | null
   createdAt: number
   updatedAt: number
 }

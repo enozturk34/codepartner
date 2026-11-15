@@ -63,6 +63,10 @@ const toSession = (r: Row): Session => ({
   permissionMode: (r.permission_mode as PermissionMode | null) ?? null,
   parentId: (r.parent_id as string | null) ?? null,
   agentRole: (r.agent_role as SubagentRole | null) ?? null,
+  forkedFromSessionId: (r.forked_from_session_id as string | null) ?? null,
+  forkedFromMessageId: (r.forked_from_message_id as string | null) ?? null,
+  pinnedAt: (r.pinned_at as number | null) ?? null,
+  archivedAt: (r.archived_at as number | null) ?? null,
   createdAt: r.created_at as number,
   updatedAt: r.updated_at as number
 })
@@ -208,6 +212,60 @@ export class SessionRepo {
 
   touch(id: string): void {
     this.db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(Date.now(), id)
+  }
+
+  setPinned(id: string, pinned: boolean): Session {
+    this.get(id)
+    this.db.prepare('UPDATE sessions SET pinned_at = ? WHERE id = ?').run(pinned ? Date.now() : null, id)
+    return this.get(id)
+  }
+
+  setArchived(id: string, archived: boolean): Session {
+    this.get(id)
+    // Arşivlenen oturum sabit kalmaz
+    this.db.prepare('UPDATE sessions SET archived_at = ?, pinned_at = CASE WHEN ? THEN NULL ELSE pinned_at END WHERE id = ?').run(archived ? Date.now() : null, archived ? 1 : 0, id)
+    return this.get(id)
+  }
+
+  /**
+   * Oturumu dallandırır: mesajlar (araç çağrıları/sonuçları dahil) `uptoMessageId`'ye kadar (null → tamamı) yeni
+   * oturuma kopyalanır; model ve izin modu devralınır. Kesim noktası araç çağrısı yapan bir asistan mesajıysa ait araç
+   * sonuçları da alınır (geçerli konuşma). Kullanım/maliyet kayıtları, ajan kayıtları, checkpoint'ler ve değişiklik
+   * günlüğü kopyalanmaz (çift sayım olmaz). Diskteki dosyalar dallanmaz: iki oturum aynı proje klasöründe çalışır.
+   */
+  fork(sourceId: string, uptoMessageId: string | null, title?: string): { session: Session; copied: number } {
+    const src = this.get(sourceId)
+    if (src.parentId) throw new Error('Alt ajan oturumu dallandırılamaz')
+    const all = (this.db.prepare('SELECT * FROM messages WHERE session_id = ? ORDER BY created_at, rowid').all(sourceId) as Row[]).map(toMessage)
+    let end = all.length - 1
+    if (uptoMessageId) {
+      end = all.findIndex((m) => m.id === uptoMessageId)
+      if (end < 0) throw new NotFoundError('Dallandırılacak mesaj bu oturumda bulunamadı')
+      const calls = new Set((all[end]!.meta?.toolCalls ?? []).map((c) => c.id))
+      while (calls.size && end + 1 < all.length && all[end + 1]!.role === 'tool' && calls.has(all[end + 1]!.meta?.toolCallId ?? '')) end++
+    }
+    const msgs = all.slice(0, end + 1)
+    const id = randomUUID()
+    const now = Date.now()
+    const name = (title ?? `${src.title} (dal)`).slice(0, 200)
+    transaction(this.db, () => {
+      this.db
+        .prepare(
+          'INSERT INTO sessions (id, project_id, title, provider_id, model_id, permission_mode, forked_from_session_id, forked_from_message_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )
+        // "İzinleri atla" (bypass) açık onayla verilir; dala devredilmez, proje varsayılanına döner
+        .run(id, src.projectId, name, src.providerId, src.modelId, src.permissionMode === 'bypass' ? null : src.permissionMode, sourceId, uptoMessageId, now, now)
+      const map = new Map<string, string>()
+      for (const m of msgs) map.set(m.id, randomUUID())
+      const ins = this.db.prepare('INSERT INTO messages (id, session_id, role, content, meta, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      for (const m of msgs) {
+        let meta = m.meta
+        // Sıkıştırma özeti kaynak oturumdaki mesaj kimliğine bağlıdır; yeni kimliğe çevrilir
+        if (meta?.summary) meta = { ...meta, summary: { ...meta.summary, upTo: map.get(meta.summary.upTo) ?? meta.summary.upTo } }
+        ins.run(map.get(m.id)!, id, m.role, m.content, meta ? JSON.stringify(meta) : null, m.createdAt)
+      }
+    })
+    return { session: this.get(id), copied: msgs.length }
   }
 
   remove(id: string): void {

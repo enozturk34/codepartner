@@ -118,6 +118,13 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     if (agent.isBusy(id)) throw new Error('Ajan çalışırken oturum silinemez; önce durdurun.')
     repos.sessions.remove(id)
   })
+  router.handle('sessions:fork', S['sessions:fork'], ({ id, messageId }) => {
+    // Ajan çalışırken yarım kalmış adım kopyalanmasın
+    if (agent.isBusy(id)) throw new Error('Ajan çalışırken oturum dallandırılamaz; görev bitince veya durdurunca deneyin.')
+    return repos.sessions.fork(id, messageId ?? null)
+  })
+  router.handle('sessions:setPinned', S['sessions:setPinned'], ({ id, pinned }) => repos.sessions.setPinned(id, pinned))
+  router.handle('sessions:setArchived', S['sessions:setArchived'], ({ id, archived }) => repos.sessions.setArchived(id, archived))
   router.handle('messages:list', S['messages:list'], ({ sessionId }) => repos.messages.list(sessionId))
 
   // ---------- Sağlayıcılar ----------

@@ -332,5 +332,13 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX idx_usage_session ON usage_records(session_id, requested_at);
   CREATE INDEX idx_usage_agent ON usage_records(agent_id);
   CREATE INDEX idx_usage_time ON usage_records(requested_at);
+  `,
+  // 10 — Oturum dallandırma (kaynak oturum/mesaj), sabitleme ve arşiv (0.2.1)
+  `
+  ALTER TABLE sessions ADD COLUMN forked_from_session_id TEXT;
+  ALTER TABLE sessions ADD COLUMN forked_from_message_id TEXT;
+  ALTER TABLE sessions ADD COLUMN pinned_at INTEGER;
+  ALTER TABLE sessions ADD COLUMN archived_at INTEGER;
+  CREATE INDEX idx_sessions_forked ON sessions(forked_from_session_id);
   `
 ]

@@ -80,6 +80,9 @@ export interface InvokeMap {
   /** Bulut modeline geçiş `cloudAck: true` gerektirir (veri gizliliği onayı) */
   'sessions:setModel': { in: { id: string; model: ModelRef; cloudAck?: boolean }; out: Session }
   'sessions:delete': { in: { id: string }; out: void }
+  'sessions:fork': { in: { id: string; messageId?: string | null }; out: { session: Session; copied: number } }
+  'sessions:setPinned': { in: { id: string; pinned: boolean }; out: Session }
+  'sessions:setArchived': { in: { id: string; archived: boolean }; out: Session }
   'messages:list': { in: { sessionId: string }; out: Message[] }
 
   'providers:status': { in: { refresh?: boolean }; out: ProviderStatus[] }
@@ -279,6 +282,9 @@ export const INVOKE_CHANNELS = [
   'sessions:rename',
   'sessions:setModel',
   'sessions:delete',
+  'sessions:fork',
+  'sessions:setPinned',
+  'sessions:setArchived',
   'messages:list',
   'providers:status',
   'providers:test',

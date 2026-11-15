@@ -636,6 +636,72 @@ try {
     await page.getByRole('button', { name: 'Sohbete dön' }).click()
   })
 
+  await step('Oturum dallandırma (0.2.1): mesajdan dal, uyarılı onay, kaynağın altında; sabitle, arşivle, arşivden çıkar, sil', async () => {
+    const src = page.locator('[data-testid="session-row"][data-fork="false"]').filter({ hasText: 'Merhaba' }).first()
+    await src.locator('button').first().click()
+    const srcId = (await src.getAttribute('data-session-id'))!
+    const srcCount = await page.evaluate(async (id) => {
+      const r = await window.codepartner.invoke('messages:list', { sessionId: id })
+      return r.ok ? r.data.length : -1
+    }, srcId)
+    const btn = page.getByTestId('fork-from-message').first()
+    await btn.waitFor({ state: 'attached', timeout: 10000 })
+    await btn.hover({ force: true })
+    await btn.click({ force: true })
+    await page.getByTestId('fork-dialog').waitFor()
+    assert.match(await page.getByTestId('fork-dialog').innerText(), /kopyalanmaz[\s\S]*Diskteki dosyalar dallanmaz/)
+    await page.getByTestId('fork-confirm').click()
+    const fork = page.locator('[data-testid="session-row"][data-fork="true"]').first()
+    await fork.waitFor({ timeout: 10000 })
+    assert.equal(await fork.getAttribute('data-depth'), '1')
+    assert.match(await fork.innerText(), /\(dal\)/)
+    const forkId = (await fork.getAttribute('data-session-id'))!
+    const forkInfo = await page.evaluate(async ([fid, sid]) => {
+      const m = await window.codepartner.invoke('messages:list', { sessionId: fid })
+      const p = await window.codepartner.invoke('projects:list')
+      const l = p.ok ? await window.codepartner.invoke('sessions:list', { projectId: p.data[0]!.id }) : null
+      const f = l && l.ok ? l.data.find((x) => x.id === fid) : null
+      return { count: m.ok ? m.data.length : -1, from: f?.forkedFromSessionId ?? null, src: sid }
+    }, [forkId, srcId] as const)
+    assert.ok(forkInfo.count > 0 && forkInfo.count < srcCount, `dal mesaj sayısı ${forkInfo.count}, kaynak ${srcCount}`)
+    assert.equal(forkInfo.from, srcId)
+    await page.screenshot({ path: path.join(shots, '27-fork.png') })
+    // Sabitle → "Sabitlenmiş sohbetler"
+    await fork.hover()
+    await fork.getByTestId('session-menu').click()
+    await page.getByRole('menuitem', { name: 'Sabitle' }).click()
+    await page.locator(`[data-testid="session-row"][data-session-id="${forkId}"][data-pinned="true"]`).waitFor()
+    await page.getByText('Sabitlenmiş sohbetler').waitFor()
+    // Arşivle → listeden kalkar, Arşiv bölümünde görünür
+    const pinnedRow = page.locator(`[data-testid="session-row"][data-session-id="${forkId}"]`)
+    await pinnedRow.hover()
+    await pinnedRow.getByTestId('session-menu').click()
+    await page.getByRole('menuitem', { name: 'Arşivle' }).click()
+    await page.getByTestId('archive-toggle').waitFor()
+    assert.equal(await pinnedRow.count(), 0)
+    await page.getByTestId('archive-toggle').click()
+    const archived = page.locator(`[data-testid="session-row"][data-session-id="${forkId}"][data-archived="true"][data-pinned="false"]`)
+    await archived.waitFor()
+    await archived.hover()
+    await archived.getByTestId('session-menu').click()
+    await page.getByRole('menuitem', { name: 'Arşivden çıkar' }).click()
+    const back = page.locator(`[data-testid="session-row"][data-session-id="${forkId}"][data-archived="false"]`)
+    await back.waitFor()
+    assert.equal(await back.getAttribute('data-depth'), '1')
+    // Dal silinir; kaynak etkilenmez
+    await back.hover()
+    await back.getByTestId('session-menu').click()
+    await page.getByRole('menuitem', { name: 'Sil' }).click()
+    await page.getByRole('button', { name: 'Sil', exact: true }).click()
+    await back.waitFor({ state: 'detached' })
+    const after = await page.evaluate(async (id) => {
+      const r = await window.codepartner.invoke('messages:list', { sessionId: id })
+      return r.ok ? r.data.length : -1
+    }, srcId)
+    assert.equal(after, srcCount)
+    await src.locator('button').first().click()
+  })
+
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
     const rows = page.locator('.xterm-rows')

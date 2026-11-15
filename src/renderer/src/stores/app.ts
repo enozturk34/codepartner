@@ -70,6 +70,12 @@ interface AppState {
   selectSession(id: string | null): void
   renameSession(id: string, title: string): Promise<void>
   deleteSession(id: string): Promise<void>
+  /** Dallandırma onay penceresini açar (messageId yoksa oturumun tamamı) */
+  requestFork(sessionId: string, messageId?: string | null): void
+  pendingFork: { sessionId: string; messageId: string | null } | null
+  resolveFork(confirm: boolean): Promise<void>
+  setSessionPinned(id: string, pinned: boolean): Promise<void>
+  setSessionArchived(id: string, archived: boolean): Promise<void>
   setSessionModel(ref: ModelRef, cloudAck?: boolean): Promise<void>
   /** Model seçimi: bulut geçişinde önce onay diyaloğu gösterir */
   requestModel(ref: ModelRef): void
@@ -98,6 +104,7 @@ export const useApp = create<AppState>((set, get) => ({
   settingsSection: 'general',
   terminalOpen: false,
   pendingCloudModel: null,
+  pendingFork: null,
 
   async init() {
     try {
@@ -221,6 +228,39 @@ export const useApp = create<AppState>((set, get) => ({
   async renameSession(id, title) {
     try {
       get().patchSession(await call('sessions:rename', { id, title }))
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  requestFork(sessionId, messageId = null) {
+    set({ pendingFork: { sessionId, messageId } })
+  },
+
+  async resolveFork(confirm) {
+    const req = get().pendingFork
+    set({ pendingFork: null })
+    if (!confirm || !req) return
+    try {
+      const r = await call('sessions:fork', { id: req.sessionId, messageId: req.messageId })
+      set((st) => ({ sessions: [r.session, ...st.sessions], activeSessionId: r.session.id, view: 'chat' }))
+      toast.success(`Dal oluşturuldu (${r.copied} mesaj kopyalandı).`)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async setSessionPinned(id, pinned) {
+    try {
+      get().patchSession(await call('sessions:setPinned', { id, pinned }))
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async setSessionArchived(id, archived) {
+    try {
+      get().patchSession(await call('sessions:setArchived', { id, archived }))
     } catch (err) {
       toast.error(errorMessage(err))
     }
