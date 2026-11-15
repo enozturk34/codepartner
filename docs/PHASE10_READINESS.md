@@ -9,9 +9,9 @@ Tarih: 2026-11-15 · Kapsam: yalnızca inceleme. Kod, ortam, model ve ayarlarda 
 | Kontrol | Sonuç |
 |---|---|
 | Dal | `main` (tek dal, ayrı çalışma kopyası yok) |
-| Son commit (bu raporun öncesi) | `4623584` 9.7 raporu: gerçek Claude Code görevi abonelik moduyla PASS |
+| Son commit (bu raporun öncesi) | `d8baf02` Hesap kullanımı paneli; birleşik panoda abonelik kutusu ayara göre |
 | Aşama 9.x commit'leri | 9.0 `1c2dede` → 9.6 `bde4f67`, rapor `9573967`, 9.7a `631d66f`, 9.7b `9c0ae3f`, 9.7c `06fc094`, sonraki düzeltmeler `75792dd`, `3aff4ea`, `c332450`, `260f2e3`, `8bc0039`, `4623584` |
-| Commit'lenmemiş değişiklikler | **Var, başka bir oturuma ait:** hesap kullanım alanı ve abonelik kutusu düzeltmesi sürüyor. Değişen 9 dosya: `src/main/agent/runtime.ts`, `src/main/ipc/register.ts`, `src/main/ipc/schemas.ts`, `src/main/providers/claude-agent.ts`, `src/main/providers/openrouter.ts`, `src/renderer/src/components/agents/AgentsView.tsx`, `UnifiedCost.tsx`, `src/shared/agent-types.ts`, `src/shared/ipc.ts`. Yeni 2 dosya: `src/main/usage/accounts.ts`, `src/renderer/src/components/agents/AccountUsage.tsx`. Bu commit onlara dokunmaz; yalnızca `docs/` altındaki 4 belgeyi içerir |
+| Commit'lenmemiş değişiklikler | Yok. Denetim sırasında başka bir oturumun sürdürdüğü hesap kullanım paneli ve abonelik kutusu düzeltmesi `d8baf02` ile commit'lendi; Aşama 10.0 commit'i yalnızca `docs/` altındaki 4 belgeyi içerir |
 | Depo olayı (9.7 raporundan) | `.git/refs/heads/main` sıfır baytla dolmuştu, reflog'dan onarıldı, `git fsck` temiz. Sağlıklı bir yedek alışkanlığı önerilir |
 
 ## 2. Başarısız ve test edilmemiş kabul kriterleri
