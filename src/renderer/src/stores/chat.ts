@@ -1,6 +1,6 @@
 import { create } from 'zustand'
-import type { AgentRunState, ApprovalDecision, ChatStreamEvent, FileChange, Message, PlanStep, ToolCallView } from '@shared/types'
-import { call, errorMessage, subscribe } from '../lib/api'
+import type { AgentRunState, ApprovalDecision, ChatStreamEvent, Checkpoint, FileChange, Message, PlanStep, ToolCallView } from '@shared/types'
+import { ApiError, call, errorMessage, subscribe } from '../lib/api'
 import { toast } from './toast'
 import { useApp } from './app'
 
@@ -20,7 +20,14 @@ interface ChatState {
   tools: Record<string, Record<string, ToolCallView>>
   plans: Record<string, PlanStep[]>
   changes: Record<string, FileChange[]>
+  checkpoints: Record<string, Checkpoint[]>
   load(sessionId: string): Promise<void>
+  loadCheckpoints(projectId: string): Promise<void>
+  createCheckpoint(projectId: string): Promise<void>
+  restoreCheckpoint(projectId: string, id: string): Promise<void>
+  /** Geri alır; çakışma olursa `onConflict` çağrılır (kullanıcı zorla geri almayı seçebilir) */
+  revert(sessionId: string, changeId: string, force?: boolean): Promise<'ok' | 'conflict' | 'error'>
+  revertAll(sessionId: string): Promise<void>
   refreshChanges(sessionId: string): Promise<void>
   send(sessionId: string, content: string): Promise<boolean>
   cancel(sessionId: string): Promise<void>
@@ -36,6 +43,60 @@ export const useChat = create<ChatState>((set, get) => ({
   tools: {},
   plans: {},
   changes: {},
+  checkpoints: {},
+
+  async loadCheckpoints(projectId) {
+    try {
+      const list = await call('checkpoints:list', { projectId })
+      set((s) => ({ checkpoints: { ...s.checkpoints, [projectId]: list } }))
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async createCheckpoint(projectId) {
+    try {
+      await call('checkpoints:create', { projectId })
+      toast.success('Checkpoint oluşturuldu.')
+      await get().loadCheckpoints(projectId)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async restoreCheckpoint(projectId, id) {
+    try {
+      const r = await call('checkpoints:restore', { id })
+      toast.success(r.safety ? 'Geri yüklendi. Önceki durum için de bir checkpoint alındı.' : 'Geri yüklendi.')
+      await get().loadCheckpoints(projectId)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async revert(sessionId, changeId, force) {
+    try {
+      await call('files:revert', { id: changeId, force })
+      await get().refreshChanges(sessionId)
+      toast.success('Değişiklik geri alındı.')
+      return 'ok'
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'CONFLICT') return 'conflict'
+      toast.error(errorMessage(err))
+      return 'error'
+    }
+  },
+
+  async revertAll(sessionId) {
+    try {
+      const r = await call('files:revertSession', { sessionId })
+      await get().refreshChanges(sessionId)
+      if (r.skipped.length) toast.error(`${r.reverted} değişiklik geri alındı; ${r.skipped.length} tanesi atlandı: ${r.skipped.map((s) => `${s.path} (${s.reason})`).join('; ')}`)
+      else toast.success(`${r.reverted} değişiklik geri alındı.`)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
 
   async load(sessionId) {
     try {
@@ -143,6 +204,11 @@ export const useChat = create<ChatState>((set, get) => ({
         break
       case 'plan':
         set((s) => ({ plans: { ...s.plans, [sid]: ev.steps } }))
+        break
+      case 'checkpoint':
+        set((s) => ({
+          checkpoints: { ...s.checkpoints, [ev.checkpoint.projectId]: [ev.checkpoint, ...(s.checkpoints[ev.checkpoint.projectId] ?? [])] }
+        }))
         break
       case 'state':
         patchStream({ state: ev.state, step: ev.step, maxSteps: ev.maxSteps })

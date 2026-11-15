@@ -1,9 +1,39 @@
 import { randomUUID } from 'node:crypto'
 import { diffLines } from 'diff'
-import type { FileChange, FileChangeDetail, Message, MessageMeta, MessageRole, Project, Session, ToolStatus } from '@shared/types'
+import type {
+  Checkpoint,
+  FileChange,
+  FileChangeDetail,
+  Message,
+  MessageMeta,
+  MessageRole,
+  PermissionHistoryItem,
+  PermissionMode,
+  PermissionRule,
+  Project,
+  ProjectSettings,
+  Session,
+  ToolStatus
+} from '@shared/types'
 import { transaction, type Db } from './db'
 
 type Row = Record<string, unknown>
+
+export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = { defaultMode: null, autoCheckpoint: true, deniedPaths: [] }
+
+function parseProjectSettings(raw: unknown): ProjectSettings {
+  if (typeof raw !== 'string') return { ...DEFAULT_PROJECT_SETTINGS }
+  try {
+    const v = JSON.parse(raw) as Partial<ProjectSettings>
+    return {
+      defaultMode: v.defaultMode === 'ask' || v.defaultMode === 'auto' || v.defaultMode === 'bypass' ? v.defaultMode : null,
+      autoCheckpoint: typeof v.autoCheckpoint === 'boolean' ? v.autoCheckpoint : true,
+      deniedPaths: Array.isArray(v.deniedPaths) ? v.deniedPaths.filter((x): x is string => typeof x === 'string') : []
+    }
+  } catch {
+    return { ...DEFAULT_PROJECT_SETTINGS }
+  }
+}
 
 const toProject = (r: Row): Project => ({
   id: r.id as string,
@@ -11,7 +41,8 @@ const toProject = (r: Row): Project => ({
   path: r.path as string,
   pinned: r.pinned === 1,
   createdAt: r.created_at as number,
-  lastOpenedAt: r.last_opened_at as number
+  lastOpenedAt: r.last_opened_at as number,
+  settings: parseProjectSettings(r.settings)
 })
 
 const toSession = (r: Row): Session => ({
@@ -20,6 +51,7 @@ const toSession = (r: Row): Session => ({
   title: r.title as string,
   providerId: (r.provider_id as string | null) ?? null,
   modelId: (r.model_id as string | null) ?? null,
+  permissionMode: (r.permission_mode as PermissionMode | null) ?? null,
   createdAt: r.created_at as number,
   updatedAt: r.updated_at as number
 })
@@ -87,6 +119,12 @@ export class ProjectRepo {
     return this.get(id)
   }
 
+  updateSettings(id: string, settings: ProjectSettings): Project {
+    this.get(id)
+    this.db.prepare('UPDATE projects SET settings = ? WHERE id = ?').run(JSON.stringify(settings), id)
+    return this.get(id)
+  }
+
   setPinned(id: string, pinned: boolean): Project {
     this.get(id)
     this.db.prepare('UPDATE projects SET pinned = ? WHERE id = ?').run(pinned ? 1 : 0, id)
@@ -135,6 +173,12 @@ export class SessionRepo {
     this.db
       .prepare('UPDATE sessions SET provider_id = ?, model_id = ?, updated_at = ? WHERE id = ?')
       .run(providerId, modelId, Date.now(), id)
+    return this.get(id)
+  }
+
+  setMode(id: string, mode: PermissionMode | null): Session {
+    this.get(id)
+    this.db.prepare('UPDATE sessions SET permission_mode = ? WHERE id = ?').run(mode, id)
     return this.get(id)
   }
 
@@ -250,8 +294,8 @@ export class ToolCallRepo {
 }
 
 // ---------- Dosya değişiklik günlüğü ----------
-/** Bu boyutun üzerindeki içerikler günlüğe yazılmaz (yalnızca kayıt tutulur) */
-export const MAX_LOGGED_TEXT = 2 * 1024 * 1024
+/** Bu boyutun üzerindeki içerikler günlüğe yazılmaz (araçların okuma sınırıyla aynı) */
+export const MAX_LOGGED_TEXT = 5 * 1024 * 1024
 
 function countLines(before: string | null, after: string | null): { additions: number; deletions: number } {
   if (before === null && after === null) return { additions: 0, deletions: 0 }
@@ -275,7 +319,10 @@ const toFileChange = (r: Row): FileChange => ({
   op: r.op as FileChange['op'],
   createdAt: r.created_at as number,
   additions: (r.additions as number) ?? 0,
-  deletions: (r.deletions as number) ?? 0
+  deletions: (r.deletions as number) ?? 0,
+  revertedAt: (r.reverted_at as number | null) ?? null,
+  revertible:
+    r.op === 'rename' || r.op === 'create' ? true : r.before_text !== null || (typeof r.before_blob === 'string' && r.before_blob.length > 0)
 })
 
 export class FileChangeRepo {
@@ -291,14 +338,28 @@ export class FileChangeRepo {
     op: FileChange['op']
     before: string | null
     after: string | null
+    /** İkili dosyalar için yedek dosyanın yolu */
+    beforeBlob?: string | null
   }): FileChange {
     const id = randomUUID()
     const fit = (t: string | null): string | null => (t !== null && t.length > MAX_LOGGED_TEXT ? null : t)
     this.db
       .prepare(
-        'INSERT INTO file_changes (id, session_id, tool_call_id, project_id, path, new_path, op, before_text, after_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO file_changes (id, session_id, tool_call_id, project_id, path, new_path, op, before_text, after_text, before_blob, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       )
-      .run(id, c.sessionId, c.toolCallId, c.projectId, c.path, c.newPath ?? null, c.op, fit(c.before), fit(c.after), Date.now())
+      .run(id, c.sessionId, c.toolCallId, c.projectId, c.path, c.newPath ?? null, c.op, fit(c.before), fit(c.after), c.beforeBlob ?? null, Date.now())
+    return this.get(id)
+  }
+
+  /** Geri alma için ham kayıt (yedek yolu dahil) */
+  raw(id: string): FileChangeDetail & { beforeBlob: string | null } {
+    const d = this.detail(id)
+    const r = this.db.prepare('SELECT before_blob FROM file_changes WHERE id = ?').get(id) as { before_blob: string | null }
+    return { ...d, beforeBlob: r.before_blob }
+  }
+
+  markReverted(id: string): FileChange {
+    this.db.prepare('UPDATE file_changes SET reverted_at = ? WHERE id = ?').run(Date.now(), id)
     return this.get(id)
   }
 
@@ -331,6 +392,115 @@ export class FileChangeRepo {
   }
 }
 
+// ---------- İzin kuralları ----------
+const toRule = (r: Row): PermissionRule => ({
+  id: r.id as string,
+  scope: r.scope as PermissionRule['scope'],
+  scopeId: (r.scope_id as string | null) ?? null,
+  tool: r.tool as string,
+  pattern: (r.pattern as string | null) ?? null,
+  effect: r.effect as PermissionRule['effect'],
+  createdAt: r.created_at as number
+})
+
+export class PermissionRuleRepo {
+  constructor(private readonly db: Db) {}
+
+  add(r: Omit<PermissionRule, 'id' | 'createdAt'>): PermissionRule {
+    // Aynı kural varsa yenisini ekleme
+    const dup = this.db
+      .prepare('SELECT * FROM permission_rules WHERE scope = ? AND scope_id IS ? AND tool = ? AND pattern IS ? AND effect = ?')
+      .get(r.scope, r.scopeId, r.tool, r.pattern, r.effect) as Row | undefined
+    if (dup) return toRule(dup)
+    const id = randomUUID()
+    this.db
+      .prepare('INSERT INTO permission_rules (id, scope, scope_id, tool, pattern, effect, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(id, r.scope, r.scopeId, r.tool, r.pattern, r.effect, Date.now())
+    return toRule(this.db.prepare('SELECT * FROM permission_rules WHERE id = ?').get(id) as Row)
+  }
+
+  remove(id: string): void {
+    this.db.prepare('DELETE FROM permission_rules WHERE id = ?').run(id)
+  }
+
+  /** Bir oturum için geçerli kurallar: genel + proje + oturum */
+  applicable(projectId: string | null, sessionId: string | null): PermissionRule[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM permission_rules WHERE scope = 'global'
+           OR (scope = 'project' AND scope_id = ?) OR (scope = 'session' AND scope_id = ?) ORDER BY created_at`
+        )
+        .all(projectId, sessionId) as Row[]
+    ).map(toRule)
+  }
+
+  list(): PermissionRule[] {
+    return (this.db.prepare('SELECT * FROM permission_rules ORDER BY scope, created_at').all() as Row[]).map(toRule)
+  }
+
+  clear(): void {
+    this.db.exec('DELETE FROM permission_rules')
+  }
+}
+
+// ---------- Checkpoint'ler ----------
+const toCheckpoint = (r: Row): Checkpoint => ({
+  id: r.id as string,
+  projectId: r.project_id as string,
+  sessionId: (r.session_id as string | null) ?? null,
+  kind: 'git',
+  ref: r.ref as string,
+  label: r.label as string,
+  createdAt: r.created_at as number
+})
+
+export class CheckpointRepo {
+  constructor(private readonly db: Db) {}
+
+  add(c: { id?: string; projectId: string; sessionId: string | null; ref: string; label: string }): Checkpoint {
+    const id = c.id ?? randomUUID()
+    this.db
+      .prepare("INSERT INTO checkpoints (id, project_id, session_id, kind, ref, label, created_at) VALUES (?, ?, ?, 'git', ?, ?, ?)")
+      .run(id, c.projectId, c.sessionId, c.ref, c.label, Date.now())
+    return this.get(id)
+  }
+
+  get(id: string): Checkpoint {
+    const r = this.db.prepare('SELECT * FROM checkpoints WHERE id = ?').get(id) as Row | undefined
+    if (!r) throw new NotFoundError('Checkpoint bulunamadı')
+    return toCheckpoint(r)
+  }
+
+  listByProject(projectId: string, limit = 100): Checkpoint[] {
+    return (this.db.prepare('SELECT * FROM checkpoints WHERE project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(projectId, limit) as Row[]).map(
+      toCheckpoint
+    )
+  }
+}
+
+export function permissionHistory(db: Db, limit: number): PermissionHistoryItem[] {
+  return (
+    db
+      .prepare(
+        `SELECT t.id, t.tool, t.args, t.status, t.decision, t.created_at, s.title AS session_title, COALESCE(p.name, '') AS project_name
+         FROM tool_calls t JOIN sessions s ON s.id = t.session_id LEFT JOIN projects p ON p.id = s.project_id
+         WHERE t.decision IS NOT NULL OR t.status = 'denied'
+         ORDER BY t.created_at DESC LIMIT ?`
+      )
+      .all(limit) as Row[]
+  ).map((r) => ({
+    id: r.id as string,
+    tool: r.tool as string,
+    args: r.args as string,
+    status: r.status as ToolStatus,
+    decision: (r.decision as string | null) ?? null,
+    createdAt: r.created_at as number,
+    sessionTitle: r.session_title as string,
+    projectName: r.project_name as string
+  }))
+}
+
 export interface Repos {
   projects: ProjectRepo
   sessions: SessionRepo
@@ -338,6 +508,9 @@ export interface Repos {
   kv: KeyValueRepo
   toolCalls: ToolCallRepo
   fileChanges: FileChangeRepo
+  rules: PermissionRuleRepo
+  checkpoints: CheckpointRepo
+  history(limit: number): PermissionHistoryItem[]
 }
 
 export function createRepos(db: Db): Repos {
@@ -347,6 +520,9 @@ export function createRepos(db: Db): Repos {
     messages: new MessageRepo(db),
     kv: new KeyValueRepo(db),
     toolCalls: new ToolCallRepo(db),
-    fileChanges: new FileChangeRepo(db)
+    fileChanges: new FileChangeRepo(db),
+    rules: new PermissionRuleRepo(db),
+    checkpoints: new CheckpointRepo(db),
+    history: (limit) => permissionHistory(db, limit)
   }
 }

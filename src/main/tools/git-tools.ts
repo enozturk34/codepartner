@@ -7,7 +7,8 @@ import { defineTool, ToolError, type ToolDefinition } from './types'
 
 const MAX = 30_000
 
-export function git(cwd: string, args: string[], signal?: AbortSignal): Promise<{ code: number; out: string }> {
+/** `out` = stdout + stderr (insan için); `stdout` = yalnızca standart çıktı (ayrıştırma için) */
+export function git(cwd: string, args: string[], signal?: AbortSignal): Promise<{ code: number; out: string; stdout: string }> {
   return new Promise((resolve, reject) => {
     execFile(
       'git',
@@ -18,7 +19,7 @@ export function git(cwd: string, args: string[], signal?: AbortSignal): Promise<
         if (err && (err as { name?: string }).name === 'AbortError') return reject(err)
         const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? ((err as { code: number }).code) : 1) : 0
         const out = `${stdout}${stderr ? (stdout ? '\n' : '') + stderr : ''}`
-        resolve({ code, out: out.length > MAX ? out.slice(0, MAX) + '\n… (kısaltıldı)' : out })
+        resolve({ code, out: out.length > MAX ? out.slice(0, MAX) + '\n… (kısaltıldı)' : out, stdout })
       }
     )
   })
@@ -30,9 +31,8 @@ async function run(root: string, args: string[], signal: AbortSignal): Promise<{
 }
 
 const pathList = z.array(z.string().min(1).max(1000)).min(1).max(500)
-const checkPaths = (root: string, paths: string[]): void => {
-  for (const p of paths) if (p !== '.') resolveWithinRoot(root, p, { allowSensitive: true })
-}
+const checkPaths = (root: string, paths: string[]): string[] =>
+  paths.map((p) => (p === '.' ? root : resolveWithinRoot(root, p, { allowSensitive: true })))
 // Seçenek enjeksiyonunu önlemek için '-' ile başlayan değerler reddedilir.
 const safeRef = z.string().min(1).max(250).regex(/^[^-\s][^\s~^:?*[\\]*$/, 'Geçersiz dal/ref adı')
 
@@ -98,8 +98,7 @@ export const GIT_TOOLS: ToolDefinition[] = [
     category: 'git',
     schema: z.object({ paths: pathList }),
     risk: (a, c) => {
-      checkPaths(c.projectRoot, a.paths)
-      return write
+      return { ...write, paths: checkPaths(c.projectRoot, a.paths) }
     },
     summarize: (a) => `git add ${a.paths.join(' ')}`,
     execute: (a, ctx) => run(ctx.projectRoot, ['add', '--', ...a.paths], ctx.signal)
@@ -119,8 +118,8 @@ export const GIT_TOOLS: ToolDefinition[] = [
     category: 'git',
     schema: z.object({ paths: pathList, staged: z.boolean().default(false) }),
     risk: (a, c) => {
-      checkPaths(c.projectRoot, a.paths)
-      return a.staged ? write : { kind: 'delete', scope: 'project' }
+      const paths = checkPaths(c.projectRoot, a.paths)
+      return a.staged ? { ...write, paths } : { kind: 'delete', scope: 'project', paths }
     },
     summarize: (a) => `git restore ${a.staged ? '--staged ' : ''}${a.paths.join(' ')}`,
     execute: (a, ctx) => run(ctx.projectRoot, ['restore', ...(a.staged ? ['--staged'] : []), '--', ...a.paths], ctx.signal)

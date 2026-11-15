@@ -1,7 +1,8 @@
 import { create } from 'zustand'
-import type { AppInfo, AppSettings, ModelRef, Project, Session } from '@shared/types'
+import type { AppInfo, AppSettings, ModelRef, PermissionMode, Project, ProjectSettings, Session } from '@shared/types'
 import type { DeepPartial } from '@shared/ipc'
 import { call, errorMessage } from '../lib/api'
+import { MODE_LABEL } from '../lib/permissions'
 import { toast } from './toast'
 
 export type SettingsSection =
@@ -10,6 +11,8 @@ export type SettingsSection =
   | 'providers'
   | 'models'
   | 'agent'
+  | 'permissions'
+  | 'project'
   | 'terminal'
   | 'shortcuts'
 
@@ -57,6 +60,10 @@ interface AppState {
   renameSession(id: string, title: string): Promise<void>
   deleteSession(id: string): Promise<void>
   setSessionModel(ref: ModelRef): Promise<void>
+  setSessionMode(mode: PermissionMode | null, acknowledged?: boolean): Promise<void>
+  setDefaultMode(mode: PermissionMode, acknowledged?: boolean): Promise<void>
+  updateProjectSettings(patch: Partial<ProjectSettings>, acknowledged?: boolean): Promise<void>
+  setSettings(s: AppSettings): void
   patchSession(s: Session): void
   openSettings(section?: SettingsSection): void
   closeSettings(): void
@@ -227,6 +234,40 @@ export const useApp = create<AppState>((set, get) => ({
     } catch (err) {
       toast.error(errorMessage(err))
     }
+  },
+
+  async setSessionMode(mode, acknowledged) {
+    const id = get().activeSessionId
+    if (!id) return
+    try {
+      get().patchSession(await call('sessions:setMode', { id, mode, acknowledged }))
+      toast.info(mode ? `Bu oturumun izin modu: ${MODE_LABEL[mode]}` : 'Oturum varsayılan izin modunu kullanıyor.')
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async setDefaultMode(mode, acknowledged) {
+    try {
+      set({ settings: await call('permissions:setDefaultMode', { mode, acknowledged }) })
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async updateProjectSettings(patch, acknowledged) {
+    const id = get().activeProjectId
+    if (!id) return
+    try {
+      const p = await call('projects:updateSettings', { id, patch, acknowledged })
+      set((st) => ({ projects: st.projects.map((x) => (x.id === id ? p : x)) }))
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  setSettings(s) {
+    set({ settings: s })
   },
 
   patchSession(s) {

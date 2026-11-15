@@ -8,7 +8,7 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 | 1 | Electron/React/TS altyapısı, güvenli IPC, SQLite, sidebar, sohbet, composer, model seçici, ayarlar, terminal paneli | 1, 14, (12 terminal düzeyinde) | ✅ (38 birim + 8 adımlı e2e) |
 | 2 | Ollama + LM Studio: algılama, model listesi, streaming sohbet, model değiştirme, model indirme/silme | 2 | 🟡 algılama/liste/streaming/model değiştirme hazır (sahte sunucuyla test edildi); model indirme/silme ve gerçek Gemma 4 testi kaldı |
 | 3 | Tool registry, dosya + terminal + Git araçları, Agent Runtime, Monaco + diff | 3, 4, 5, 6, 8, 9 | ✅ (sahte model sunucusuyla; 95 birim + 12 adımlı e2e) |
-| 4 | Permission Engine (Ask/Auto/Bypass), yedek/işlem günlüğü, geri alma, Git checkpoint | 7, 15 | ⬜ |
+| 4 | Permission Engine (Ask/Auto/Bypass), yedek/işlem günlüğü, geri alma, Git checkpoint | 7, 15 | ✅ (122 birim + 17 adımlı e2e) |
 | 5 | OpenRouter (katalog, fiyat, ücretsiz filtre, `openrouter/free`), özel sağlayıcı, safeStorage | 10, 11 | ⬜ |
 | 6 | Playwright tarayıcı araçları, Windows UI Automation, ekran görüntüsü + vision | 13 | ⬜ |
 | 7 | Multi-agent, proje hafızası, context compression, MCP | — | ⬜ |
@@ -40,16 +40,26 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - Değişiklik günlüğü (`file_changes`, önce/sonra içerik) ve denetim kaydı (`tool_calls`).
 - Arayüz: araç kartları + satır içi onay, diff, sağ panel (plan / değişiklikler / araçlar), Monaco editör ve diff editörü, Agent ayarları.
 
+## Aşama 4'te yapılanlar
+- `PermissionEngine`: Onay iste / Otomatik / İzinleri atla modları; sıra: korunan işlem → yasaklı dizin/yol → kurallar (deny > ask > allow) → mod matrisi.
+- Mod önceliği: oturum → proje → genel varsayılan; mod her araç çağrısında yeniden okunur (görev sırasında değiştirilebilir).
+- Bypass için arka uçta açık onay zorunlu (`acknowledged`), arayüzde ne yetki verildiğini ve neyin engelli kaldığını gösteren diyalog.
+- Kalıcı kurallar (`permission_rules`): genel/proje/oturum; komut öneki veya glob; onay kartında "bu oturumda / projede hep izin ver".
+- İzinli dış dizinler (okuma otomatik, yazma onaylı) ve yasaklı dizinler/yollar.
+- Geri alma: tek değişiklik veya oturumun tamamı; çakışma tespiti; ikili dosyalar silinmeden önce yedeklenir.
+- Git checkpoint: görevdeki ilk değiştirici işlemden önce otomatik (`git stash create` + `refs/codepartner/*`), elle oluşturma, geri yükleme (öncesinde güvenlik checkpoint'i).
+- Arayüz: üst çubukta mod seçici, Ayarlar → İzinler (kurallar, dizinler, işlem geçmişi, sıfırlama), Proje ayarları, sağ panelde geri alma ve checkpoint sekmesi.
+
 ## Bilinen sınırlamalar / sonraki adımlar
 - **Gerçek modelle doğrulanmadı:** Ajan döngüsü senaryolu sahte modelle test edildi. Gemma 4'ün araçları ne kadar iyi kullandığı Ollama/LM Studio kurulunca denenmeli.
 - **Ollama bağlam uzunluğu:** OpenAI uyumlu uç nokta `num_ctx` kabul etmez; Ollama'nın varsayılan bağlamı küçükse uzun araç tanımları kırpılabilir. Aşama 2 devamında Ollama yerel `/api/chat` istemcisi + `num_ctx` ayarı eklenecek.
-- **Geri alma (undo)** ve Git checkpoint arayüzü Aşama 4'te; veriler (`file_changes.before_text`) şimdiden kaydediliyor.
+- Komut sınıflandırıcı desen tabanlı bir güvenlik ağıdır, kum havuzu değildir: Bypass modunda tanınmayan bir komutun proje dışında yan etkisi olabilir. Yasaklı dizin kontrolü dosya araçlarında kesin, komutlarda yalnızca çalışma klasörü düzeyindedir.
+- Git checkpoint izlenmeyen (untracked) dosyaları içermez; onlar değişiklik günlüğüyle geri alınır.
 - `.gitignore` yalnızca proje kökündeki dosyadan okunur (alt klasör `.gitignore` dosyaları henüz yok).
 - `list_processes` yalnızca CodePartner'ın yönettiği terminalleri listeler (işletim sistemi süreç listesi değil).
 
 ## Ertelenenler
 - **Composer'da dosya/görsel ekleme**: vision desteğiyle birlikte (Aşama 6). Çalışmayan buton eklenmedi.
-- **Proje ayarları** bölümü: izin kurallarıyla birlikte Aşama 4'te.
 - **Açık tema**: yalnızca koyu tema var.
 
 ## Sıralama gerekçesi

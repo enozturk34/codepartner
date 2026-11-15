@@ -1,15 +1,27 @@
-// Merkezî izin kararı. Her araç çalıştırılmadan önce main process'te çağrılır.
-// Aşama 3 politikası ("Sor" modu): proje içi okuma otomatik; yazma, silme, komut çalıştırma onaya tabi;
-// korunan işlemler reddedilir. Aşama 4 bu sınıfa Auto/Bypass modlarını ve kalıcı kuralları ekleyecek.
-import type { ToolRisk } from '@shared/types'
+// Merkezî izin kararı. Her araç çalıştırılmadan önce main process'te çağrılır; arayüzdeki
+// hiçbir ayar veya model/araç çıktısı bu kontrolü atlayamaz.
+//
+// Karar sırası:
+//   1. Sabit korunan işlemler           → her modda REDDET
+//   2. Sistem kapsamı / yasaklı dizinler → REDDET
+//   3. Açık kurallar (deny > ask > allow; oturum, proje ve genel kurallar birlikte)
+//   4. Mod matrisi (SECURITY_MODEL.md §3)
+import path from 'node:path'
+import type { PermissionMode, PermissionRule, ToolRisk } from '@shared/types'
+import { inDeniedDir, isWithin } from '../security/paths'
 
-export type Decision = { decision: 'allow' } | { decision: 'ask'; reason: string } | { decision: 'deny'; reason: string }
+export type Decision = { decision: 'allow'; via?: string } | { decision: 'ask'; reason: string } | { decision: 'deny'; reason: string }
 
 export interface DecisionInput {
   tool: string
   risk: ToolRisk
-  /** Kullanıcının bu oturumda "hep izin ver" dediği araçlar */
-  sessionAllowed: ReadonlySet<string>
+  mode: PermissionMode
+  rules: readonly PermissionRule[]
+  projectRoot: string
+  allowedDirs?: readonly string[]
+  deniedDirs?: readonly string[]
+  /** Proje içinde yasaklı yollar (glob, köke göre) */
+  deniedPaths?: readonly string[]
 }
 
 const KIND_TEXT: Record<ToolRisk['kind'], string> = {
@@ -23,15 +35,93 @@ const KIND_TEXT: Record<ToolRisk['kind'], string> = {
   external: 'dış araç'
 }
 
+export const MODE_LABEL: Record<PermissionMode, string> = { ask: 'Onay iste', auto: 'Otomatik', bypass: 'İzinleri atla' }
+
+const CHAIN = /[;&|`\n]|\$\(/
+
+function commandSegments(cmd: string): string[] {
+  return cmd
+    .split(/[;&|\n]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+}
+
+function prefixMatch(cmd: string, pattern: string): boolean {
+  const c = cmd.trim().toLowerCase()
+  const p = pattern.trim().toLowerCase()
+  return c === p || c.startsWith(p + ' ')
+}
+
+function toRel(root: string, abs: string): string {
+  return isWithin(root, abs) ? path.relative(root, abs).split(path.sep).join('/') : abs.split(path.sep).join('/')
+}
+
+/**
+ * Kural eşleşmesi. Komut araçlarında `pattern` komut önekidir; izin (allow) kuralı zincirlenmiş
+ * komutlara (`a; b`, `a | b`) uygulanmaz, ret (deny) kuralı ise herhangi bir parçada eşleşir.
+ * Dosya araçlarında `pattern` köke göre glob'dur; allow için tüm yollar, deny için herhangi biri eşleşmelidir.
+ */
+export function ruleMatches(rule: PermissionRule, tool: string, risk: ToolRisk, root: string): boolean {
+  if (rule.tool !== '*' && rule.tool !== tool) return false
+  if (!rule.pattern) return true
+  if (risk.command !== undefined) {
+    if (rule.effect === 'allow') return !CHAIN.test(risk.command) && prefixMatch(risk.command, rule.pattern)
+    return commandSegments(risk.command).some((seg) => prefixMatch(seg, rule.pattern!))
+  }
+  const rels = (risk.paths ?? []).map((p) => toRel(root, p))
+  if (!rels.length) return false
+  const m = (r: string): boolean => path.matchesGlob(r, rule.pattern!) || r === rule.pattern
+  return rule.effect === 'allow' ? rels.every(m) : rels.some(m)
+}
+
 export class PermissionEngine {
-  decide({ tool, risk, sessionAllowed }: DecisionInput): Decision {
+  decide(i: DecisionInput): Decision {
+    const { risk, tool, mode } = i
+    // 1) Sabit korunan işlemler
     if (risk.protectedReason) {
-      return { decision: 'deny', reason: `Korunan işlem engellendi: ${risk.protectedReason}. Bu işlemi gerekiyorsa kendiniz yapın.` }
+      return { decision: 'deny', reason: `Korunan işlem engellendi: ${risk.protectedReason}. Bu işlem hiçbir izin modunda ajan tarafından yapılamaz; gerekiyorsa kendiniz yapın.` }
     }
+    // 2) Sistem kapsamı ve yasaklı dizinler
     if (risk.scope === 'system') return { decision: 'deny', reason: 'Sistem kapsamında işlem engellendi.' }
+    for (const p of risk.paths ?? []) {
+      const d = inDeniedDir(p, i.deniedDirs ?? [])
+      if (d) return { decision: 'deny', reason: `Yasaklı dizin: ${d}` }
+      const rel = toRel(i.projectRoot, p)
+      const g = (i.deniedPaths ?? []).find((pat) => path.matchesGlob(rel, pat) || rel === pat || rel.startsWith(pat.replace(/\/?\*\*$/, '') + '/'))
+      if (g && isWithin(i.projectRoot, p)) return { decision: 'deny', reason: `Proje ayarlarında yasaklı yol: ${g}` }
+    }
+    // 3) Açık kurallar
+    const matched = i.rules.filter((r) => ruleMatches(r, tool, risk, i.projectRoot))
+    const deny = matched.find((r) => r.effect === 'deny')
+    if (deny) return { decision: 'deny', reason: `İzin kuralı tarafından reddedildi (${deny.scope}: ${deny.tool}${deny.pattern ? ` "${deny.pattern}"` : ''})` }
+    if (risk.kind !== 'none' && matched.some((r) => r.effect === 'ask')) return { decision: 'ask', reason: 'İzin kuralı onay istiyor' }
+    const allow = matched.find((r) => r.effect === 'allow')
+    if (allow) return { decision: 'allow', via: `kural (${allow.scope})` }
+
+    // 4) Mod matrisi
     if (risk.kind === 'none') return { decision: 'allow' }
-    if (risk.kind === 'read' && risk.scope === 'project') return { decision: 'allow' }
-    if (risk.scope === 'project' && sessionAllowed.has(tool)) return { decision: 'allow' }
-    return { decision: 'ask', reason: `${KIND_TEXT[risk.kind]} (${risk.scope === 'project' ? 'proje içi' : 'proje dışı'})` }
+    const where = risk.scope === 'project' ? 'proje içi' : 'proje dışı'
+    const ask = (extra = ''): Decision => ({ decision: 'ask', reason: `${KIND_TEXT[risk.kind]} (${where})${extra}` })
+
+    if (risk.scope === 'outside') {
+      // İzinli dış dizinlerde okuma otomatik; yazma/silme/komut her modda onaylı
+      if (risk.kind === 'read') return { decision: 'allow' }
+      return ask()
+    }
+    switch (risk.kind) {
+      case 'read':
+        return { decision: 'allow' }
+      case 'write':
+        return mode === 'ask' ? ask() : { decision: 'allow' }
+      case 'delete':
+        return mode === 'bypass' ? { decision: 'allow' } : ask(mode === 'auto' ? ' — Otomatik modda silme işlemleri onay ister' : '')
+      case 'exec':
+        if (mode === 'bypass') return { decision: 'allow' }
+        if (mode === 'auto' && risk.safe) return { decision: 'allow' }
+        return ask(mode === 'auto' ? ' — güvenli geliştirme komutları listesinde değil' : '')
+      default:
+        // ağ, masaüstü, dış araçlar (Aşama 6–7): Bypass dışında onaylı
+        return mode === 'bypass' ? { decision: 'allow' } : ask()
+    }
   }
 }

@@ -1,9 +1,11 @@
 import { app, dialog, shell, type BrowserWindow } from 'electron'
 import path from 'node:path'
 import os from 'node:os'
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
+import { revertChange, revertSession } from '../changes/revert'
+import { createCheckpoint, restoreCheckpoint } from '../changes/checkpoints'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
-import type { AppInfo, ToolCallView, ToolRisk } from '@shared/types'
+import type { AppInfo, PermissionMode, ToolCallView, ToolRisk } from '@shared/types'
 import type { IpcRouter } from './router'
 import { invokeSchemas as S, sendSchemas as T } from './schemas'
 import type { Repos } from '../persistence/repositories'
@@ -149,6 +151,87 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     await writeFile(abs, content, 'utf8')
     const rel = path.relative(project.path, abs).split(path.sep).join('/')
     return repos.fileChanges.add({ sessionId: null, toolCallId: null, projectId, path: rel, op: before === null ? 'create' : 'modify', before, after: content })
+  })
+
+  // ---------- Geri alma ----------
+  const revertCtx = (projectId: string) => ({
+    projectRoot: realpathSync.native(repos.projects.get(projectId).path),
+    allowedDirs: settings.get().permissions.allowedDirs
+  })
+  router.handle('files:revert', S['files:revert'], async ({ id, force }) => {
+    const c = repos.fileChanges.get(id)
+    if (c.sessionId && agent.isBusy(c.sessionId)) throw new Error('Ajan çalışırken geri alma yapılamaz; önce durdurun.')
+    return revertChange(repos.fileChanges, id, revertCtx(c.projectId), !!force)
+  })
+  router.handle('files:revertSession', S['files:revertSession'], async ({ sessionId }) => {
+    if (agent.isBusy(sessionId)) throw new Error('Ajan çalışırken geri alma yapılamaz; önce durdurun.')
+    const s = repos.sessions.get(sessionId)
+    return revertSession(repos.fileChanges, sessionId, revertCtx(s.projectId!))
+  })
+
+  // ---------- İzinler ----------
+  const requireAck = (mode: PermissionMode | null | undefined, ack: boolean | undefined): void => {
+    if (mode === 'bypass' && !ack) {
+      throw Object.assign(new Error('"İzinleri atla" modu açık onay gerektirir.'), { code: 'ACK_REQUIRED' })
+    }
+  }
+  router.handle('sessions:setMode', S['sessions:setMode'], ({ id, mode, acknowledged }) => {
+    requireAck(mode, acknowledged)
+    return repos.sessions.setMode(id, mode)
+  })
+  router.handle('projects:updateSettings', S['projects:updateSettings'], ({ id, patch, acknowledged }) => {
+    requireAck(patch.defaultMode, acknowledged)
+    const p = repos.projects.get(id)
+    return repos.projects.updateSettings(id, { ...p.settings, ...patch })
+  })
+  router.handle('permissions:setDefaultMode', S['permissions:setDefaultMode'], ({ mode, acknowledged }) => {
+    requireAck(mode, acknowledged)
+    return settings.update({ permissions: { defaultMode: mode } })
+  })
+  router.handle('permissions:rules', S['permissions:rules'], () => repos.rules.list())
+  router.handle('permissions:addRule', S['permissions:addRule'], (r) => repos.rules.add(r))
+  router.handle('permissions:removeRule', S['permissions:removeRule'], ({ id }) => repos.rules.remove(id))
+  router.handle('permissions:pickDir', S['permissions:pickDir'], async ({ list }) => {
+    const win = ctx.getWindow()
+    const opts = { title: list === 'allowed' ? 'İzinli dizin seç (ajan okuyabilir)' : 'Yasaklı dizin seç', properties: ['openDirectory' as const] }
+    const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    const picked = res.filePaths[0]
+    if (res.canceled || !picked) return settings.get()
+    // İzinli dizin olarak sürücü kökü veya sistem klasörü eklenemez
+    const real = list === 'allowed' ? validateProjectRoot(picked) : realpathSync.native(picked)
+    const perms = settings.get().permissions
+    const key = list === 'allowed' ? 'allowedDirs' : 'deniedDirs'
+    if (perms[key].some((d) => d.toLowerCase() === real.toLowerCase())) return settings.get()
+    return settings.update({ permissions: { [key]: [...perms[key], real] } })
+  })
+  router.handle('permissions:removeDir', S['permissions:removeDir'], ({ list, path: dir }) => {
+    const key = list === 'allowed' ? 'allowedDirs' : 'deniedDirs'
+    return settings.update({ permissions: { [key]: settings.get().permissions[key].filter((d) => d !== dir) } })
+  })
+  router.handle('permissions:history', S['permissions:history'], ({ limit }) => repos.history(limit))
+  router.handle('permissions:reset', S['permissions:reset'], () => {
+    repos.rules.clear()
+    for (const p of repos.projects.list()) repos.projects.updateSettings(p.id, { ...p.settings, defaultMode: null, deniedPaths: [] })
+    return settings.update({ permissions: { defaultMode: 'ask', allowedDirs: [], deniedDirs: [] } })
+  })
+
+  // ---------- Checkpoint'ler ----------
+  router.handle('checkpoints:list', S['checkpoints:list'], ({ projectId }) => repos.checkpoints.listByProject(projectId))
+  router.handle('checkpoints:create', S['checkpoints:create'], ({ projectId, label }) => {
+    const p = repos.projects.get(projectId)
+    return createCheckpoint(repos.checkpoints, {
+      projectId,
+      projectRoot: realpathSync.native(p.path),
+      sessionId: null,
+      label: label ?? `Elle oluşturuldu — ${new Date().toLocaleString('tr-TR')}`
+    })
+  })
+  router.handle('checkpoints:restore', S['checkpoints:restore'], async ({ id }) => {
+    const cp = repos.checkpoints.get(id)
+    if (repos.sessions.listByProject(cp.projectId).some((s) => agent.isBusy(s.id))) {
+      throw new Error('Bu projede çalışan bir ajan görevi var; önce durdurun.')
+    }
+    return restoreCheckpoint(repos.checkpoints, id, realpathSync.native(repos.projects.get(cp.projectId).path))
   })
 
   // ---------- Terminal ----------

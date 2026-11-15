@@ -84,6 +84,39 @@ export function resolveWithinRoot(root: string, input: string, opts: ResolveOpti
   return real
 }
 
+export interface ScopedPath {
+  abs: string
+  scope: 'project' | 'outside'
+  /** Yolun ait olduğu kök (proje veya izinli dizin) */
+  base: string
+}
+
+/**
+ * Yolu önce proje köküne, sonra kullanıcının izin verdiği dış dizinlere göre çözer.
+ * Göreli yollar her zaman projeye göre yorumlanır. İkisine de girmeyen yol reddedilir.
+ */
+export function resolveScoped(root: string, allowedDirs: readonly string[], input: string, opts: ResolveOptions = {}): ScopedPath {
+  if (typeof input !== 'string' || input.length === 0) throw new PathSecurityError('Boş yol')
+  const realRoot = realpathSync.native(root)
+  const candidate = path.resolve(realRoot, input)
+  if (isWithin(realRoot, candidate)) return { abs: resolveWithinRoot(realRoot, input, opts), scope: 'project', base: realRoot }
+  for (const dir of allowedDirs) {
+    if (!existsSync(dir)) continue
+    const realDir = realpathSync.native(dir)
+    if (isWithin(realDir, candidate)) return { abs: resolveWithinRoot(realDir, candidate, opts), scope: 'outside', base: realDir }
+  }
+  throw new PathSecurityError(`Proje dışı yol: ${input}. Proje dışındaki klasörlere erişim için Ayarlar → İzinler → İzinli dizinler'e ekleyin.`)
+}
+
+/** Yol yasaklı dizinlerden birinin içinde mi (gerçek yol karşılaştırması) */
+export function inDeniedDir(abs: string, deniedDirs: readonly string[]): string | null {
+  for (const d of deniedDirs) {
+    const real = existsSync(d) ? realpathSync.native(d) : path.resolve(d)
+    if (isWithin(real, abs)) return d
+  }
+  return null
+}
+
 /** Proje kökü olarak eklenecek klasörü doğrular ve gerçek yolunu döndürür. */
 export function validateProjectRoot(dir: string): string {
   if (DEVICE_PREFIX.test(dir)) throw new PathSecurityError('Cihaz yolları desteklenmiyor')

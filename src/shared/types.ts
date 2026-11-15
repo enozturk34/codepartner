@@ -1,6 +1,17 @@
 // Main, preload ve renderer arasında paylaşılan veri tipleri.
 // Bu dosya Node veya DOM API'si içermez.
 
+export type PermissionMode = 'ask' | 'auto' | 'bypass'
+
+export interface ProjectSettings {
+  /** null → genel varsayılan mod kullanılır */
+  defaultMode: PermissionMode | null
+  /** Ajan bir görevde ilk kez yazma/komut yapmadan önce Git checkpoint oluştur */
+  autoCheckpoint: boolean
+  /** Proje içinde ajanın erişemeyeceği yollar (glob, proje köküne göre) */
+  deniedPaths: string[]
+}
+
 export interface Project {
   id: string
   name: string
@@ -8,6 +19,7 @@ export interface Project {
   pinned: boolean
   createdAt: number
   lastOpenedAt: number
+  settings: ProjectSettings
 }
 
 export interface Session {
@@ -16,8 +28,43 @@ export interface Session {
   title: string
   providerId: string | null
   modelId: string | null
+  /** null → proje/genel varsayılan */
+  permissionMode: PermissionMode | null
   createdAt: number
   updatedAt: number
+}
+
+export interface PermissionRule {
+  id: string
+  scope: 'global' | 'project' | 'session'
+  scopeId: string | null
+  /** Araç adı veya '*' */
+  tool: string
+  /** Komut araçlarında komut öneki; dosya araçlarında glob. null → her şey */
+  pattern: string | null
+  effect: 'allow' | 'deny' | 'ask'
+  createdAt: number
+}
+
+export interface Checkpoint {
+  id: string
+  projectId: string
+  sessionId: string | null
+  kind: 'git'
+  ref: string
+  label: string
+  createdAt: number
+}
+
+export interface PermissionHistoryItem {
+  id: string
+  tool: string
+  args: string
+  status: ToolStatus
+  decision: string | null
+  createdAt: number
+  sessionTitle: string
+  projectName: string
 }
 
 export type MessageRole = 'user' | 'assistant' | 'system' | 'tool'
@@ -54,8 +101,14 @@ export type ToolStatus = 'pending_approval' | 'running' | 'done' | 'error' | 'de
 export interface ToolRisk {
   kind: 'none' | 'read' | 'write' | 'delete' | 'exec' | 'network' | 'desktop' | 'external'
   scope: 'project' | 'outside' | 'system'
-  /** Sabit korunan işlem nedeni — hiçbir modda otomatik çalışmaz */
+  /** Sabit korunan işlem nedeni — hiçbir modda çalışmaz */
   protectedReason?: string
+  /** Etkilenen gerçek yollar (yasaklı dizin ve kural eşleşmesi için) */
+  paths?: string[]
+  /** Komut araçlarında komut metni */
+  command?: string
+  /** Komut, yan etkisi proje içiyle sınırlı bilinen bir geliştirme komutu mu (Auto modunda onaysız) */
+  safe?: boolean
 }
 
 export interface ToolCallView {
@@ -73,6 +126,10 @@ export interface ToolCallView {
   durationMs?: number
   /** Onay beklerken kullanıcıya gösterilecek gerekçe */
   reason?: string
+  /** Kararın verildiği andaki izin modu */
+  mode?: PermissionMode
+  /** Onaysız çalıştıysa nedeni (ör. "Otomatik modu", "kural (proje)"), kullanıcı onayladıysa "kullanıcı" */
+  approvedBy?: string
 }
 
 export interface FileChange {
@@ -86,6 +143,9 @@ export interface FileChange {
   createdAt: number
   additions: number
   deletions: number
+  revertedAt: number | null
+  /** Önceki durum kaydedildi mi (geri alınabilir mi) */
+  revertible: boolean
 }
 
 export interface FileChangeDetail extends FileChange {
@@ -100,7 +160,7 @@ export interface PlanStep {
 
 export type AgentRunState = 'running' | 'paused' | 'awaiting_approval'
 
-export type ApprovalDecision = 'allow' | 'allow_session' | 'deny'
+export type ApprovalDecision = 'allow' | 'allow_session' | 'allow_project' | 'deny'
 
 export interface Message {
   id: string
@@ -133,9 +193,18 @@ export interface AgentSettings {
   temperature: number
 }
 
+export interface PermissionSettings {
+  defaultMode: PermissionMode
+  /** Proje dışında ajanın okuyabileceği (yazma için onay istenir) klasörler */
+  allowedDirs: string[]
+  /** Ajanın hiçbir modda erişemeyeceği klasörler */
+  deniedDirs: string[]
+}
+
 export interface AppSettings {
   ui: { fontSize: number }
   agent: AgentSettings
+  permissions: PermissionSettings
   terminal: { defaultShell: ShellId; fontSize: number }
   providers: {
     ollama: ProviderEndpointSettings
@@ -198,6 +267,7 @@ export type ChatStreamEvent =
   | Ev<'message', { message: Message }>
   | Ev<'tool', { toolCall: ToolCallView }>
   | Ev<'plan', { steps: PlanStep[] }>
+  | Ev<'checkpoint', { checkpoint: Checkpoint }>
   | Ev<'state', { state: AgentRunState; step: number; maxSteps: number }>
   | Ev<'done', { message: Message | null }>
   | Ev<'error', { error: string; message: Message | null }>

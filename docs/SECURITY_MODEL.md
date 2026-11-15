@@ -19,7 +19,9 @@
 - IPC: kanal beyaz listesi + gönderen frame doğrulaması + Zod.
 
 ## 3. İzin modları
-**Aşama 3'te uygulanan:** yalnızca "Ask" sütunu (`src/main/permissions/permission-engine.ts`) + oturum bazlı "bu araca hep izin ver" (korunan işlemler hariç, bellekte tutulur). Korunan komut desenleri `src/main/permissions/command-risk.ts` içinde; birim testli. Auto/Bypass Aşama 4'te.
+**Uygulama (Aşama 4):** `src/main/permissions/permission-engine.ts` aşağıdaki tabloyu birebir uygular; korunan komut desenleri `command-risk.ts` içinde (hem `\` hem `/` ayırıcılı yollar). Karar sırası: korunan işlem → sistem kapsamı → yasaklı dizin/proje yasaklı yolu → açık kurallar (deny > ask > allow; korunan işlemleri açamaz) → mod matrisi. Bypass modu arka uçta `acknowledged: true` olmadan etkinleştirilemez. Etkin mod = oturum ?? proje ?? genel varsayılan; her araç çağrısında yeniden okunur.
+
+Kural eşleşmesi: komut araçlarında desen = komut öneki; **izin** kuralı zincirlenmiş komutlara (`;`, `&`, `|`, `` ` ``, `$(`) uygulanmaz, **ret** kuralı herhangi bir parçada eşleşir. Dosya araçlarında desen = köke göre glob; izin için tüm yollar, ret için herhangi biri eşleşmeli.
 
 | İşlem | Ask | Auto | Bypass |
 |-------|-----|------|--------|

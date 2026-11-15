@@ -18,9 +18,9 @@ function clip(s: string): string {
 }
 
 function execRisk(root: string, command: string, cwd?: string): ToolRisk {
-  if (cwd) resolveWithinRoot(root, cwd)
+  const dir = cwd ? resolveWithinRoot(root, cwd) : root
   const c = classifyCommand(command)
-  return { kind: 'exec', scope: 'project', protectedReason: c.protectedReason }
+  return { kind: 'exec', scope: 'project', protectedReason: c.protectedReason, command, safe: c.safe, paths: [dir] }
 }
 
 /** Süreç ağacını sonlandırır (Windows: taskkill /T /F). */
@@ -224,7 +224,8 @@ const stopProcess = defineTool({
   description: 'Bir terminal oturumunu ve içinde çalışan süreç ağacını sonlandırır.',
   category: 'terminal',
   schema: z.object({ id: z.string().uuid() }),
-  risk: () => ({ kind: 'exec', scope: 'project' }),
+  // Ajanın/kullanıcının terminalini kapatmak proje içi, geri döndürülebilir bir işlem: yazma sınıfı
+  risk: () => ({ kind: 'write', scope: 'project' }),
   summarize: (a) => `Süreci durdur (${a.id.slice(0, 8)})`,
   async execute(a, ctx) {
     const info = ctx.ptys.info(a.id)

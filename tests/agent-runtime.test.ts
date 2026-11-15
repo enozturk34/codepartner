@@ -9,6 +9,7 @@ import { AgentRuntime, type StreamFn } from '../src/main/agent/runtime'
 import { createDefaultRegistry } from '../src/main/tools/registry'
 import { PermissionEngine } from '../src/main/permissions/permission-engine'
 import { PtyManager } from '../src/main/terminal/pty-manager'
+import { BackupStore } from '../src/main/changes/revert'
 import type { ModelCatalog } from '../src/main/providers/catalog'
 import type { ChatMessageIn, ProviderChatEvent } from '../src/main/providers/openai-compatible'
 import type { ApprovalDecision, ChatStreamEvent, ModelInfo, ToolCallView } from '../src/shared/types'
@@ -72,7 +73,7 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true })
 })
 
-function setup(turns: Turn[], opts: { decide?: (v: ToolCallView) => ApprovalDecision | null; model?: ModelInfo | null; agent?: Record<string, unknown> } = {}): Env {
+function setup(turns: Turn[], opts: { decide?: (v: ToolCallView) => ApprovalDecision | null; model?: ModelInfo | null; agent?: Record<string, unknown>; mode?: 'ask' | 'auto' | 'bypass' } = {}): Env {
   const root = path.join(base, 'proj')
   mkdirSync(path.join(root, 'src'), { recursive: true })
   writeFileSync(path.join(root, 'src', 'app.ts'), 'export const greet = (n: string) => `Merhaba ${n}`\n')
@@ -80,7 +81,7 @@ function setup(turns: Turn[], opts: { decide?: (v: ToolCallView) => ApprovalDeci
   const { db } = openDatabase(':memory:')
   const repos = createRepos(db)
   const settings = new SettingsService(repos.kv)
-  settings.update({ agent: { protocol: 'auto', ...opts.agent } })
+  settings.update({ agent: { protocol: 'auto', ...opts.agent }, permissions: { defaultMode: opts.mode ?? 'ask' } })
   const events: ChatStreamEvent[] = []
   const approvals: ToolCallView[] = []
   const { fn, calls } = scripted(turns)
@@ -92,6 +93,7 @@ function setup(turns: Turn[], opts: { decide?: (v: ToolCallView) => ApprovalDeci
     registry: createDefaultRegistry(),
     permissions: new PermissionEngine(),
     ptys,
+    backups: new BackupStore(path.join(base, 'backups')),
     stream: fn,
     emit: (e) => {
       events.push(e)
@@ -319,4 +321,93 @@ describe('AgentRuntime', () => {
     expect(e.events.some((x) => x.type === 'plan')).toBe(true)
     expect(e.approvals).toHaveLength(0)
   })
+})
+
+describe('AgentRuntime — izin modları (Aşama 4)', () => {
+  it('Bypass: normal proje işlemleri onay istemeden yapılır, korunan işlem yine engellenir — kabul testleri 7, 15', async () => {
+    const e = setup(
+      [
+        use('create_file', { path: 'b.txt', content: 'x\n' }),
+        use('edit_file', { path: 'b.txt', old_string: 'x', new_string: 'y' }),
+        use('delete_file', { path: 'src/app.ts' }),
+        use('run_command', { command: 'node -e "console.log(1+1)"' }),
+        use('run_command', { command: 'Remove-Item -Recurse -Force C:\\Windows\\Temp' }),
+        use('read_file', { path: '.env' }),
+        say('Bitti.')
+      ],
+      { mode: 'bypass', decide: () => 'deny' }
+    )
+    await e.agent.send(e.sessionId, 'her şeyi yap').done
+    expect(e.approvals).toHaveLength(0)
+    expect(readFileSync(path.join(e.root, 'b.txt'), 'utf8')).toBe('y\n')
+    expect(existsSync(path.join(e.root, 'src', 'app.ts'))).toBe(false)
+    const outs = toolMsgs(e).map((m) => m.content)
+    expect(outs[3]).toContain('çıkış kodu 0')
+    expect(outs[4]).toMatch(/Korunan işlem/)
+    expect(outs[5]).toMatch(/Hassas dosya/)
+    const calls = e.repos.toolCalls.listBySession(e.sessionId)
+    expect(calls[0]!.decision).toMatch(/^auto:/)
+    expect(calls[4]!.status).toBe('denied')
+    // Arayüzde neden onaysız çalıştığı görünür
+    const ev = e.events.find((x) => x.type === 'tool' && x.toolCall.name === 'create_file' && x.toolCall.status === 'done')
+    expect(ev && ev.type === 'tool' && ev.toolCall.approvedBy).toBe('İzinleri atla modu')
+  }, 30000)
+
+  it('Auto: yazma ve güvenli komut onaysız, silme ve bilinmeyen komut onaylı — kabul testi 7', async () => {
+    const e = setup(
+      [
+        use('edit_file', { path: 'src/app.ts', old_string: 'Merhaba', new_string: 'Selam' }),
+        use('run_command', { command: 'git status' }),
+        use('delete_file', { path: 'src/app.ts' }),
+        use('run_command', { command: 'node -e "1"' }),
+        say('ok')
+      ],
+      { mode: 'auto', decide: () => 'deny' }
+    )
+    await e.agent.send(e.sessionId, 'auto').done
+    expect(e.approvals.map((a) => a.name)).toEqual(['delete_file', 'run_command'])
+    expect(readFileSync(path.join(e.root, 'src', 'app.ts'), 'utf8')).toContain('Selam')
+  }, 30000)
+
+  it('oturum modu genel varsayılanı geçersiz kılar ve görev sırasında değiştirilebilir', async () => {
+    let switched = false
+    const e = setup([use('create_directory', { path: 'k1' }), use('create_directory', { path: 'k2' }), say('ok')], {
+      mode: 'ask',
+      decide: () => null
+    })
+    const { done } = e.agent.send(e.sessionId, 'iki klasör')
+    while (!e.approvals.length) await new Promise((r) => setTimeout(r, 5))
+    // Kullanıcı onay beklerken oturumu Otomatik moda alır ve bekleyeni onaylar
+    e.repos.sessions.setMode(e.sessionId, 'auto')
+    switched = e.agent.approve(e.approvals[0]!.id, 'allow')
+    await done
+    expect(switched).toBe(true)
+    expect(e.approvals).toHaveLength(1)
+    expect(existsSync(path.join(e.root, 'k2'))).toBe(true)
+    expect(e.agent.policy(e.sessionId).mode).toBe('auto')
+  })
+
+  it('"projede hep izin ver" komut önekiyle proje kuralı oluşturur', async () => {
+    const e = setup([use('run_command', { command: 'node -e "process.exit(0)"' }), use('run_command', { command: 'node -e "console.log(2)"' }), say('ok')], {
+      decide: () => 'allow_project'
+    })
+    await e.agent.send(e.sessionId, 'node').done
+    expect(e.approvals).toHaveLength(1)
+    const rules = e.repos.rules.list()
+    expect(rules).toMatchObject([{ scope: 'project', tool: 'run_command', pattern: 'node', effect: 'allow' }])
+  }, 30000)
+
+  it('Git deposunda ilk değiştirici işlemden önce bir kez otomatik checkpoint alır', async () => {
+    const e = setup([use('create_file', { path: 'c1.txt', content: '1' }), use('create_file', { path: 'c2.txt', content: '2' }), say('ok')], { mode: 'auto' })
+    const { git } = await import('../src/main/tools/git-tools')
+    await git(e.root, ['init', '-b', 'main'])
+    await git(e.root, ['config', 'user.email', 't@example.com'])
+    await git(e.root, ['config', 'user.name', 'T'])
+    await git(e.root, ['add', '.'])
+    await git(e.root, ['commit', '-m', 'ilk'])
+    await e.agent.send(e.sessionId, 'dosyalar').done
+    const cps = e.events.filter((x) => x.type === 'checkpoint')
+    expect(cps).toHaveLength(1)
+    expect(e.repos.checkpoints.listByProject(e.repos.projects.list()[0]!.id)).toHaveLength(1)
+  }, 30000)
 })

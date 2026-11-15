@@ -76,6 +76,17 @@ CREATE TABLE file_changes (
 ```
 Ajan mesajları `messages` tablosunda: asistan adımları `meta.toolCalls`, araç sonuçları `role='tool'` + `meta.toolCallId`.
 
+## Migration 3 (Aşama 4 — uygulandı)
+```sql
+ALTER TABLE sessions ADD COLUMN permission_mode TEXT;   -- ask|auto|bypass|NULL (varsayılan)
+ALTER TABLE projects ADD COLUMN settings TEXT;          -- JSON: defaultMode, autoCheckpoint, deniedPaths
+ALTER TABLE file_changes ADD COLUMN before_blob TEXT;   -- ikili dosya yedeğinin yolu (userData/backups)
+ALTER TABLE file_changes ADD COLUMN reverted_at INTEGER;
+CREATE TABLE permission_rules (id, scope global|project|session, scope_id, tool, pattern, effect allow|deny|ask, created_at);
+CREATE TABLE checkpoints (id, project_id, session_id, kind 'git', ref, label, created_at);
+```
+Genel izin ayarları (`defaultMode`, `allowedDirs`, `deniedDirs`) `app_settings` içindeki `settings.permissions` alanındadır.
+
 ## Sonraki migration'lar (planlanan)
 ```sql
 -- Aşama 2/5
@@ -92,20 +103,6 @@ CREATE TABLE model_settings (
   capabilities TEXT NOT NULL,                       -- JSON: tools, vision, streaming, reasoning, contextLength, maxOutput
   params TEXT,                                      -- JSON: temperature vb.
   PRIMARY KEY (provider_id, model_id)
-);
-
--- Aşama 4
--- Aşama 4
-CREATE TABLE permission_rules (
-  id TEXT PRIMARY KEY, scope TEXT NOT NULL,         -- global|project|session
-  scope_id TEXT, tool TEXT NOT NULL, pattern TEXT,
-  effect TEXT NOT NULL CHECK (effect IN ('allow','deny','ask')),
-  created_at INTEGER NOT NULL
-);
-CREATE TABLE checkpoints (
-  id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,                               -- git|snapshot
-  ref TEXT NOT NULL, label TEXT, created_at INTEGER NOT NULL
 );
 
 -- Aşama 7

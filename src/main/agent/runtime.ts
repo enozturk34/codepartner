@@ -11,6 +11,7 @@ import type {
   LocalProviderId,
   Message,
   MessageMeta,
+  PermissionMode,
   PlanStep,
   ToolCallRef,
   ToolCallView,
@@ -30,6 +31,9 @@ import type { ProviderChatEvent } from '../providers/openai-compatible'
 import { buildHistory } from './history'
 import { buildAgentPrompt, CHAT_ONLY_PROMPT } from './prompt'
 import { buildTextProtocolPrompt, parseTextToolCalls } from './text-protocol'
+import { MODE_LABEL } from '../permissions/permission-engine'
+import { createCheckpoint } from '../changes/checkpoints'
+import type { BackupStore } from '../changes/revert'
 import { createLogger } from '../logger'
 
 const log = createLogger('agent')
@@ -58,6 +62,15 @@ interface Run {
   approvals: Map<string, (d: ApprovalDecision | 'cancelled') => void>
   step: number
   maxSteps: number
+  checkpointTried: boolean
+}
+
+/** "Projede hep izin ver" için komut öneki: ilk sözcük + (seçenek değilse) ikinci sözcük. Ör. "npm test", "git commit" */
+export function commandPrefix(command: string): string {
+  const words = command.trim().split(/\s+/)
+  const first = words[0] ?? ''
+  const second = words[1]
+  return second && !second.startsWith('-') && /^[\w:.@/-]+$/.test(second) ? `${first} ${second}` : first
 }
 
 export interface AgentDeps {
@@ -67,6 +80,7 @@ export interface AgentDeps {
   registry: ToolRegistry
   permissions: PermissionEngine
   ptys: PtyManager
+  backups: BackupStore
   emit: (ev: ChatStreamEvent) => void
   stream?: StreamFn
 }
@@ -77,7 +91,6 @@ function clipForModel(s: string): string {
 
 export class AgentRuntime {
   private readonly runs = new Map<string, Run>()
-  private readonly sessionAllowed = new Map<string, Set<string>>()
   private readonly plans = new Map<string, PlanStep[]>()
   private readonly stream: StreamFn
 
@@ -133,7 +146,8 @@ export class AgentRuntime {
       resumeWaiters: [],
       approvals: new Map(),
       step: 0,
-      maxSteps: settings.get().agent.maxSteps
+      maxSteps: settings.get().agent.maxSteps,
+      checkpointTried: false
     }
     this.runs.set(run.requestId, run)
     this.d.emit({ type: 'start', sessionId, requestId: run.requestId, userMessage })
@@ -240,9 +254,13 @@ export class AgentRuntime {
         projectId: project.id,
         sessionId,
         settings: agent,
+        allowedDirs: settings.get().permissions.allowedDirs,
         files,
         ptys: this.d.ptys,
         recordChange: () => {
+          throw new Error('bağlam hazırlanmadı')
+        },
+        backupFile: () => {
           throw new Error('bağlam hazırlanmadı')
         },
         setPlan: (steps) => {
@@ -372,6 +390,41 @@ export class AgentRuntime {
     }
   }
 
+  // ---------------- İzin politikası ----------------
+
+  /** Etkin mod: oturum → proje → genel varsayılan */
+  policy(sessionId: string): { mode: PermissionMode; allowedDirs: string[]; deniedDirs: string[]; deniedPaths: string[] } {
+    const { repos, settings } = this.d
+    const s = repos.sessions.get(sessionId)
+    const project = s.projectId ? repos.projects.get(s.projectId) : null
+    const perms = settings.get().permissions
+    return {
+      mode: s.permissionMode ?? project?.settings.defaultMode ?? perms.defaultMode,
+      allowedDirs: perms.allowedDirs,
+      deniedDirs: perms.deniedDirs,
+      deniedPaths: project?.settings.deniedPaths ?? []
+    }
+  }
+
+  private async autoCheckpoint(run: Run, base: Omit<ToolContext, 'toolCallId' | 'signal'>): Promise<void> {
+    const { repos } = this.d
+    const project = repos.projects.get(base.projectId)
+    if (!project.settings.autoCheckpoint) return
+    try {
+      const title = repos.sessions.get(run.sessionId).title
+      const checkpoint = await createCheckpoint(repos.checkpoints, {
+        projectId: project.id,
+        projectRoot: base.projectRoot,
+        sessionId: run.sessionId,
+        label: `Görev öncesi: ${title}`.slice(0, 200)
+      })
+      this.d.emit({ type: 'checkpoint', sessionId: run.sessionId, requestId: run.requestId, checkpoint })
+    } catch (err) {
+      // Git deposu değilse sorun değil: geri alma değişiklik günlüğüyle yapılır.
+      log.info(`otomatik checkpoint atlandı: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
   // ---------------- Araç çalıştırma ----------------
 
   private async runTool(
@@ -423,16 +476,30 @@ export class AgentRuntime {
 
     let risk: ToolRisk
     try {
-      risk = tool.risk(args, { projectRoot: base.projectRoot })
+      risk = tool.risk(args, { projectRoot: base.projectRoot, allowedDirs: base.allowedDirs })
     } catch (err) {
       return finish('denied', `İzin verilmedi: ${(err as Error).message}`, true)
     }
     view.risk = risk
 
-    const allowed = this.sessionAllowed.get(sessionId) ?? new Set<string>()
-    const decision = permissions.decide({ tool: call.name, risk, sessionAllowed: allowed })
+    // Mod her araçta yeniden okunur: kullanıcı görev sırasında modu değiştirebilir.
+    const p = this.policy(sessionId)
+    view.mode = p.mode
+    const decision = permissions.decide({
+      tool: call.name,
+      risk,
+      mode: p.mode,
+      rules: repos.rules.applicable(base.projectId, sessionId),
+      projectRoot: base.projectRoot,
+      allowedDirs: p.allowedDirs,
+      deniedDirs: p.deniedDirs,
+      deniedPaths: p.deniedPaths
+    })
     if (decision.decision === 'deny') return finish('denied', decision.reason, true, { decision: 'auto-deny' })
-    if (decision.decision === 'ask') {
+    if (decision.decision === 'allow') {
+      view.approvedBy = decision.via ?? `${MODE_LABEL[p.mode]} modu`
+      if (risk.kind !== 'none' && risk.kind !== 'read') repos.toolCalls.update(call.id, { status: 'running', decision: `auto:${decision.via ?? p.mode}` })
+    } else {
       view.status = 'pending_approval'
       view.reason = decision.reason
       repos.toolCalls.update(call.id, { status: 'pending_approval' })
@@ -443,12 +510,24 @@ export class AgentRuntime {
       if (answer === 'deny') {
         return finish('denied', 'Kullanıcı bu işlemi reddetti. Farklı bir yaklaşım dene veya kullanıcıya ne yapmak istediğini sor.', true, { decision: 'deny' })
       }
-      if (answer === 'allow_session') {
-        allowed.add(call.name)
-        this.sessionAllowed.set(sessionId, allowed)
+      if (answer === 'allow_session' || answer === 'allow_project') {
+        repos.rules.add({
+          scope: answer === 'allow_session' ? 'session' : 'project',
+          scopeId: answer === 'allow_session' ? sessionId : base.projectId,
+          tool: call.name,
+          pattern: answer === 'allow_project' && risk.command ? commandPrefix(risk.command) : null,
+          effect: 'allow'
+        })
       }
+      view.approvedBy = 'kullanıcı'
       repos.toolCalls.update(call.id, { status: 'running', decision: answer })
       this.state(run, 'running')
+    }
+
+    // Görevdeki ilk değiştirici işlemden önce otomatik Git checkpoint
+    if ((risk.kind === 'write' || risk.kind === 'delete' || risk.kind === 'exec') && !run.checkpointTried) {
+      run.checkpointTried = true
+      await this.autoCheckpoint(run, base)
     }
 
     await this.waitIfPaused(run)
@@ -464,7 +543,8 @@ export class AgentRuntime {
         ...base,
         toolCallId: call.id,
         signal,
-        recordChange: (c) => repos.fileChanges.add({ ...c, sessionId, toolCallId: call.id, projectId: base.projectId })
+        recordChange: (c) => repos.fileChanges.add({ ...c, sessionId, toolCallId: call.id, projectId: base.projectId }),
+        backupFile: (abs) => this.d.backups.save(abs)
       }
       const res = await Promise.race([
         tool.execute(args, ctx),

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, Square, Info, Pause, Play, ShieldCheck } from 'lucide-react'
-import type { ModelRef } from '@shared/types'
+import type { ModelRef, PermissionMode } from '@shared/types'
+import { MODE_DESC, MODE_LABEL } from '../../lib/permissions'
 import { Button } from '../ui/button'
 import { ModelPicker } from './ModelPicker'
 
@@ -11,6 +12,7 @@ export function Composer(props: {
   maxSteps: number
   model: ModelRef | null
   toolsEnabled: boolean
+  mode: PermissionMode
   onModel(r: ModelRef): void
   onSend(text: string): Promise<boolean>
   onStop(): void
@@ -70,11 +72,8 @@ export function Composer(props: {
         <div className="flex items-center gap-2 px-2.5 pb-2.5">
           <ModelPicker compact current={props.model} onSelect={props.onModel} />
           {props.toolsEnabled ? (
-            <span
-              className="flex items-center gap-1 text-[11px] text-subtle"
-              title="Okuma işlemleri otomatik; dosya yazma, silme ve komut çalıştırma için onayınız istenir. Korunan işlemler her zaman engellenir. Auto/Bypass modları Aşama 4'te gelecek."
-            >
-              <ShieldCheck className="size-3" /> Araçlar açık · Onay iste
+            <span className="flex items-center gap-1 text-[11px] text-subtle" title={`${MODE_DESC[props.mode]} Modu üst çubuktan değiştirebilirsiniz.`}>
+              <ShieldCheck className="size-3" /> Araçlar açık · {MODE_LABEL[props.mode]}
             </span>
           ) : (
             <span className="flex items-center gap-1 text-[11px] text-subtle" title="Araçlar Ayarlar → Agent ayarları'ndan kapatılmış.">

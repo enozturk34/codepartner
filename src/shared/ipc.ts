@@ -7,6 +7,11 @@ import type {
   AppSettings,
   ApprovalDecision,
   ChatStreamEvent,
+  Checkpoint,
+  PermissionHistoryItem,
+  PermissionMode,
+  PermissionRule,
+  ProjectSettings,
   FileChange,
   FileChangeDetail,
   PlanStep,
@@ -64,6 +69,24 @@ export interface InvokeMap {
   'files:change': { in: { id: string }; out: FileChangeDetail }
   'files:read': { in: { projectId: string; path: string }; out: { path: string; content: string } }
   'files:write': { in: { projectId: string; path: string; content: string }; out: FileChange }
+  'files:revert': { in: { id: string; force?: boolean }; out: FileChange }
+  'files:revertSession': { in: { sessionId: string }; out: { reverted: number; skipped: Array<{ path: string; reason: string }> } }
+
+  'sessions:setMode': { in: { id: string; mode: PermissionMode | null; acknowledged?: boolean }; out: Session }
+  'projects:updateSettings': { in: { id: string; patch: Partial<ProjectSettings>; acknowledged?: boolean }; out: Project }
+
+  'permissions:setDefaultMode': { in: { mode: PermissionMode; acknowledged?: boolean }; out: AppSettings }
+  'permissions:rules': { in: void; out: PermissionRule[] }
+  'permissions:addRule': { in: Omit<PermissionRule, 'id' | 'createdAt'>; out: PermissionRule }
+  'permissions:removeRule': { in: { id: string }; out: void }
+  'permissions:pickDir': { in: { list: 'allowed' | 'denied' }; out: AppSettings }
+  'permissions:removeDir': { in: { list: 'allowed' | 'denied'; path: string }; out: AppSettings }
+  'permissions:history': { in: { limit: number }; out: PermissionHistoryItem[] }
+  'permissions:reset': { in: void; out: AppSettings }
+
+  'checkpoints:list': { in: { projectId: string }; out: Checkpoint[] }
+  'checkpoints:create': { in: { projectId: string; label?: string }; out: Checkpoint }
+  'checkpoints:restore': { in: { id: string }; out: { safety: Checkpoint | null } }
 
   'terminal:shells': { in: void; out: ShellInfo[] }
   'terminal:create': {
@@ -122,6 +145,21 @@ export const INVOKE_CHANNELS = [
   'files:change',
   'files:read',
   'files:write',
+  'files:revert',
+  'files:revertSession',
+  'sessions:setMode',
+  'projects:updateSettings',
+  'permissions:setDefaultMode',
+  'permissions:rules',
+  'permissions:addRule',
+  'permissions:removeRule',
+  'permissions:pickDir',
+  'permissions:removeDir',
+  'permissions:history',
+  'permissions:reset',
+  'checkpoints:list',
+  'checkpoints:create',
+  'checkpoints:restore',
   'terminal:shells',
   'terminal:create',
   'terminal:kill',

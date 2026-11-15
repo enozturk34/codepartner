@@ -1,4 +1,5 @@
-import { MonitorOff, ShieldOff, ShieldCheck, ShieldAlert, Pause, PanelRight, SquareTerminal, Loader2, Circle } from 'lucide-react'
+import { MonitorOff, ShieldOff, ShieldAlert, Pause, PanelRight, SquareTerminal, Loader2, Circle } from 'lucide-react'
+import { ModePicker } from '../permissions/ModePicker'
 import { useEditor } from '../../stores/editor'
 import { selectActiveProject, selectActiveSession, useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
@@ -59,12 +60,7 @@ export function Header() {
       {project && view === 'chat' && <ContextMeter currentRef={currentRef} />}
 
       {toolsEnabled ? (
-        <Badge
-          tone="accent"
-          title="İzin modu: Onay iste. Proje içi okuma otomatik; dosya yazma, silme ve komut çalıştırma onayınızla. Korunan işlemler (sistem dosyası silme, disk biçimlendirme, güvenlik ayarları vb.) her zaman engellenir. Otomatik ve İzinleri atla modları Aşama 4'te eklenecek."
-        >
-          <ShieldCheck className="size-3" /> İzin: Onay iste
-        </Badge>
+        project && <ModePicker />
       ) : (
         <Badge tone="neutral" title="Araçlar Ayarlar → Agent ayarları'ndan kapatıldı. Model yalnızca sohbet eder.">
           <ShieldOff className="size-3" /> Araçlar kapalı

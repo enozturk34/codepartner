@@ -10,6 +10,7 @@ import {
   FileCode2,
   FilePen,
   FileSearch,
+  FolderCheck,
   GitBranch,
   ListTodo,
   Loader2,
@@ -60,6 +61,13 @@ function StatusIcon({ status }: { status: ToolCallView['status'] }) {
     case 'cancelled':
       return <CircleSlash className={cn(cls, 'text-subtle')} />
   }
+}
+
+/** main tarafındaki commandPrefix ile aynı kural (yalnızca etiket için) */
+function commandPrefixOf(command: string): string {
+  const words = command.trim().split(/\s+/)
+  const second = words[1]
+  return second && !second.startsWith('-') && /^[\w:.@/-]+$/.test(second) ? `${words[0]} ${second}` : (words[0] ?? '')
 }
 
 function argsPreview(args: unknown): string {
@@ -116,6 +124,18 @@ export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: T
             <Button size="sm" variant="secondary" onClick={() => void approve(view.id, 'allow_session')} title={`Bu oturumda "${view.name}" aracını tekrar sormadan çalıştır (korunan işlemler hariç)`}>
               <CheckCheck /> Bu oturumda hep izin ver
             </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void approve(view.id, 'allow_project')}
+              title={
+                command
+                  ? `Bu projede "${commandPrefixOf(command)}" ile başlayan komutlara kalıcı izin ver (Ayarlar → İzinler'den kaldırılabilir)`
+                  : `Bu projede "${view.name}" aracına kalıcı izin ver (Ayarlar → İzinler'den kaldırılabilir)`
+              }
+            >
+              <FolderCheck /> {command ? `Projede "${commandPrefixOf(command)}" için hep izin ver` : 'Projede hep izin ver'}
+            </Button>
             <Button size="sm" variant="danger" onClick={() => void approve(view.id, 'deny')}>
               <X /> Reddet
             </Button>
@@ -125,6 +145,11 @@ export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: T
 
       {showDetails && (
         <div className="space-y-2 border-t border-border px-3 py-2.5">
+          {view?.approvedBy && !pending && (
+            <div className="text-[11px] text-subtle">
+              {view.approvedBy === 'kullanıcı' ? 'Sizin onayınızla çalıştırıldı.' : `Onay istenmeden çalıştırıldı: ${view.approvedBy}.`}
+            </div>
+          )}
           {!pending && (
             <details className="text-[12px]">
               <summary className="cursor-pointer text-subtle hover:text-muted">Parametreler</summary>

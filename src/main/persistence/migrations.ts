@@ -69,5 +69,31 @@ export const MIGRATIONS: readonly string[] = [
     created_at INTEGER NOT NULL
   );
   CREATE INDEX idx_file_changes_session ON file_changes(session_id, created_at);
+  `,
+  /* 3 — Aşama 4: izin modları/kuralları, geri alma, checkpoint */ `
+  ALTER TABLE sessions ADD COLUMN permission_mode TEXT CHECK (permission_mode IN ('ask','auto','bypass'));
+  ALTER TABLE projects ADD COLUMN settings TEXT;
+  ALTER TABLE file_changes ADD COLUMN before_blob TEXT;
+  ALTER TABLE file_changes ADD COLUMN reverted_at INTEGER;
+  CREATE TABLE permission_rules (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL CHECK (scope IN ('global','project','session')),
+    scope_id TEXT,
+    tool TEXT NOT NULL,
+    pattern TEXT,
+    effect TEXT NOT NULL CHECK (effect IN ('allow','deny','ask')),
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_permission_rules_scope ON permission_rules(scope, scope_id);
+  CREATE TABLE checkpoints (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('git')),
+    ref TEXT NOT NULL,
+    label TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_checkpoints_project ON checkpoints(project_id, created_at DESC);
   `
 ]

@@ -8,8 +8,10 @@ interface Rule {
   reason: string
 }
 
-const SYS_PATH = String.raw`(?:[a-z]:\\(?:windows|program files(?: \(x86\))?|programdata|users\\[^\\\s'"]+\\appdata\\roaming\\microsoft)|\$env:(?:systemroot|windir|programfiles|programdata)|%(?:systemroot|windir|programfiles|programdata)%|system32)`
-const DRIVE_ROOT = String.raw`["']?[a-z]:\\?\*?["']?(?:\s|$)`
+// Windows hem "\" hem "/" ayırıcısını kabul eder; ikisi de tanınmalı.
+const SEP = String.raw`[\\/]+`
+const SYS_PATH = String.raw`(?:[a-z]:${SEP}(?:windows|program files(?: \(x86\))?|programdata|users${SEP}[^\\/\s'"]+${SEP}appdata${SEP}roaming${SEP}microsoft)|\$env:(?:systemroot|windir|programfiles|programdata)|%(?:systemroot|windir|programfiles|programdata)%|system32)`
+const DRIVE_ROOT = String.raw`["']?[a-z]:[\\/]?\*?["']?(?:\s|$)`
 const DEL = String.raw`(?:remove-item|rm|rmdir|rd|del|erase|ri)\b`
 
 const PROTECTED: Rule[] = [

@@ -9,6 +9,7 @@ import { AgentRuntime } from './agent/runtime'
 import { ModelCatalog } from './providers/catalog'
 import { createDefaultRegistry } from './tools/registry'
 import { PermissionEngine } from './permissions/permission-engine'
+import { BackupStore } from './changes/revert'
 import { IpcRouter } from './ipc/router'
 import { registerIpc } from './ipc/register'
 import { createMainWindow, getMainWindow, isTrustedSender, DEV_URL } from './window'
@@ -67,6 +68,7 @@ if (!app.requestSingleInstanceLock()) {
       registry,
       permissions: new PermissionEngine(),
       ptys,
+      backups: new BackupStore(path.join(app.getPath('userData'), 'backups')),
       emit: (ev) => emit('chat:event', ev)
     })
 

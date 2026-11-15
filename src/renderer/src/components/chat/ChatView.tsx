@@ -7,6 +7,7 @@ import { useModels } from '../../stores/models'
 import { AssistantMessage, OrphanToolMessage, StreamingMessage, UserMessage } from './MessageItem'
 import { Composer } from './Composer'
 import { Button } from '../ui/button'
+import { effectiveMode } from '../../lib/permissions'
 
 export function ChatView() {
   const app = useApp()
@@ -95,6 +96,7 @@ export function ChatView() {
         maxSteps={stream?.maxSteps ?? 0}
         model={model}
         toolsEnabled={app.settings?.agent.toolsEnabled ?? false}
+        mode={effectiveMode(session, project, app.settings).mode}
         onModel={(r) => void app.setSessionModel(r)}
         onSend={handleSend}
         onStop={() => session && void chat.cancel(session.id)}
@@ -112,7 +114,7 @@ function EmptyState({ projectName, noModels, hasModel }: { projectName: string; 
       <MessageSquarePlus className="size-9 text-subtle" />
       <h2 className="text-lg font-semibold">{projectName}</h2>
       <p className="max-w-md text-[13px] text-muted">
-        Bu projede yeni bir sohbet başlatın. Ajan proje dosyalarını okuyabilir, düzenleyebilir ve komut çalıştırabilir; yazma ve komut işlemleri için onayınızı ister.
+        Bu projede yeni bir sohbet başlatın. Ajan proje dosyalarını okuyabilir, düzenleyebilir ve komut çalıştırabilir; hangi işlemlerin onay isteyeceğini üst çubuktaki izin modu belirler.
       </p>
       {(noModels || !hasModel) && (
         <div className="mt-2 flex max-w-md flex-col items-center gap-2 rounded-lg border border-border bg-panel px-4 py-3 text-[12.5px] text-muted">

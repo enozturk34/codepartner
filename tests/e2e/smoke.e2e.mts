@@ -50,9 +50,22 @@ const mock = await startMockServer({
     { toolCalls: [{ name: 'create_file', args: { path: 'notlar/hello.txt', content: 'Merhaba dünya\n' } }] },
     { toolCalls: [{ name: 'edit_file', args: { path: 'notlar/hello.txt', old_string: 'dünya', new_string: 'CodePartner' } }] },
     { toolCalls: [{ name: 'run_command', args: { command: 'node -e "console.log(\'cp-agent-ok\')"' } }] },
-    { text: 'Görev tamamlandı: notlar/hello.txt oluşturuldu ve düzenlendi.' }
+    { text: 'Görev tamamlandı: notlar/hello.txt oluşturuldu ve düzenlendi.' },
+    { toolCalls: [{ name: 'create_file', args: { path: 'bypass/oto.txt', content: 'onaysız\n' } }] },
+    { toolCalls: [{ name: 'run_command', args: { command: 'Remove-Item -Recurse -Force C:\\Windows\\Temp\\cp-e2e-yok' } }] },
+    { text: 'Bypass görevi bitti.' }
   ]
 })
+// Proje bir Git deposu olsun: ajan ilk değişiklikten önce otomatik checkpoint almalı
+{
+  const { execFileSync } = await import('node:child_process')
+  const g = (...a: string[]): void => void execFileSync('git', a, { cwd: projectDir, stdio: 'ignore' })
+  g('init', '-b', 'main')
+  g('config', 'user.email', 'e2e@example.com')
+  g('config', 'user.name', 'E2E')
+  g('add', '.')
+  g('commit', '-m', 'ilk')
+}
 let app: ElectronApplication | null = null
 let page: Page
 
@@ -164,6 +177,50 @@ try {
     await page.getByRole('button', { name: 'Sağ panel' }).click()
   })
 
+  await step('Otomatik Git checkpoint alındı ve Checkpoint sekmesinde listeleniyor', async () => {
+    await page.getByRole('button', { name: 'Sağ panel' }).click()
+    const panel = page.getByTestId('right-panel')
+    await panel.getByRole('button', { name: 'Checkpoint', exact: true }).click()
+    await panel.getByText(/Görev öncesi:/).first().waitFor({ timeout: 10000 })
+    await page.getByRole('button', { name: 'Sağ panel' }).click()
+  })
+
+  await step('"İzinleri atla" açık onay diyaloğuyla etkinleşir — kabul testi 7', async () => {
+    await page.getByTestId('mode-picker').click()
+    await page.getByRole('menuitem', { name: /İzinleri atla/ }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('Her modda engelli kalanlar').waitFor()
+    const confirm = dialog.getByRole('button', { name: 'Etkinleştir' })
+    assert.equal(await confirm.isDisabled(), true, 'onay kutusu işaretlenmeden etkinleştirilememeli')
+    await dialog.getByRole('checkbox').check()
+    await page.screenshot({ path: path.join(shots, '08-bypass-dialog.png') })
+    await confirm.click()
+    await page.getByTestId('mode-picker').getByText('İzinleri atla').waitFor()
+  })
+
+  await step('Bypass: normal işlem onaysız yapılır, korunan işlem yine engellenir — kabul testleri 7, 15', async () => {
+    const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
+    await box.fill('bypass modunda dosya oluştur')
+    await box.press('Enter')
+    await page.getByText('Bypass görevi bitti.').waitFor({ timeout: 20000 })
+    assert.equal(await page.locator('[data-testid="tool-card"][data-status="pending_approval"]').count(), 0, 'onay kartı çıkmamalı')
+    const fs = await import('node:fs')
+    assert.equal(fs.readFileSync(path.join(projectDir, 'bypass', 'oto.txt'), 'utf8'), 'onaysız\n')
+    await page.locator('[data-testid="tool-card"][data-status="denied"]').getByText(/Komut: Remove-Item/).waitFor()
+    await page.screenshot({ path: path.join(shots, '09-bypass-run.png') })
+  })
+
+  await step('Değişiklik sağ panelden geri alınır (undo)', async () => {
+    await page.getByRole('button', { name: 'Sağ panel' }).click()
+    const panel = page.getByTestId('right-panel')
+    await panel.getByRole('button', { name: /Değişiklikler/ }).click()
+    await panel.getByRole('button', { name: 'Geri al: bypass/oto.txt' }).click()
+    await panel.getByText('geri alındı').first().waitFor({ timeout: 10000 })
+    const fs = await import('node:fs')
+    assert.equal(fs.existsSync(path.join(projectDir, 'bypass', 'oto.txt')), false)
+    await page.getByRole('button', { name: 'Sağ panel' }).click()
+  })
+
   await step('Monaco editörde dosya açılır, düzenlenir ve Ctrl+S ile kaydedilir', async () => {
     const pane = page.getByTestId('editor-pane')
     await pane.getByPlaceholder(/Dosya aç/).fill('README.md')
@@ -182,6 +239,23 @@ try {
       await new Promise((r) => setTimeout(r, 100))
     }
     await page.getByTitle('Editörü kapat').click()
+  })
+
+  await step('Ayarlar → İzinler: geçmiş görünür, kural eklenir/silinir; Proje ayarları açılır', async () => {
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'İzinler', exact: true }).click()
+    await page.getByText('Varsayılan izin modu').waitFor()
+    await page.getByText('Reddedildi').first().waitFor({ timeout: 5000 })
+    await page.getByPlaceholder(/komut öneki/).fill('npm test')
+    await page.getByRole('button', { name: 'Kural ekle' }).click()
+    const row = page.getByTestId('rule-row').filter({ hasText: 'npm test' })
+    await row.waitFor()
+    await page.screenshot({ path: path.join(shots, '10-permissions.png') })
+    await row.getByTitle('Kuralı sil').click()
+    await row.waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: 'Proje ayarları', exact: true }).click()
+    await page.getByText('Otomatik Git checkpoint').waitFor()
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
   })
 
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {

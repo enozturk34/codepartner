@@ -11,14 +11,26 @@ export interface ToolContext {
   toolCallId: string
   signal: AbortSignal
   settings: AgentSettings
+  /** Kullanıcının izin verdiği proje dışı dizinler */
+  allowedDirs: readonly string[]
   files: ProjectFiles
   ptys: PtyManager
-  recordChange(c: { path: string; newPath?: string | null; op: FileChange['op']; before: string | null; after: string | null }): FileChange
+  recordChange(c: {
+    path: string
+    newPath?: string | null
+    op: FileChange['op']
+    before: string | null
+    after: string | null
+    beforeBlob?: string | null
+  }): FileChange
+  /** İkili dosyayı silmeden önce yedekler; yedeğin yolunu döndürür */
+  backupFile(abs: string): Promise<string>
   setPlan(steps: PlanStep[]): void
 }
 
 export interface RiskContext {
   projectRoot: string
+  allowedDirs: readonly string[]
 }
 
 export interface ToolResult {

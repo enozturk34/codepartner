@@ -1,14 +1,15 @@
-// Dosya araçları. Tüm yollar resolveWithinRoot ile doğrulanır (realpath + junction + hassas dosya).
+// Dosya araçları. Tüm yollar resolveScoped ile doğrulanır: realpath + junction + hassas dosya;
+// proje dışına yalnızca kullanıcının izin verdiği dizinlerde çıkılabilir.
 import { existsSync, statSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, rmdir, stat, writeFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { applyPatch, createTwoFilesPatch, parsePatch } from 'diff'
-import { resolveWithinRoot } from '../security/paths'
+import { resolveScoped } from '../security/paths'
 import type { ToolRisk } from '@shared/types'
-import { defineTool, ToolError, type ToolContext, type ToolDefinition, type ToolResult } from './types'
-import { isBinaryFile } from './project-files'
+import { defineTool, ToolError, type RiskContext, type ToolContext, type ToolDefinition, type ToolResult } from './types'
+import { isBinaryFile, ProjectFiles } from './project-files'
 
 const MAX_READ_BYTES = 5 * 1024 * 1024
 const MAX_SEARCH_FILE_BYTES = 1024 * 1024
@@ -16,17 +17,26 @@ const MAX_DIFF_CHARS = 100_000
 
 const relPath = z.string().min(1).max(1000).describe('Proje köküne göre göreli yol (ör. src/index.ts)')
 
-const projectRisk = (kind: ToolRisk['kind']) => (root: string, ...paths: string[]): ToolRisk => {
-  for (const p of paths) resolveWithinRoot(root, p) // proje dışı / hassas yol → hata fırlatır
-  return { kind, scope: 'project' }
+const scopedRisk = (kind: ToolRisk['kind']) => (c: RiskContext, ...paths: string[]): ToolRisk => {
+  // Proje/izinli dizin dışı veya hassas yol → hata fırlatır (Permission Engine'de reddedilir)
+  const resolved = paths.map((p) => resolveScoped(c.projectRoot, c.allowedDirs, p))
+  return { kind, scope: resolved.some((r) => r.scope === 'outside') ? 'outside' : 'project', paths: resolved.map((r) => r.abs) }
 }
-const readRisk = projectRisk('read')
-const writeRisk = projectRisk('write')
-const deleteRisk = projectRisk('delete')
+const readRisk = scopedRisk('read')
+const writeRisk = scopedRisk('write')
+const deleteRisk = scopedRisk('delete')
 
-function resolve(ctx: ToolContext, p: string): { abs: string; rel: string } {
-  const abs = resolveWithinRoot(ctx.projectRoot, p)
-  return { abs, rel: ctx.files.toRel(abs) }
+interface Resolved {
+  abs: string
+  /** Proje içinde köke göre göreli (POSIX), dışarıda mutlak yol */
+  rel: string
+  files: ProjectFiles
+}
+
+function resolve(ctx: ToolContext, p: string): Resolved {
+  const r = resolveScoped(ctx.projectRoot, ctx.allowedDirs, p)
+  if (r.scope === 'project') return { abs: r.abs, rel: ctx.files.toRel(r.abs), files: ctx.files }
+  return { abs: r.abs, rel: r.abs, files: new ProjectFiles(r.base) }
 }
 
 async function readText(abs: string): Promise<string> {
@@ -73,15 +83,14 @@ const listFiles = defineTool({
     depth: z.number().int().min(1).max(8).default(2).describe('Alt klasör derinliği'),
     limit: z.number().int().min(1).max(2000).default(400)
   }),
-  risk: (a, c) => readRisk(c.projectRoot, a.path),
+  risk: (a, c) => readRisk(c, a.path),
   summarize: (a) => `Listele: ${a.path}`,
   async execute(a, ctx) {
-    const { abs, rel } = resolve(ctx, a.path)
+    const { abs, rel, files } = resolve(ctx, a.path)
     if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new ToolError(`Klasör bulunamadı: ${a.path}`)
-    const { entries, truncated } = await ctx.files.walk(abs, { maxDepth: a.depth, limit: a.limit, signal: ctx.signal })
-    const base = rel === '.' ? '' : `${rel}/`
+    const { entries, truncated } = await files.walk(abs, { maxDepth: a.depth, limit: a.limit, signal: ctx.signal })
     const lines = entries.map((e) => {
-      const inner = e.rel.slice(base.length)
+      const inner = path.relative(abs, e.abs).split(path.sep).join('/')
       const depth = inner.split('/').length - 1
       return `${'  '.repeat(depth)}${path.posix.basename(inner)}${e.isDir ? '/' : ''}`
     })
@@ -100,7 +109,7 @@ const readFileTool = defineTool({
     offset: z.number().int().min(1).optional().describe('Başlangıç satırı (1 tabanlı)'),
     limit: z.number().int().min(1).max(5000).default(2000).describe('Okunacak satır sayısı')
   }),
-  risk: (a, c) => readRisk(c.projectRoot, a.path),
+  risk: (a, c) => readRisk(c, a.path),
   summarize: (a) => `Oku: ${a.path}${a.offset ? ` (satır ${a.offset}+)` : ''}`,
   async execute(a, ctx) {
     const { abs, rel } = resolve(ctx, a.path)
@@ -121,7 +130,7 @@ const inspectFile = defineTool({
   description: 'Dosya/klasör hakkında bilgi verir: tür, boyut, satır sayısı, değiştirilme zamanı, ikili olup olmadığı.',
   category: 'file',
   schema: z.object({ path: relPath }),
-  risk: (a, c) => readRisk(c.projectRoot, a.path),
+  risk: (a, c) => readRisk(c, a.path),
   summarize: (a) => `İncele: ${a.path}`,
   async execute(a, ctx) {
     const { abs, rel } = resolve(ctx, a.path)
@@ -150,16 +159,17 @@ const searchFiles = defineTool({
     path: relPath.default('.'),
     limit: z.number().int().min(1).max(2000).default(300)
   }),
-  risk: (a, c) => readRisk(c.projectRoot, a.path),
+  risk: (a, c) => readRisk(c, a.path),
   summarize: (a) => `Dosya ara: ${a.pattern}`,
   async execute(a, ctx) {
-    const { abs } = resolve(ctx, a.path)
-    const { entries } = await ctx.files.walk(abs, { limit: 50_000, signal: ctx.signal })
+    const { abs, files } = resolve(ctx, a.path)
+    const show = (rel: string): string => (files === ctx.files ? rel : path.join(files.root, rel))
+    const { entries } = await files.walk(abs, { limit: 50_000, signal: ctx.signal })
     const hits: string[] = []
     for (const e of entries) {
       if (e.isDir) continue
       if (path.matchesGlob(e.rel, a.pattern) || path.matchesGlob(path.posix.basename(e.rel), a.pattern)) {
-        hits.push(e.rel)
+        hits.push(show(e.rel))
         if (hits.length >= a.limit) break
       }
     }
@@ -179,21 +189,22 @@ const searchInFiles = defineTool({
     glob: z.string().max(500).optional().describe('Yalnızca bu glob desenine uyan dosyalar'),
     limit: z.number().int().min(1).max(1000).default(200)
   }),
-  risk: (a, c) => readRisk(c.projectRoot, a.path),
+  risk: (a, c) => readRisk(c, a.path),
   summarize: (a) => `İçerikte ara: ${a.query}`,
   async execute(a, ctx) {
-    const { abs } = resolve(ctx, a.path)
+    const { abs, files } = resolve(ctx, a.path)
+    const show = (rel: string): string => (files === ctx.files ? rel : path.join(files.root, rel))
     let re: RegExp
     try {
       re = new RegExp(a.regex ? a.query : a.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), a.case_sensitive ? '' : 'i')
     } catch (err) {
       throw new ToolError(`Geçersiz düzenli ifade: ${(err as Error).message}`)
     }
-    const { entries } = await ctx.files.walk(abs, { limit: 50_000, signal: ctx.signal })
+    const { entries } = await files.walk(abs, { limit: 50_000, signal: ctx.signal })
     const hits: string[] = []
     let scanned = 0
     for (const e of entries) {
-      if (e.isDir || ctx.files.isSensitive(e.rel)) continue
+      if (e.isDir || files.isSensitive(e.rel)) continue
       if (a.glob && !path.matchesGlob(e.rel, a.glob)) continue
       if (ctx.signal.aborted) break
       try {
@@ -203,7 +214,7 @@ const searchInFiles = defineTool({
         const lines = (await readFile(e.abs, 'utf8')).split(/\r?\n/)
         for (let i = 0; i < lines.length; i++) {
           if (re.test(lines[i]!)) {
-            hits.push(`${e.rel}:${i + 1}: ${lines[i]!.trim().slice(0, 300)}`)
+            hits.push(`${show(e.rel)}:${i + 1}: ${lines[i]!.trim().slice(0, 300)}`)
             if (hits.length >= a.limit) break
           }
         }
@@ -223,7 +234,7 @@ const createFile = defineTool({
   description: 'Yeni bir dosya oluşturur (üst klasörler otomatik oluşturulur). Dosya zaten varsa hata verir; o durumda edit_file veya write_file kullanın.',
   category: 'file',
   schema: z.object({ path: relPath, content: z.string().max(5_000_000) }),
-  risk: (a, c) => writeRisk(c.projectRoot, a.path),
+  risk: (a, c) => writeRisk(c, a.path),
   summarize: (a) => `Oluştur: ${a.path}`,
   async execute(a, ctx) {
     const { abs, rel } = resolve(ctx, a.path)
@@ -238,7 +249,7 @@ const writeFileTool = defineTool({
   description: 'Dosyanın tüm içeriğini yazar (yoksa oluşturur, varsa üzerine yazar). Küçük değişiklikler için edit_file tercih edin.',
   category: 'file',
   schema: z.object({ path: relPath, content: z.string().max(5_000_000) }),
-  risk: (a, c) => writeRisk(c.projectRoot, a.path),
+  risk: (a, c) => writeRisk(c, a.path),
   summarize: (a) => `Yaz: ${a.path}`,
   async execute(a, ctx) {
     const { abs, rel } = resolve(ctx, a.path)
@@ -259,7 +270,7 @@ const editFile = defineTool({
     new_string: z.string(),
     replace_all: z.boolean().default(false)
   }),
-  risk: (a, c) => writeRisk(c.projectRoot, a.path),
+  risk: (a, c) => writeRisk(c, a.path),
   summarize: (a) => `Düzenle: ${a.path}`,
   async execute(a, ctx) {
     const { abs, rel } = resolve(ctx, a.path)
@@ -298,7 +309,7 @@ const applyPatchTool = defineTool({
     if (files.length === 0) throw new ToolError('Yamada dosya bulunamadı')
     const paths = files.flatMap((f) => [stripPrefix(f.oldFileName), stripPrefix(f.newFileName)]).filter((p): p is string => !!p)
     const deletes = files.some((f) => stripPrefix(f.newFileName) === null)
-    return (deletes ? deleteRisk : writeRisk)(c.projectRoot, ...paths)
+    return (deletes ? deleteRisk : writeRisk)(c, ...paths)
   },
   summarize: (a) => {
     const files = parsePatch(a.patch).map((f) => stripPrefix(f.newFileName) ?? stripPrefix(f.oldFileName))
@@ -346,7 +357,7 @@ const deleteFile = defineTool({
   schema: z.object({ path: relPath }),
   risk: (a, c) => {
     if (path.resolve(c.projectRoot, a.path) === path.resolve(c.projectRoot)) throw new ToolError('Proje kökü silinemez')
-    return deleteRisk(c.projectRoot, a.path)
+    return deleteRisk(c, a.path)
   },
   summarize: (a) => `Sil: ${a.path}`,
   async execute(a, ctx) {
@@ -358,7 +369,15 @@ const deleteFile = defineTool({
       await rmdir(abs)
       return { output: `${rel}/ klasörü silindi.` }
     }
-    const before = (await isBinaryFile(abs)) ? null : await readText(abs)
+    const binary = (await isBinaryFile(abs)) || s.size > MAX_READ_BYTES
+    if (binary) {
+      // İkili/büyük dosyalar metin günlüğüne sığmaz: silmeden önce yedek dosyaya kopyalanır.
+      const blob = await ctx.backupFile(abs)
+      await rm(abs)
+      const change = ctx.recordChange({ path: rel, op: 'delete', before: null, after: null, beforeBlob: blob })
+      return { output: `${rel} silindi (yedeklendi).`, fileChangeId: change.id }
+    }
+    const before = await readText(abs)
     await rm(abs)
     return changeResult(ctx, `${rel} silindi.`, rel, 'delete', before, null)
   }
@@ -380,7 +399,7 @@ const renameFile = defineTool({
   description: 'Dosya veya klasörü aynı dizin içinde yeniden adlandırır.',
   category: 'file',
   schema: z.object({ path: relPath, new_name: z.string().min(1).max(255).regex(/^[^\\/:*?"<>|]+$/, 'Geçersiz dosya adı') }),
-  risk: (a, c) => writeRisk(c.projectRoot, a.path, path.join(path.dirname(a.path), a.new_name)),
+  risk: (a, c) => writeRisk(c, a.path, path.join(path.dirname(a.path), a.new_name)),
   summarize: (a) => `Yeniden adlandır: ${a.path} → ${a.new_name}`,
   execute: (a, ctx) => moveImpl(ctx, a.path, path.join(path.dirname(a.path), a.new_name))
 })
@@ -390,7 +409,7 @@ const moveFile = defineTool({
   description: 'Dosya veya klasörü proje içinde başka bir konuma taşır.',
   category: 'file',
   schema: z.object({ from: relPath, to: relPath }),
-  risk: (a, c) => writeRisk(c.projectRoot, a.from, a.to),
+  risk: (a, c) => writeRisk(c, a.from, a.to),
   summarize: (a) => `Taşı: ${a.from} → ${a.to}`,
   execute: (a, ctx) => moveImpl(ctx, a.from, a.to)
 })
@@ -400,7 +419,7 @@ const createDirectory = defineTool({
   description: 'Klasör oluşturur (üst klasörlerle birlikte).',
   category: 'file',
   schema: z.object({ path: relPath }),
-  risk: (a, c) => writeRisk(c.projectRoot, a.path),
+  risk: (a, c) => writeRisk(c, a.path),
   summarize: (a) => `Klasör oluştur: ${a.path}`,
   async execute(a, ctx) {
     const { abs, rel } = resolve(ctx, a.path)

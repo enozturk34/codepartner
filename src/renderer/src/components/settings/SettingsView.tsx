@@ -26,6 +26,8 @@ import { cn, formatBytes, formatTokens } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Badge, Input, Switch } from '../ui/primitives'
 import { CapabilityIcons } from '../chat/ModelPicker'
+import { Card, Row, Segmented, Title } from './parts'
+import { PermissionsSection, ProjectSection } from './PermissionsSections'
 
 interface NavItem {
   id: SettingsSection | string
@@ -41,10 +43,10 @@ const NAV: NavItem[] = [
   { id: 'models', label: 'Yerel modeller', icon: <Cpu /> },
   { id: 'openrouter', label: 'OpenRouter', icon: <Cloud />, phase: 5 },
   { id: 'agent', label: 'Agent ayarları', icon: <Bot /> },
-  { id: 'permissions', label: 'İzinler', icon: <Shield />, phase: 4 },
+  { id: 'permissions', label: 'İzinler', icon: <Shield /> },
   { id: 'computer', label: 'Computer Use', icon: <Monitor />, phase: 6 },
   { id: 'terminal', label: 'Terminal', icon: <SquareTerminal /> },
-  { id: 'project', label: 'Proje ayarları', icon: <FolderCog />, phase: 4 },
+  { id: 'project', label: 'Proje ayarları', icon: <FolderCog /> },
   { id: 'mcp', label: 'MCP', icon: <Plug />, phase: 7 },
   { id: 'memory', label: 'Hafıza', icon: <Brain />, phase: 7 },
   { id: 'shortcuts', label: 'Kısayollar', icon: <Keyboard /> }
@@ -83,55 +85,12 @@ export function SettingsView() {
           {settingsSection === 'providers' && <ProvidersSection />}
           {settingsSection === 'models' && <ModelsSection />}
           {settingsSection === 'agent' && <AgentSection />}
+          {settingsSection === 'permissions' && <PermissionsSection />}
+          {settingsSection === 'project' && <ProjectSection />}
           {settingsSection === 'terminal' && <TerminalSection />}
           {settingsSection === 'shortcuts' && <ShortcutsSection />}
         </div>
       </div>
-    </div>
-  )
-}
-
-function Title({ children, desc }: { children: ReactNode; desc?: string }) {
-  return (
-    <div className="mb-6">
-      <h2 className="text-lg font-semibold">{children}</h2>
-      {desc && <p className="mt-1 text-[13px] text-muted">{desc}</p>}
-    </div>
-  )
-}
-
-function Row({ label, desc, children }: { label: string; desc?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-6 border-b border-border py-3.5 last:border-b-0">
-      <div className="min-w-0">
-        <div className="text-[13px] font-medium">{label}</div>
-        {desc && <div className="mt-0.5 text-[12px] text-muted">{desc}</div>}
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
-  )
-}
-
-function Card({ children }: { children: ReactNode }) {
-  return <div className="rounded-lg border border-border bg-panel px-4">{children}</div>
-}
-
-function Segmented<T extends string | number>({ value, options, onChange }: { value: T; options: { value: T; label: string; disabled?: boolean }[]; onChange(v: T): void }) {
-  return (
-    <div className="flex rounded-md border border-border bg-panel-2 p-0.5">
-      {options.map((o) => (
-        <button
-          key={String(o.value)}
-          disabled={o.disabled}
-          onClick={() => onChange(o.value)}
-          className={cn(
-            'rounded px-2.5 py-1 text-[12px] disabled:opacity-40',
-            value === o.value ? 'bg-elevated text-fg shadow' : 'text-muted hover:text-fg'
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
     </div>
   )
 }
@@ -383,7 +342,7 @@ function AgentSection() {
   const a = settings.agent
   return (
     <>
-      <Title desc="Ajanın araç kullanımı ve çalışma sınırları. İzin modları (Onay iste / Otomatik / İzinleri atla) Aşama 4'te eklenecek; şu an yazma ve komut işlemleri her zaman onay ister.">
+      <Title desc="Ajanın araç kullanımı ve çalışma sınırları. İzin modları ve kurallar İzinler bölümünde.">
         Agent ayarları
       </Title>
       <Card>

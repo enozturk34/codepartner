@@ -1,6 +1,6 @@
 import { z, type ZodType } from 'zod'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
-import { agentSettingsSchema, localProviderIdSchema, modelRefSchema, shellIdSchema } from '../settings'
+import { agentSettingsSchema, localProviderIdSchema, modelRefSchema, permissionModeSchema, shellIdSchema } from '../settings'
 
 const id = z.string().uuid()
 const none = z.undefined()
@@ -44,7 +44,45 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'chat:send': z.object({ sessionId: id, content: z.string().trim().min(1).max(200_000) }),
   'chat:cancel': z.object({ requestId: id }),
   // Araç çağrı kimlikleri sağlayıcıdan gelir (UUID olmayabilir); karakter kümesi sınırlandırılır.
-  'agent:approve': z.object({ toolCallId: z.string().min(1).max(200).regex(/^[\w.:-]+$/), decision: z.enum(['allow', 'allow_session', 'deny']) }),
+  'agent:approve': z.object({
+    toolCallId: z.string().min(1).max(200).regex(/^[\w.:-]+$/),
+    decision: z.enum(['allow', 'allow_session', 'allow_project', 'deny'])
+  }),
+  'files:revert': z.object({ id, force: z.boolean().optional() }),
+  'files:revertSession': z.object({ sessionId: id }),
+  'sessions:setMode': z.object({ id, mode: permissionModeSchema.nullable(), acknowledged: z.boolean().optional() }),
+  'projects:updateSettings': z.object({
+    id,
+    patch: z
+      .object({
+        defaultMode: permissionModeSchema.nullable(),
+        autoCheckpoint: z.boolean(),
+        deniedPaths: z.array(z.string().trim().min(1).max(500)).max(100)
+      })
+      .partial()
+      .strict(),
+    acknowledged: z.boolean().optional()
+  }),
+  'permissions:setDefaultMode': z.object({ mode: permissionModeSchema, acknowledged: z.boolean().optional() }),
+  'permissions:rules': none,
+  'permissions:addRule': z
+    .object({
+      scope: z.enum(['global', 'project', 'session']),
+      scopeId: z.string().uuid().nullable(),
+      tool: z.string().regex(/^(\*|[a-z][a-z0-9_]{1,63})$/, 'Geçersiz araç adı'),
+      pattern: z.string().trim().min(1).max(500).nullable(),
+      effect: z.enum(['allow', 'deny', 'ask'])
+    })
+    .strict()
+    .refine((r) => (r.scope === 'global') === (r.scopeId === null), 'Genel kuralda kapsam kimliği olmamalı; proje/oturum kuralında olmalı'),
+  'permissions:removeRule': z.object({ id }),
+  'permissions:pickDir': z.object({ list: z.enum(['allowed', 'denied']) }),
+  'permissions:removeDir': z.object({ list: z.enum(['allowed', 'denied']), path: z.string().min(1).max(1000) }),
+  'permissions:history': z.object({ limit: z.number().int().min(1).max(1000) }),
+  'permissions:reset': none,
+  'checkpoints:list': z.object({ projectId: id }),
+  'checkpoints:create': z.object({ projectId: id, label: z.string().trim().min(1).max(200).optional() }),
+  'checkpoints:restore': z.object({ id }),
   'agent:pause': z.object({ requestId: id }),
   'agent:resume': z.object({ requestId: id }),
   'agent:plan': z.object({ sessionId: id }),
