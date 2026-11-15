@@ -2,6 +2,8 @@
 
 Windows 11 için masaüstü AI kodlama ajanı. Yerel modellerle (Ollama, LM Studio; hedef Gemma 4 12B) ve bulut modellerle (OpenRouter, OpenAI uyumlu özel sağlayıcılar) çalışır. Arayüz Türkçedir.
 
+> **Aşama 10.6 (birleşik çalışma modları):** Üst menüde **Manual / Intelligent / Free**. Manual: seçtiğiniz tek model tüm çağrılarda (analiz, planlama, alt ajanlar), otomatik geçiş yok. Intelligent: Merkezi Orchestrator + model yönlendirici görev başına model seçer, gerekçe ve maliyet kaydedilir. Free: yalnızca yerel modeller ve tüm fiyat alanları sağlayıcıdan $0 doğrulanmış modeller; **Free Mode güvenlik katmanı main süreçte her model/medya çağrısından, retry ve yedekten önce** çalışır, ücretli/fiyatı bilinmeyen çağrı başlatılmaz. Mod görev başında anlık görüntü alınır (çalışan görev etkilenmez); oturum/proje/genel tercih ve mod yeniden açılışta korunur. Ayrıntı: [CODEPARTNER_PHASE_10_6_REPORT.md](CODEPARTNER_PHASE_10_6_REPORT.md).
+>
 > **Durum (0.2.1):** Aşama 0–9.7 tamamlandı; 0.2.1 ekleri: oturum dallandırma (tamamı veya bir yanıttan), sabitleme ve arşiv, Hesap kullanımı paneli (OpenRouter kullanımı/limiti, Claude abonelik kotası), dile duyarlı token tahmini (Türkçe). Aşama 9.7 (üretim sertleştirmesi): Claude Agent'ın tüm dosya/terminal/Git işlemleri CodePartner MCP izin köprüsünden ve izin motorundan geçer; değişiklikler SHA-256 özetleriyle, komutlar çıkış koduyla günlüklenir; Claude aboneliği ve API anahtarı ayrı seçeneklerdir (abonelik yalnızca uygunluk kontrolüyle); yeni installer kurulum/yükseltme/kaldırma testinden geçti. Gerçek sağlayıcı testleri: OpenRouter, prompt önbelleği ve Claude Code (abonelik) PASS; Anthropic API anahtarı yolu NOT TESTED: [CODEPARTNER_PHASE_9_7_REPORT.md](CODEPARTNER_PHASE_9_7_REPORT.md).
 >
 > Aşama 0–9.6: Aşama 9: Ajan Yönetim Merkezi (canlı ajan durumu, hiyerarşi, olaylar), token/maliyet motoru ve bütçeler, Model Performansı ve kontrollü benchmark, Claude Agent arka ucu (resmi Claude Code CLI, yalnızca Anthropic API anahtarıyla; abonelik modu kapalı), sağlayıcı prompt önbelleği, yerel bağlam ve yanıt önbelleği, akıllı model yönlendirici, birleşik maliyet panosu. Aşama 9 özellikleri sahte sağlayıcıyla test edildi; gerçek sağlayıcı doğrulaması için bkz. [CODEPARTNER_PHASE_9_REPORT.md](CODEPARTNER_PHASE_9_REPORT.md).
@@ -42,8 +44,9 @@ npm 11, yükleme betiklerini yalnızca `package.json → allowScripts` içindeki
 ## Testler
 ```bash
 npm run typecheck          # main/preload, renderer ve e2e için TypeScript
-npm test                   # Vitest birim/entegrasyon testleri (257 test)
-npm run build && npm run test:e2e        # gerçek Electron penceresiyle uçtan uca test (32 adım)
+npm test                   # Vitest birim/entegrasyon testleri (379 test, 29 dosya)
+npm run build && npm run test:e2e        # gerçek Electron penceresiyle uçtan uca test (42 adım)
+npx vitest run -c vitest.live.config.mts tests/live/free-mode.live.test.ts   # Free Mode, gerçek OpenRouter kataloğu (anahtarsız, $0); CP_LIVE_OLLAMA=1 → gerçek Ollama
 npm run isolated -- node tests/e2e/upgrade.e2e.mts --old <eski-setup.exe>   # kurulum/yükseltme/kaldırma (9 adım; yeni installer package.json sürümünden)
 npm run test:real -- openrouter --model <model> --max-usd 0.02   # gerçek sağlayıcı testleri (anahtar ortam değişkeninden; bkz. 9.7 raporu)
 npm run dist:dir && npm run test:e2e:packaged   # aynı E2E, paketlenmiş CodePartner.exe ile
@@ -88,6 +91,7 @@ Gerçek model doğrulama raporu: [CODEPARTNER_REAL_MODEL_VALIDATION.md](CODEPART
 | MCP sunucuları (stdio / HTTP), şifreli sırlar, izin motoru entegrasyonu | ✅ |
 | Windows NSIS installer | ✅ 0.4.0 (Aşama 10.1–10.5 dahil; 0.3.0 → 0.4.0 yükseltme 9/9, kurulu exe'de E2E 40/40, sessiz kaldırma temiz; imzasız, otomatik güncelleme yok) |
 | Akıllı model yönlendirici ve uzman model seçimi (Aşama 10.5): kaynak etiketli yetenek kaydı, görev başına model, bütçe, sabitleme, kurallı yedek, karar kaydı | ✅ (mock + gerçek Ollama; gerçek OpenRouter çağrısı kullanıcı anahtarıyla) |
+| Birleşik çalışma modları (Aşama 10.6): Manual / Intelligent / Free, kapsam (oturum → proje → genel), backend Free Mode güvenlik katmanı (fiyat + tüm uç noktalar + adres; retry/yedek dahil), ücretsiz katalog, mod bazında maliyet | ✅ (mock + gerçek OpenRouter kataloğu/uç nokta fiyatları; gerçek ücretsiz sohbet ve gerçek Ollama Free görevi NOT TESTED — rapor) |
 | **Ajan Yönetim Merkezi** (kenar çubuğu → Ajanlar): canlı ajan listesi, gerçek olaylardan durumlar, hiyerarşi, detay, Pause/Resume/Cancel/Retry | ✅ (sahte modelle) |
 | Token Usage Engine + Cost Calculation Engine (sağlayıcı maliyeti öncelikli, fiyat anlık görüntüsü, yerel $0, usage yoksa tahmin yok) | ✅ (sahte sağlayıcıyla) |
 | Bütçeler (oturum/proje/ajan/günlük; uyarı, aşımda onay) | ✅ |
@@ -142,6 +146,7 @@ Ayrıntılar: [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md)
 - Ollama'nın OpenAI uyumlu uç noktası `num_ctx` almaz; Ollama'nın varsayılan bağlamı küçükse uzun araç tanımları kırpılabilir.
 - Komut sınıflandırıcı desen tabanlı bir güvenlik ağıdır, kum havuzu değildir.
 - Installer kod imzalı değildir; otomatik güncelleme yoktur.
+- Free Mode terminal komutlarının (ör. `curl` ile ücretli bir API'ye istek) maliyetini denetleyemez; bunlar yalnızca izin motorundan geçer. MCP araçları Free Mode'da varsayılan kapalıdır.
 - Daha fazlası: [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md#bilinen-sınırlamalar--sonraki-adımlar)
 
 ## Dokümanlar
