@@ -1,7 +1,7 @@
 import { z, type ZodType } from 'zod'
 import { OLLAMA_MODEL_RE } from '../local-ai/ollama-manager'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
-import { agentSettingsSchema, orchestratorSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema } from '../settings'
+import { agentSettingsSchema, orchestratorSchema, routingSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema } from '../settings'
 
 const id = z.string().uuid()
 const apiKeySchema = z
@@ -33,6 +33,8 @@ const partialSettings = z
     caching: z.object({ mode: z.enum(['automatic', 'aggressive', 'disabled']), responseCache: z.boolean() }).partial(),
     router: routerSchema.partial(),
     orchestrator: orchestratorSchema.partial().strict(),
+    // Sabitlemeler 'routing:setPin' ile değişir (kaldırma desteklensin diye)
+    routing: routingSchema.omit({ pins: true }).partial().strict(),
     agent: agentSettingsSchema.partial(),
     // Ana anahtar (enabled) yalnızca 'computer:setEnabled' ile, açık onayla değiştirilir
     computerUse: computerUseSchema.omit({ enabled: true }).partial(),

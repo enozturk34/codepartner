@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { PROVIDER_ID_RE, type AppSettings } from '@shared/types'
+import { DEFAULT_ROUTING_WEIGHTS } from '@shared/routing-types'
 import type { DeepPartial } from '@shared/ipc'
 import type { KeyValueRepo } from './persistence/repositories'
 
@@ -74,6 +75,25 @@ export const orchestratorSchema = z.object({
   taskBudgetUsd: z.number().positive().max(1000).nullable()
 })
 
+const capKeySchema = z.enum(['tool_calling', 'vision', 'reasoning', 'coding', 'architecture', 'research', 'image_generation', 'image_editing', 'video_generation', 'audio_input', 'audio_output', 'tts', 'asr', 'music', 'streaming'])
+const tierSchema = z.enum(['light', 'standard', 'strong', 'frontier'])
+const weight = z.number().min(0).max(1)
+export const routingSchema = z.object({
+  enabled: z.boolean(),
+  quality: z.enum(['economy', 'balanced', 'max']),
+  latency: z.enum(['fast', 'balanced', 'quality']),
+  pins: z
+    .object({ senior_coder: modelRefSchema, routine_coder: modelRefSchema, researcher: modelRefSchema, creative_director: modelRefSchema, tester: modelRefSchema })
+    .partial()
+    .strict(),
+  weights: z
+    .object({ capability: weight, quality: weight, success: weight, benchmark: weight, cost: weight, context: weight, tools: weight, speed: weight, preference: weight, privacy: weight, availability: weight })
+    .strict(),
+  overrides: z
+    .array(z.object({ ref: modelRefSchema, cap: z.union([capKeySchema, z.literal('tier')]), value: z.union([z.enum(['yes', 'no']), tierSchema]) }))
+    .max(200)
+})
+
 export const settingsSchema = z.object({
   ui: z.object({ fontSize: z.number().int().min(12).max(20) }),
   claudeAgent: claudeAgentSchema,
@@ -104,6 +124,7 @@ export const settingsSchema = z.object({
   }),
   video: z.object({ enabled: z.boolean(), format: z.enum(['16:9', '9:16', '1:1']), subtitles: z.boolean(), motion: z.boolean() }),
   orchestrator: orchestratorSchema,
+  routing: routingSchema,
   terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number().int().min(10).max(24) }),
   providers: z.object({
     ollama: z.object({ enabled: z.boolean(), baseUrl: httpUrl }),
@@ -141,6 +162,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   video: { enabled: false, format: '16:9', subtitles: true, motion: true },
   // Varsayılan kapalı: mevcut kullanıcıların akışı değişmez. Sınırlar spawn_subagent için de geçerlidir.
   orchestrator: { enabled: false, centralModel: null, cloudAck: false, planApproval: 'ask', maxDepth: 1, maxAgents: 8, maxConcurrent: 3, maxTasks: 12, taskBudgetUsd: null },
+  // Yönlendirici yalnızca orchestrator açıkken alt görevlerde devreye girer; otomatik bulut geçişi yapmaz.
+  routing: { enabled: true, quality: 'balanced', latency: 'balanced', pins: {}, weights: { ...DEFAULT_ROUTING_WEIGHTS }, overrides: [] },
   terminal: { defaultShell: 'powershell', fontSize: 13 },
   providers: {
     ollama: { enabled: true, baseUrl: 'http://localhost:11434' },

@@ -5,6 +5,7 @@ export * from './local-ai-types'
 export * from './orchestrator-types'
 import type { ImageSettings, VideoSettings, VoiceSettings } from './local-ai-types'
 import type { OrchestratorSettings } from './orchestrator-types'
+import type { RoutingSettings } from './routing-types'
 
 export type PermissionMode = 'ask' | 'auto' | 'bypass'
 
@@ -351,6 +352,8 @@ export interface AppSettings {
   video: VideoSettings
   /** Merkezi AI Orchestrator (Aşama 10.4) */
   orchestrator: OrchestratorSettings
+  /** Akıllı model yönlendirici ve uzman model seçimi (Aşama 10.5) */
+  routing: RoutingSettings
   terminal: { defaultShell: ShellId; fontSize: number }
   providers: {
     ollama: ProviderEndpointSettings
