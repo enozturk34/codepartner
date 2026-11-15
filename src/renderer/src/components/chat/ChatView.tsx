@@ -7,6 +7,7 @@ import { useModels } from '../../stores/models'
 import { AssistantMessage, OrphanToolMessage, StreamingMessage, SummaryDivider, UserMessage } from './MessageItem'
 import { Composer } from './Composer'
 import { BudgetApprovals } from '../agents/BudgetApprovals'
+import { ActiveOrchestration } from '../agents/OrchestrationPanel'
 import { Button } from '../ui/button'
 import { effectiveMode } from '../../lib/permissions'
 
@@ -57,6 +58,7 @@ export function ChatView() {
   return (
     <div className="flex min-h-0 min-w-[380px] flex-1 flex-col">
       {session && <BudgetApprovals sessionId={session.id} />}
+      {session && <ActiveOrchestration sessionId={session.id} />}
       <div
         ref={scrollRef}
         className="min-h-0 flex-1 overflow-y-auto"

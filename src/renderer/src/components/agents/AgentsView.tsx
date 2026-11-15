@@ -8,6 +8,7 @@ import { formatCost } from '../../stores/models'
 import { cn, formatTokens, relativeTime } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Badge, Input, Switch } from '../ui/primitives'
+import { OrchestrationForAgent } from './OrchestrationPanel'
 import { Card, HBarChart, Legend, TimeStackChart } from './charts'
 import { AgentTree } from './AgentTree'
 import { BudgetApprovals } from './BudgetApprovals'
@@ -75,7 +76,17 @@ const EVENT_LABEL: Record<string, string> = {
   AgentCancelled: 'İptal edildi',
   UsageRecorded: 'Kullanım kaydedildi',
   BudgetWarning: 'Bütçe uyarısı',
-  BudgetExceeded: 'Bütçe aşıldı'
+  BudgetExceeded: 'Bütçe aşıldı',
+  OrchestrationStarted: 'Orchestrator başladı',
+  OrchestrationDirect: 'Doğrudan yürütme (alt ajan yok)',
+  PlanCreated: 'Plan oluşturuldu',
+  PlanInvalid: 'Geçersiz plan',
+  PlanNote: 'Plan notu',
+  PlanApproved: 'Plan onaylandı',
+  PlanRejected: 'Plan reddedildi',
+  TaskResultReceived: 'Görev sonucu alındı',
+  ContextLimitReached: 'Bağlam sınırı',
+  OrchestrationCompleted: 'Orchestrator bitti'
 }
 
 export function StatusBadge({ status }: { status: AgentStatus }) {
@@ -445,7 +456,22 @@ function eventText(e: AgentEventRecord): string {
     case 'BudgetExceeded':
       return `${s('label')}: ${s('detail')}`
     case 'PlanningStarted':
-      return `adım ${d.step ?? ''}`
+      return d.phase === 'plan' ? 'merkezi model plan hazırlıyor' : `adım ${d.step ?? ''}`
+    case 'OrchestrationDirect':
+      return s('reason')
+    case 'PlanCreated':
+      return `${d.tasks ?? '?'} görev${typeof d.unsupported === 'number' && d.unsupported ? ` (${d.unsupported} desteklenmiyor)` : ''}`
+    case 'PlanInvalid':
+    case 'ContextLimitReached':
+      return s('error')
+    case 'PlanNote':
+      return s('note')
+    case 'PlanApproved':
+      return s('by')
+    case 'TaskResultReceived':
+      return `${s('taskId')}${d.isError ? ' (hata)' : ''}`
+    case 'OrchestrationCompleted':
+      return `${d.completed ?? 0} tamamlandı, ${d.failed ?? 0} tamamlanamadı`
     default:
       return ''
   }
@@ -475,6 +501,7 @@ function AgentDetailPanel({ now }: { now: number }) {
             <AgentTree agents={detail.tree} selectedId={a.id} onSelect={(id) => void select(id)} />
           </Card>
         )}
+        {a.role === 'main' && <OrchestrationForAgent agent={a} />}
         <Card title="Görev">
           <Field label="Görev">{a.task}</Field>
           {a.instruction && <Field label="Ana ajandan talimat">{a.instruction}</Field>}
@@ -711,7 +738,7 @@ export function UsageTable({ records }: { records: UsageRecordView[] }) {
               <td className="max-w-[200px] truncate pr-2" title={`${r.providerId} / ${r.modelId}${r.providerRequestId ? ` · ${r.providerRequestId}` : ''}`}>
                 {r.modelId}
               </td>
-              <td className="pr-2 text-muted">{r.purpose === 'agent' ? 'ajan' : r.purpose === 'compaction' ? 'sıkıştırma' : 'benchmark'}</td>
+              <td className="pr-2 text-muted">{r.purpose === 'agent' ? 'ajan' : r.purpose === 'compaction' ? 'sıkıştırma' : r.purpose === 'orchestration' ? 'orchestrator' : 'benchmark'}</td>
               <td className="pr-2">{r.inputTokens ?? '—'}</td>
               <td className="pr-2">{r.outputTokens ?? '—'}</td>
               <td className="pr-2 text-muted">{r.cachedTokens !== null || r.cacheWriteTokens !== null ? `${r.cachedTokens ?? 0} okuma / ${r.cacheWriteTokens ?? 0} yazma` : '—'}</td>

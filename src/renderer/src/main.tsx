@@ -6,6 +6,7 @@ import { startChatEvents } from './stores/chat'
 import { startTerminalEvents } from './stores/terminal'
 import { startComputerEvents } from './stores/computer'
 import { startAgentEvents } from './stores/agents'
+import { startOrchestratorEvents } from './stores/orchestrator'
 import { useSpeech } from './stores/speech'
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -36,6 +37,7 @@ void useSpeech.getState().refreshStatus()
 startTerminalEvents()
 startComputerEvents()
 startAgentEvents()
+startOrchestratorEvents()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

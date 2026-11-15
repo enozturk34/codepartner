@@ -21,7 +21,8 @@ import {
   Check,
   AudioLines,
   Image as ImageIcon,
-  Clapperboard
+  Clapperboard,
+  Network
 } from 'lucide-react'
 import type { LocalProviderId, ProviderStatus, ShellId } from '@shared/types'
 import { useApp, type SettingsSection } from '../../stores/app'
@@ -43,6 +44,7 @@ import { RouterSection } from './RouterSection'
 import { LocalModelManager, VoiceSection } from './LocalAiSections'
 import { ImageSection } from './ImageSection'
 import { VideoSection } from './VideoSection'
+import { OrchestratorSection } from './OrchestratorSection'
 
 interface NavItem {
   id: SettingsSection | string
@@ -63,6 +65,7 @@ const NAV: NavItem[] = [
   { id: 'claude', label: 'Claude Agent', icon: <Sparkles /> },
   { id: 'caching', label: 'Önbellek', icon: <Database /> },
   { id: 'router', label: 'Model yönlendirici', icon: <Route /> },
+  { id: 'orchestrator', label: 'Merkezi Orchestrator', icon: <Network /> },
   { id: 'agent', label: 'Agent ayarları', icon: <Bot /> },
   { id: 'permissions', label: 'İzinler', icon: <Shield /> },
   { id: 'computer', label: 'Computer Use', icon: <Monitor /> },
@@ -109,6 +112,7 @@ export function SettingsView() {
           {settingsSection === 'claude' && <ClaudeAgentSection />}
           {settingsSection === 'caching' && <CachingSection />}
           {settingsSection === 'router' && <RouterSection />}
+          {settingsSection === 'orchestrator' && <OrchestratorSection />}
           {settingsSection === 'voice' && <VoiceSection />}
           {settingsSection === 'image' && <ImageSection />}
           {settingsSection === 'video' && <VideoSection />}
