@@ -15,6 +15,7 @@ import {
   Shield,
   SlidersHorizontal,
   SquareTerminal,
+  Sparkles,
   Check
 } from 'lucide-react'
 import type { LocalProviderId, ProviderStatus, ShellId } from '@shared/types'
@@ -31,6 +32,7 @@ import { PermissionsSection, ProjectSection } from './PermissionsSections'
 import { CustomProvidersPanel, OpenRouterSection } from './CloudSections'
 import { ComputerSection } from './ComputerSection'
 import { McpSection, MemorySection } from './AdvancedSections'
+import { ClaudeAgentSection } from './ClaudeAgentSection'
 
 interface NavItem {
   id: SettingsSection | string
@@ -45,6 +47,7 @@ const NAV: NavItem[] = [
   { id: 'providers', label: 'LLM sağlayıcıları', icon: <Server /> },
   { id: 'models', label: 'Yerel modeller', icon: <Cpu /> },
   { id: 'openrouter', label: 'OpenRouter', icon: <Cloud /> },
+  { id: 'claude', label: 'Claude Agent', icon: <Sparkles /> },
   { id: 'agent', label: 'Agent ayarları', icon: <Bot /> },
   { id: 'permissions', label: 'İzinler', icon: <Shield /> },
   { id: 'computer', label: 'Computer Use', icon: <Monitor /> },
@@ -88,6 +91,7 @@ export function SettingsView() {
           {settingsSection === 'providers' && <ProvidersSection />}
           {settingsSection === 'models' && <ModelsSection />}
           {settingsSection === 'openrouter' && <OpenRouterSection />}
+          {settingsSection === 'claude' && <ClaudeAgentSection />}
           {settingsSection === 'computer' && <ComputerSection />}
           {settingsSection === 'mcp' && <McpSection />}
           {settingsSection === 'memory' && <MemorySection />}

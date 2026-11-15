@@ -98,6 +98,14 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - Kontrollü benchmark: salt okunur görevler (araştırma/inceleme rolü araçları; yazma ve komut yok) seçilen modellerle ayrı oturumlarda sırayla çalışır; kullanım `benchmark` amacıyla kaydedilir. Bulut modelde ücretli kullanım/veri paylaşımı onayı ve bütçe sınırı zorunlu; fiyatı denetlenemeyen bulut modeli kabul edilmez; bütçe aşılınca kalan görevler atlanır.
 - Testler: `tests/performance.test.ts` (5), E2E'ye Model Performansı + yerel benchmark adımı (25 adım).
 
+## Aşama 9.2'de yapılanlar (Claude Agent arka ucu — API anahtarıyla, abonelik kapalı)
+- Resmi Claude Code CLI algılanır (PATH / `%USERPROFILE%\.localin\claude.exe`), sürüm (`--version`) ve giriş durumu (`claude auth status` JSON'undan yalnızca loggedIn/authMethod/apiProvider) gösterilir; kurulu değilse resmi kurulum bağlantısı. Resmi giriş akışı (`claude auth login --console`) ayrı konsolda açılabilir; CodePartner bu akışın çıktısını okumaz.
+- **Abonelik modu devre dışı** ve nedeni arayüzde yazılı (Agent SDK dokümanı: önceden onaysız üçüncü taraf ürünler claude.ai girişini/abonelik limitlerini sunamaz). Görevler yalnızca Anthropic API anahtarıyla (DPAPI şifreli, `provider:anthropic`) ve `--bare` modunda çalışır; `--bare` OAuth kimlik bilgilerini ve anahtar zincirini okumaz. Alt sürece Anthropic/Claude ile başlayan diğer ortam değişkenleri (OAuth token, auth token, base URL) aktarılmaz.
+- Yalnızca resmi dokümandaki bayraklar: `--bare -p --output-format stream-json --verbose --include-partial-messages --no-session-persistence --permission-mode --tools [--permission-prompts none (≥2.1.259)] [--max-turns] [--model] [--append-system-prompt] [--max-budget-usd]`. Çalışma dizini proje kökü; iptal süreç ağacını sonlandırır.
+- Alt ajan arka ucu rol başına seçilir (ör. kod ajanı Claude Agent, araştırma yerel Gemma); ilk seçimde bulut veri paylaşımı onayı zorunlu. İzin eşlemesi muhafazakâr: Bash hiçbir modda verilmez, Ask modunda ve yazmayan rollerde yalnızca Read/Grep/Glob (`dontAsk`), Auto/Bypass + kod rolünde Edit/Write (`acceptEdits`, öncesinde Git checkpoint). `bypassPermissions` asla.
+- stream-json olayları ajan olaylarına (ToolCallStarted/Completed, FileRead/FileChanged, model) dönüştürülür; CLI'ın iç alt ajanları ayrı ajan olarak uydurulmaz. Kullanım `result` mesajından (model başına) kaydedilir: giriş = input + cache read + cache write; maliyet CLI'ın istemci tarafı tahmini olduğu için `estimated`. Kalan bütçe `--max-budget-usd` olarak verilir.
+- Testler: `tests/claude-agent.test.ts` (12, sahte CLI `tests/fixtures/fake-claude.mjs` + gerçek CLI algılama), E2E'ye Claude Agent ayar adımı (26 adım).
+
 ## Bilinen sınırlamalar / sonraki adımlar
 - **Uygulama içinden model indirme/silme (Aşama 2) yapılmadı:** modeller Ollama/LM Studio'nun kendi arayüzünden indirilir.
 - **Installer imzasız**, otomatik güncelleme yok.

@@ -502,6 +502,25 @@ try {
     await page.getByTestId('nav-performance').click()
   })
 
+  await step('Claude Agent ayarları: CLI durumu, abonelik modu kapalı, arka uç seçimi veri paylaşımı onayı ister — Aşama 9.2', async () => {
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'Claude Agent', exact: true }).click()
+    await page.getByTestId('claude-subscription').getByText('Abonelik modu devre dışı.').waitFor()
+    await page.getByTestId('claude-cli').waitFor({ timeout: 20000 })
+    assert.match(await page.getByTestId('claude-cli').innerText(), /Kurulu|Kurulu değil/)
+    await page.getByTestId('claude-backend-code').getByRole('button', { name: 'Claude Agent' }).click()
+    await page.getByText("Claude Agent'a veri gönderilsin mi?").waitFor()
+    await page.getByRole('button', { name: 'Onaylıyorum' }).click()
+    await page.waitForFunction(async () => {
+      const r = await window.codepartner.invoke('settings:get')
+      return r.ok && r.data.claudeAgent.backends.code === 'claude-agent' && r.data.claudeAgent.dataAck
+    }, null, { timeout: 5000 })
+    await page.screenshot({ path: path.join(shots, '21-claude-agent.png') })
+    // Varsayılana dön (sonraki adımlar yerel modelle devam eder)
+    await page.getByTestId('claude-backend-code').getByRole('button', { name: 'CodePartner (oturum modeli)' }).click()
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
+  })
+
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
     const rows = page.locator('.xterm-rows')

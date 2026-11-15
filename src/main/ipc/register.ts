@@ -29,6 +29,7 @@ import type { CustomProvider, ModelRef, ProviderStatus } from '@shared/types'
 import { agentDetail, buildSummary, listAgents } from '../usage/summary'
 import { computePerformance } from '../usage/performance'
 import { BENCHMARK_TASKS, BenchmarkRunner } from '../usage/benchmark'
+import { CLAUDE_INSTALL_URL, SUBSCRIPTION_DISABLED_REASON, openOfficialLogin, type ClaudeCliStatus } from '../providers/claude-agent'
 
 export interface MainContext {
   repos: Repos
@@ -40,6 +41,8 @@ export interface MainContext {
   providers: ProviderRegistry
   secrets: SecretStore
   computer: { browser: BrowserManager; attachments: AttachmentStore; stopShortcut: () => string | null }
+  /** Claude Agent (9.2): CLI durumu (önbellekli) */
+  claudeCli: (refresh?: boolean) => Promise<ClaudeCliStatus>
   mcp: McpManager
   getWindow: () => BrowserWindow | null
   appInfo: () => AppInfo
@@ -426,4 +429,36 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('benchmark:start', S['benchmark:start'], (p) => bench.start(p))
   router.handle('benchmark:status', S['benchmark:status'], () => bench.status())
   router.handle('benchmark:cancel', S['benchmark:cancel'], () => ({ cancelled: bench.cancel() }))
+
+  // ---------- Claude Agent (Aşama 9.2) ----------
+  router.handle('claudeAgent:status', S['claudeAgent:status'], async ({ refresh }) => ({
+    cli: await ctx.claudeCli(!!refresh),
+    installUrl: CLAUDE_INSTALL_URL,
+    hasKey: secrets.has(secretNameFor('anthropic')),
+    subscription: { enabled: false as const, reason: SUBSCRIPTION_DISABLED_REASON },
+    encryptionAvailable: secrets.available
+  }))
+  router.handle('claudeAgent:setKey', S['claudeAgent:setKey'], ({ key }) => {
+    if (!secrets.available) throw Object.assign(new Error('İşletim sistemi şifrelemesi kullanılamıyor; anahtar kaydedilmedi.'), { code: 'ENCRYPTION_UNAVAILABLE' })
+    secrets.set(secretNameFor('anthropic'), key)
+    return { hasKey: true }
+  })
+  router.handle('claudeAgent:clearKey', S['claudeAgent:clearKey'], () => {
+    secrets.delete(secretNameFor('anthropic'))
+    return { hasKey: false }
+  })
+  router.handle('claudeAgent:setBackends', S['claudeAgent:setBackends'], ({ backends, ack }) => {
+    const usesClaude = Object.values(backends).includes('claude-agent')
+    // Yerel çalışan bir oturumda bile alt ajan görevleri Anthropic'e gider: açık veri paylaşımı onayı gerekir
+    if (usesClaude && !ack && !settings.get().claudeAgent.dataAck) {
+      throw Object.assign(new Error('Claude Agent arka ucu proje içeriğini Anthropic API\'sine gönderir; açık onay gerekir.'), { code: 'CLOUD_ACK_REQUIRED' })
+    }
+    return settings.update({ claudeAgent: { backends, dataAck: usesClaude ? true : settings.get().claudeAgent.dataAck } })
+  })
+  router.handle('claudeAgent:openLogin', S['claudeAgent:openLogin'], async () => {
+    const st = await ctx.claudeCli(false)
+    if (!st.installed || !st.path) throw new Error(`Claude Code CLI kurulu değil. Resmi kurulum: ${CLAUDE_INSTALL_URL}`)
+    openOfficialLogin(st.path)
+    return { opened: true }
+  })
 }

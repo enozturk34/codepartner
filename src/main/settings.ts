@@ -41,8 +41,17 @@ export const computerUseSchema = z.object({
   cloudScreenshots: z.enum(['ask', 'allow'])
 })
 
+const backendSchema = z.enum(['native', 'claude-agent'])
+export const claudeAgentSchema = z.object({
+  backends: z.object({ research: backendSchema, code: backendSchema, test: backendSchema, review: backendSchema }),
+  model: z.string().trim().max(100).regex(/^[\w.:@/-]*$/, 'Geçersiz model adı'),
+  maxTurns: z.number().int().min(1).max(200),
+  dataAck: z.boolean()
+})
+
 export const settingsSchema = z.object({
   ui: z.object({ fontSize: z.number().int().min(12).max(20) }),
+  claudeAgent: claudeAgentSchema,
   agent: agentSettingsSchema,
   permissions: z.object({
     defaultMode: permissionModeSchema,
@@ -66,6 +75,7 @@ export const settingsSchema = z.object({
 
 export const DEFAULT_SETTINGS: AppSettings = {
   ui: { fontSize: 14 },
+  claudeAgent: { backends: { research: 'native', code: 'native', test: 'native', review: 'native' }, model: '', maxTurns: 30, dataAck: false },
   agent: {
     toolsEnabled: true,
     maxSteps: 30,

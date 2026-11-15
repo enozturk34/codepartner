@@ -15,6 +15,8 @@ import { UiaHost } from './computer/uia-host'
 import { BrowserManager } from './computer/browser'
 import { AttachmentStore } from './computer/attachments'
 import { McpManager } from './mcp/manager'
+import { claudeCliStatus, type ClaudeCliStatus } from './providers/claude-agent'
+import { secretNameFor } from './providers/registry'
 
 const STOP_SHORTCUT = 'CommandOrControl+Alt+Q'
 const STOP_SHORTCUT_LABEL = 'Ctrl+Alt+Q'
@@ -74,6 +76,13 @@ if (!app.requestSingleInstanceLock()) {
       }
     })
     const providers = new ProviderRegistry(settings, secrets, repos.customProviders)
+    // Claude Code CLI durumu (kurulum/sürüm/giriş) — 60 sn önbellek
+    let cliCache: { at: number; value: ClaudeCliStatus } | null = null
+    const claudeCli = async (refresh = false): Promise<ClaudeCliStatus> => {
+      if (!refresh && cliCache && Date.now() - cliCache.at < 60_000) return cliCache.value
+      cliCache = { at: Date.now(), value: await claudeCliStatus() }
+      return cliCache.value
+    }
     const catalog = new ModelCatalog(settings, providers, repos.customProviders, repos.kv)
     const registry = createDefaultRegistry()
     // Bilgisayar kontrolü: UIA host ve tarayıcı yalnızca ilk kullanımda başlatılır
@@ -104,7 +113,11 @@ if (!app.requestSingleInstanceLock()) {
       },
       emit: (ev) => emit('chat:event', ev),
       emitAgent: (ev) => emit('agents:event', ev),
-      emitBudget: (ev) => emit('budget:event', ev)
+      emitBudget: (ev) => emit('budget:event', ev),
+      claude: {
+        status: () => claudeCli(false),
+        apiKey: () => secrets.reveal(secretNameFor('anthropic'))
+      }
     })
 
     // Acil durdurma: CodePartner arka plandayken de çalışan genel kısayol
@@ -137,6 +150,7 @@ if (!app.requestSingleInstanceLock()) {
       providers,
       secrets,
       computer: { browser, attachments, stopShortcut: () => (stopShortcutActive ? STOP_SHORTCUT_LABEL : null) },
+      claudeCli,
       mcp,
       getWindow: getMainWindow,
       appInfo: () => ({

@@ -289,6 +289,23 @@ export interface AgentLiveEvent {
   event: AgentEventRecord | null
 }
 
+// ---------- Claude Agent (Aşama 9.2) ----------
+export interface ClaudeAgentStatus {
+  cli: {
+    installed: boolean
+    path: string | null
+    version: string | null
+    /** `claude auth status` genel bilgisi (token içermez) */
+    auth: { loggedIn: boolean; authMethod: string | null; apiProvider: string | null } | null
+    error?: string
+  }
+  installUrl: string
+  hasKey: boolean
+  /** Abonelik (claude.ai girişi) modu her zaman kapalı; nedeni arayüzde gösterilir */
+  subscription: { enabled: false; reason: string }
+  encryptionAvailable: boolean
+}
+
 // ---------- Model Performance Intelligence (Aşama 9.1) ----------
 /** Model (ve isteğe bağlı görev kategorisi) başına gerçek kullanımdan türetilen ölçümler. Veri yoksa alan null. */
 export interface ModelPerfRow {

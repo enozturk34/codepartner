@@ -291,8 +291,21 @@ export interface ComputerStatus {
   stopShortcut: string | null
 }
 
+/** Claude Agent arka ucu (Aşama 9.2) — resmi Claude Code CLI, yalnızca Anthropic API anahtarıyla */
+export interface ClaudeAgentSettings {
+  /** Alt ajan rolü başına arka uç; varsayılan CodePartner'ın kendi döngüsü ('native') */
+  backends: Record<SubagentRole, 'native' | 'claude-agent'>
+  /** CLI `--model` değeri (sonnet, opus, haiku, fable veya tam model adı); boş → CLI varsayılanı */
+  model: string
+  /** CLI `--max-turns` */
+  maxTurns: number
+  /** Proje içeriğinin Anthropic'e gönderileceği onaylandı mı (bulut veri paylaşımı) */
+  dataAck: boolean
+}
+
 export interface AppSettings {
   ui: { fontSize: number }
+  claudeAgent: ClaudeAgentSettings
   agent: AgentSettings
   permissions: PermissionSettings
   computerUse: ComputerUseSettings

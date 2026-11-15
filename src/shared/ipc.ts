@@ -3,6 +3,8 @@
 // Preload yalnızca buradaki listelerde yer alan kanalları açar.
 
 import type {
+  ClaudeAgentStatus,
+  ClaudeAgentSettings,
   BenchmarkState,
   BenchmarkTask,
   PerfFilters,
@@ -201,6 +203,16 @@ export interface InvokeMap {
   'benchmark:start': { in: { projectId: string; models: ModelRef[]; taskIds: string[]; budgetUsd: number | null; ack: boolean }; out: BenchmarkState }
   'benchmark:status': { in: void; out: BenchmarkState | null }
   'benchmark:cancel': { in: void; out: { cancelled: boolean } }
+
+  // ---------- Claude Agent (Aşama 9.2) ----------
+  'claudeAgent:status': { in: { refresh?: boolean }; out: ClaudeAgentStatus }
+  /** Anthropic API anahtarı DPAPI ile şifrelenir; değer renderer'a dönmez */
+  'claudeAgent:setKey': { in: { key: string }; out: { hasKey: boolean } }
+  'claudeAgent:clearKey': { in: void; out: { hasKey: boolean } }
+  /** Herhangi bir rol 'claude-agent' olursa bulut veri paylaşımı onayı (`ack`) gerekir */
+  'claudeAgent:setBackends': { in: { backends: ClaudeAgentSettings['backends']; ack?: boolean }; out: AppSettings }
+  /** Resmi giriş akışını (`claude auth login --console`) ayrı konsolda açar */
+  'claudeAgent:openLogin': { in: void; out: { opened: boolean } }
 }
 
 /** renderer → main, tek yönlü (yüksek frekanslı) mesajlar */
@@ -310,7 +322,12 @@ export const INVOKE_CHANNELS = [
   'benchmark:tasks',
   'benchmark:start',
   'benchmark:status',
-  'benchmark:cancel'
+  'benchmark:cancel',
+  'claudeAgent:status',
+  'claudeAgent:setKey',
+  'claudeAgent:clearKey',
+  'claudeAgent:setBackends',
+  'claudeAgent:openLogin'
 ] as const satisfies readonly InvokeChannel[]
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]

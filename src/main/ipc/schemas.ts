@@ -1,6 +1,6 @@
 import { z, type ZodType } from 'zod'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
-import { agentSettingsSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema } from '../settings'
+import { agentSettingsSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema } from '../settings'
 
 const id = z.string().uuid()
 const apiKeySchema = z
@@ -16,7 +16,7 @@ const usageFilters = z
     sessionId: id.optional(),
     from: z.number().int().min(0).optional(),
     to: z.number().int().min(0).optional(),
-    providerId: providerIdSchema.optional(),
+    providerId: z.string().regex(/^(ollama|lmstudio|openrouter|anthropic|custom:[0-9a-f-]{36})$/).optional(),
     modelId: z.string().min(1).max(300).optional(),
     role: z.enum(['main', 'research', 'code', 'test', 'review']).optional(),
     status: z.enum(['queued', 'planning', 'running', 'waiting_tool', 'waiting_approval', 'paused', 'completed', 'failed', 'cancelled']).optional()
@@ -26,6 +26,8 @@ const usageFilters = z
 const partialSettings = z
   .object({
     ui: z.object({ fontSize: z.number() }).partial(),
+    // Arka uç seçimi ve veri paylaşımı onayı yalnızca 'claudeAgent:setBackends' ile değişir
+    claudeAgent: claudeAgentSchema.pick({ model: true, maxTurns: true }).partial(),
     agent: agentSettingsSchema.partial(),
     // Ana anahtar (enabled) yalnızca 'computer:setEnabled' ile, açık onayla değiştirilir
     computerUse: computerUseSchema.omit({ enabled: true }).partial(),
@@ -234,7 +236,12 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
     })
     .strict(),
   'benchmark:status': none,
-  'benchmark:cancel': none
+  'benchmark:cancel': none,
+  'claudeAgent:status': z.object({ refresh: z.boolean().optional() }),
+  'claudeAgent:setKey': z.object({ key: apiKeySchema.refine((k) => k.startsWith('sk-ant-'), 'Anthropic API anahtarı "sk-ant-" ile başlar') }),
+  'claudeAgent:clearKey': none,
+  'claudeAgent:setBackends': z.object({ backends: claudeAgentSchema.shape.backends, ack: z.boolean().optional() }).strict(),
+  'claudeAgent:openLogin': none
 }
 
 export const sendSchemas: { [C in SendChannel]: ZodType<SendMap[C]> } = {

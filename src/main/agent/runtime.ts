@@ -56,6 +56,15 @@ import { AgentTracker } from './tracker'
 import { categorize } from './categorize'
 import { UsageEngine, type LlmCallRecord, type ProviderUsage } from '../usage/usage-engine'
 import { BudgetService } from '../usage/budget'
+import {
+  buildClaudeArgs,
+  buildClaudeEnv,
+  CLAUDE_INSTALL_URL,
+  permissionArgs,
+  startClaudeProcess,
+  type ClaudeCliStatus,
+  type ClaudeEvent
+} from '../providers/claude-agent'
 
 const log = createLogger('agent')
 
@@ -184,6 +193,15 @@ export interface AgentDeps {
   /** Bütçe uyarıları ve onay istekleri */
   emitBudget?: (ev: BudgetEvent) => void
   stream?: StreamFn
+  /** Claude Agent arka ucu (Aşama 9.2): CLI durumu ve şifreli Anthropic API anahtarı */
+  claude?: {
+    status(): Promise<ClaudeCliStatus>
+    apiKey(): string | null
+    /** Testlerde sahte CLI: komut ve önek argümanları */
+    command?: { command: string; prefixArgs: string[] }
+    /** Ek ortam değişkenleri (ör. 9.3 önbellek TTL) */
+    env?: () => Record<string, string>
+  }
 }
 
 function clipForModel(s: string): string {
@@ -985,6 +1003,7 @@ export class AgentRuntime {
     const child = repos.sessions.createChild(parent, a.role, `${ROLE_LABEL[a.role]}: ${a.task.replace(/\s+/g, ' ').slice(0, 60)}`)
     o.onChild?.(child.id)
     repos.messages.add(child.id, 'user', [a.task, a.instruction].filter(Boolean).join('\n\n'))
+    const backend = settings.get().claudeAgent.backends[a.role]
     const rec = this.tracker.create({
       requestId: run.requestId,
       rootSessionId: parent,
@@ -992,14 +1011,14 @@ export class AgentRuntime {
       projectId: child.projectId,
       parentAgentId: o.parentAgentId,
       toolCallId: o.toolCallId,
-      name: ROLE_LABEL[a.role],
+      name: backend === 'claude-agent' ? `${ROLE_LABEL[a.role]} (Claude Agent)` : ROLE_LABEL[a.role],
       role: a.role,
       task: a.task,
       instruction: a.instruction,
       category: o.category ?? categorize(a.task, a.role),
-      providerId: child.providerId,
-      modelId: child.modelId,
-      backend: 'native',
+      providerId: backend === 'claude-agent' ? 'anthropic' : child.providerId,
+      modelId: backend === 'claude-agent' ? settings.get().claudeAgent.model || null : child.modelId,
+      backend,
       retryOf: o.retryOf
     })
     const controller = new AbortController()
@@ -1024,17 +1043,20 @@ export class AgentRuntime {
     let failure: string | null = null
     this.tracker.start(h.id)
     try {
-      const maxSteps = settings.get().agent.subagentMaxSteps
-      const { final, steps } = await this.agentLoop(run, {
-        historySessionId: child.id,
-        recordSessionId: parent,
-        role: a.role,
-        parentToolCallId: o.toolCallId ?? undefined,
-        maxSteps,
-        task: a.task,
-        lockOwner: owner,
-        agent: h
-      })
+      const maxSteps = backend === 'claude-agent' ? settings.get().claudeAgent.maxTurns : settings.get().agent.subagentMaxSteps
+      const { final, steps } =
+        backend === 'claude-agent'
+          ? await this.claudeLoop(run, h, a, child.id)
+          : await this.agentLoop(run, {
+              historySessionId: child.id,
+              recordSessionId: parent,
+              role: a.role,
+              parentToolCallId: o.toolCallId ?? undefined,
+              maxSteps,
+              task: a.task,
+              lockOwner: owner,
+              agent: h
+            })
       const ids = this.subCalls.get(subKey) ?? new Set<string>()
       const changed = [...new Set(repos.fileChanges.listBySession(parent).filter((c) => c.toolCallId && ids.has(c.toolCallId)).map((c) => c.path))]
       const cancelled = !!final?.meta?.cancelled || h.signal.aborted
@@ -1066,6 +1088,175 @@ export class AgentRuntime {
       this.subCalls.delete(subKey)
       this.handles.delete(h.id)
     }
+  }
+
+  // ---------------- Claude Agent arka ucu (Aşama 9.2) ----------------
+
+  /**
+   * Alt ajan görevini resmi Claude Code CLI'ı ile (headless, stream-json) yürütür. Yalnızca Anthropic API anahtarı
+   * kullanılır (`--bare` OAuth/abonelik kimlik bilgisi okumaz). CLI'ın kendi araçları CodePartner izin motorundan
+   * geçmez; bu yüzden Bash hiç verilmez, yazma yalnızca Auto/Bypass modunda kod rolünde açılır ve öncesinde Git
+   * checkpoint alınır. CLI'ın iç alt ajanları görünmüyorsa sahte alt ajan kaydı oluşturulmaz.
+   */
+  private async claudeLoop(run: Run, h: AgentHandle, a: { role: SubagentRole; task: string; instruction: string | null }, childSessionId: string): Promise<{ final: Message | null; steps: number }> {
+    const { repos, settings } = this.d
+    const cfg = settings.get().claudeAgent
+    const claude = this.d.claude
+    if (!cfg.dataAck) throw new AgentError('Claude Agent için bulut veri paylaşımı onayı verilmemiş (Ayarlar → Claude Agent).', 'CLOUD_ACK_REQUIRED')
+    if (!claude) throw new AgentError('Claude Agent arka ucu bu kurulumda kullanılamıyor.', 'NO_CLAUDE')
+    const key = claude.apiKey()
+    if (!key) throw new AgentError('Anthropic API anahtarı ayarlanmamış (Ayarlar → Claude Agent). Claude aboneliği/oturumu kullanılmaz.', 'NO_KEY')
+    const st = await claude.status()
+    if (!st.installed || !st.path) throw new AgentError(`Claude Code CLI bulunamadı. Resmi kurulum: ${CLAUDE_INSTALL_URL}`, 'NO_CLI')
+    const session = repos.sessions.get(run.sessionId)
+    const project = repos.projects.get(session.projectId!)
+    const root = realpathSync.native(project.path)
+    if ((await this.checkBudget(run, h, 'cloud', 'model_call')) === 'stop') {
+      throw new AgentError('Bütçe sınırı aşıldığı için Claude Agent çalıştırılmadı.', 'BUDGET_EXCEEDED')
+    }
+    // Kalan bulut maliyet bütçesi CLI'a kesin sınır olarak verilir (--max-budget-usd)
+    const remaining = this.budgets
+      .evaluate({ sessionId: run.sessionId, projectId: session.projectId, agentId: h.id }, 'cloud')
+      .filter((e) => e.budget.limitUsd)
+      .map((e) => e.budget.limitUsd! - e.spentUsd)
+      .filter((x) => x > 0)
+    const mode = this.policy(run.sessionId).mode
+    const perm = permissionArgs(a.role, mode)
+    if (perm.canWrite && !run.checkpointTried) {
+      run.checkpointTried = true
+      await this.autoCheckpoint(run, { projectId: project.id, projectRoot: root } as Omit<ToolContext, 'toolCallId' | 'signal'>)
+    }
+    const prompt = [a.task, a.instruction].filter(Boolean).join('\n\n')
+    const args = buildClaudeArgs({
+      prompt,
+      role: a.role,
+      mode,
+      model: cfg.model || null,
+      maxTurns: cfg.maxTurns,
+      appendSystemPrompt: `CodePartner adlı uygulamanın ${ROLE_LABEL[a.role].toLocaleLowerCase('tr-TR')} olarak çalışıyorsun. Yalnızca verilen görevi yap; bitince ana ajana yönelik kısa bir Türkçe rapor yaz (Özet, Bulgular/Yapılanlar, Kalan sorunlar).`,
+      maxBudgetUsd: remaining.length ? Math.min(...remaining) : null,
+      version: st.version
+    })
+    const env = buildClaudeEnv(process.env, key, claude.env?.() ?? {})
+    const requestedAt = Date.now()
+    this.setStatus(h, 'planning', { currentAction: 'Claude Agent çalışıyor' }, 'PlanningStarted', { step: 1, model: cfg.model || 'CLI varsayılanı', backend: 'claude-agent' })
+    const proc = startClaudeProcess({ command: claude.command?.command ?? st.path, prefixArgs: claude.command?.prefixArgs, args, cwd: root, env, signal: h.signal })
+    const rel = (p: unknown): string | null => {
+      if (typeof p !== 'string' || !p) return null
+      const abs = path.isAbsolute(p) ? p : path.join(root, p)
+      const r = path.relative(root, abs)
+      return r && !r.startsWith('..') && !path.isAbsolute(r) ? r.split(path.sep).join('/') : p
+    }
+    const tools = new Map<string, { name: string; summary: string }>()
+    let text = ''
+    let sawPartial = false
+    let result: Extract<ClaudeEvent, { type: 'result' }> | null = null
+    let model: string | null = cfg.model || null
+    let toolCount = 0
+    try {
+      for await (const ev of proc.events) {
+        if (ev.type === 'init') {
+          model = ev.model ?? model
+          this.tracker.update(h.id, { modelId: model })
+        } else if (ev.type === 'text') {
+          if (ev.partial) {
+            sawPartial = true
+            text += ev.delta
+          } else if (!sawPartial) text += ev.delta
+        } else if (ev.type === 'tool_use') {
+          const target = rel(ev.input.file_path ?? ev.input.path ?? ev.input.notebook_path) ?? (typeof ev.input.pattern === 'string' ? ev.input.pattern : '')
+          const summary = `Claude ${ev.name}${target ? `: ${target}` : ''}`
+          tools.set(ev.id, { name: ev.name, summary })
+          this.setStatus(h, 'waiting_tool', { currentAction: summary }, 'ToolCallStarted', { toolCallId: ev.id, tool: ev.name, summary, external: 'claude-agent', ...(ev.parentToolUseId ? { parentToolUseId: ev.parentToolUseId } : {}) })
+          const file = rel(ev.input.file_path)
+          if (file && ev.name === 'Read') this.tracker.fileRead(h.id, [file])
+          if (file && (ev.name === 'Edit' || ev.name === 'Write' || ev.name === 'MultiEdit')) this.tracker.fileChanged(h.id, file, ev.name === 'Write' ? 'write' : 'modify')
+        } else if (ev.type === 'tool_result') {
+          const t = tools.get(ev.toolUseId)
+          toolCount++
+          this.setStatus(h, 'running', { currentAction: null, lastAction: t?.summary ?? 'Claude aracı', toolCalls: toolCount }, 'ToolCallCompleted', {
+            toolCallId: ev.toolUseId,
+            tool: t?.name ?? '?',
+            summary: t?.summary ?? '',
+            status: ev.isError ? 'error' : 'done',
+            isError: ev.isError,
+            external: 'claude-agent'
+          })
+        } else if (ev.type === 'permission_denied') {
+          this.tracker.event(h.id, 'ToolCallCompleted', { tool: ev.tool ?? '?', status: 'denied', isError: true, external: 'claude-agent', summary: 'Claude CLI izin vermedi' })
+        } else if (ev.type === 'result') {
+          result = ev
+        }
+      }
+    } finally {
+      const exit = await proc.exit
+      const respondedAt = Date.now()
+      // Kullanım: sonuç mesajı (CLI çalıştırması başına). Adım başına çıkış tokenı dokümana göre yer tutucu olduğundan
+      // çağrı başına değil, çalıştırma (ve model) başına kaydedilir. Maliyet CLI'ın istemci tarafı tahminidir.
+      const base = {
+        sessionId: run.sessionId,
+        agentSessionId: childSessionId,
+        projectId: project.id,
+        providerId: 'anthropic',
+        locality: 'cloud' as const,
+        backend: 'claude-agent' as const,
+        runId: run.requestId,
+        purpose: run.purpose,
+        requestedAt,
+        respondedAt,
+        model: null,
+        status: (h.signal.aborted ? 'cancelled' : result && !result.isError ? 'ok' : 'error') as 'ok' | 'error' | 'cancelled',
+        finishReason: result?.subtype ?? (h.signal.aborted ? 'cancelled' : `exit:${exit.code}`)
+      }
+      if (result?.perModel.length) {
+        for (const m of result.perModel) {
+          this.recordUsage(h, {
+            ...base,
+            modelId: m.model,
+            usage: {
+              promptTokens: m.input + m.cacheRead + m.cacheWrite,
+              completionTokens: m.output,
+              cachedTokens: m.cacheRead,
+              cacheWriteTokens: m.cacheWrite,
+              ...(m.costUsd !== null ? { costUsd: m.costUsd, costIsEstimate: true } : {}),
+              ...(result.sessionId ? { generationId: result.sessionId } : {})
+            }
+          })
+        }
+      } else if (result?.usage) {
+        this.recordUsage(h, {
+          ...base,
+          modelId: model ?? 'claude',
+          usage: {
+            promptTokens: result.usage.input + result.usage.cacheRead + result.usage.cacheWrite,
+            completionTokens: result.usage.output,
+            cachedTokens: result.usage.cacheRead,
+            cacheWriteTokens: result.usage.cacheWrite,
+            ...(result.totalCostUsd !== null ? { costUsd: result.totalCostUsd, costIsEstimate: true } : {}),
+            ...(result.sessionId ? { generationId: result.sessionId } : {})
+          }
+        })
+      } else {
+        this.recordUsage(h, { ...base, modelId: model ?? 'claude', usage: null })
+      }
+      if (!result && !h.signal.aborted && exit.code !== 0) {
+        // stderr anahtar içermez; yine de maskelenir
+        const err = exit.stderr.split(key).join('***').trim().slice(-600)
+        throw new AgentError(`Claude CLI beklenmedik şekilde sonlandı (kod ${exit.code})${err ? `: ${err}` : ''}`, 'CLAUDE_EXIT')
+      }
+    }
+    const content = (result?.result || text).trim()
+    const steps = result?.numTurns ?? Math.max(1, toolCount)
+    this.tracker.update(h.id, { steps })
+    if (h.signal.aborted) {
+      return { final: repos.messages.add(childSessionId, 'assistant', content, { providerId: 'anthropic', modelId: model ?? undefined, cancelled: true }), steps }
+    }
+    if (result?.isError) {
+      const reason = result.subtype === 'error_max_turns' ? 'max_steps' : result.subtype
+      if (reason === 'max_steps') return { final: repos.messages.add(childSessionId, 'assistant', content, { providerId: 'anthropic', modelId: model ?? undefined, finishReason: 'max_steps' }), steps }
+      throw new AgentError(result.subtype === 'error_max_budget_usd' ? 'Claude Agent bütçe sınırına ulaştı (--max-budget-usd).' : `Claude Agent hatası (${result.subtype}): ${content.slice(0, 500)}`, 'CLAUDE_ERROR')
+    }
+    return { final: repos.messages.add(childSessionId, 'assistant', content, { providerId: 'anthropic', modelId: model ?? undefined, finishReason: result?.subtype ?? 'stop' }), steps }
   }
 
   // ---------------- Bağlam sıkıştırma ----------------
@@ -1393,7 +1584,9 @@ export class AgentRuntime {
     if (call.name === 'spawn_subagent') {
       if (scope.role) return finish('denied', 'Alt ajanlar başka alt ajan başlatamaz.', true)
       // Bütçe aşıldıysa yeni ajan görevlendirilmez (kullanıcı onayı olmadan)
-      if ((await this.checkBudget(run, h, this.d.providers.isCloud(repos.sessions.get(run.sessionId).providerId ?? '') ? 'cloud' : 'local', 'spawn')) === 'stop') {
+      const spawnRole = (args as { role: SubagentRole }).role
+      const spawnCloud = settings.get().claudeAgent.backends[spawnRole] === 'claude-agent' || this.d.providers.isCloud(repos.sessions.get(run.sessionId).providerId ?? '')
+      if ((await this.checkBudget(run, h, spawnCloud ? 'cloud' : 'local', 'spawn')) === 'stop') {
         return finish('denied', 'Bütçe sınırı aşıldığı için alt ajan başlatılmadı.', true)
       }
       if (h.signal.aborted) return finish('cancelled', 'İşlem iptal edildi.', true)
