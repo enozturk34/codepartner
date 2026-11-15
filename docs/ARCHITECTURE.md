@@ -89,6 +89,17 @@ kullanıcı mesajı → context hazırla (proje talimatı, ilgili dosyalar, öze
 ```
 Araç çağrısı üretimi ile çalıştırılması ayrıdır; çalıştırma kararı her zaman Permission Engine'dedir.
 
+### 5.1 Orchestrator ve uzman model seçimi (Aşama 10.4–10.5)
+```
+orchestrator açık → analiz → plan (merkezi model) → [10.5] her plan görevi için:
+  routing/analyze (kategori, zorunlu yetenek, min kademe, bağlam) → routing/select:
+    zorunlu yetenek/kullanılabilirlik/bağlam/gizlilik filtresi → bütçe filtresi → ağırlıklı puan
+    → manuel > sabit > otomatik (otomatik yalnızca yerel veya merkezi modelin bulut sağlayıcısı)
+  → karar kaydı (routing_decisions) → plan onayı (yönlendirici onay isterse "otomatik"te de) → dağıtım
+  → sağlayıcı hatası: routing/fallback (aynı sınıf, daha pahalı değil) veya dur + seçenekler
+```
+Model Yetenek Kaydı: `src/main/agent/routing/registry.ts` (sağlayıcı kataloğu + Claude Agent + kurulu yerel medya motorları, kaynak etiketli).
+
 ## 6. Hata yönetimi
 - Main: tek merkezî logger; API anahtarları ve `Authorization` başlıkları maskeleme filtresinden geçer.
 - Renderer: ErrorBoundary + bildirim (toast).
