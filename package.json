@@ -15,6 +15,7 @@
     "test:live": "vitest run -c vitest.live.config.mts tests/live/real-model.test.ts",
     "test:validate": "node tests/live/validate.mjs",
     "test:e2e": "node tests/e2e/smoke.e2e.mts",
+    "isolated": "node scripts/isolated/run.mjs",
     "dist": "npm run build && electron-builder --win",
     "dist:dir": "npm run build && electron-builder --win --dir",
     "test:e2e:packaged": "node tests/e2e/smoke.e2e.mts --packaged"

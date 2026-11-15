@@ -22,6 +22,10 @@ public static class CpNative {
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr e);
   [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
   [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public KEYBDINPUT ki; public long pad; }
   [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
   public static void TypeUnicode(string text) {
@@ -233,19 +237,54 @@ function Cmd-Key($a) {
   return @{ combo = $a.combo }
 }
 
+# Pencere görüntüsü PrintWindow ile pencerenin kendi içeriğinden alınır: üstündeki başka pencereler (ve onların
+# içeriği) görüntüye girmez; pencere görünür masaüstünde olmasa da çalışır. Görünmez kenarlıklar kırpılır.
+function Capture-Window([IntPtr]$hwnd) {
+  $wr = New-Object CpNative+RECT
+  if (-not [CpNative]::GetWindowRect($hwnd, [ref]$wr)) { return $null }
+  $ww = $wr.Right - $wr.Left; $wh = $wr.Bottom - $wr.Top
+  if ($ww -le 0 -or $wh -le 0) { return $null }
+  $full = New-Object System.Drawing.Bitmap([int]$ww, [int]$wh)
+  $g = [System.Drawing.Graphics]::FromImage($full)
+  $hdc = $g.GetHdc()
+  $ok = [CpNative]::PrintWindow($hwnd, $hdc, 2)  # PW_RENDERFULLCONTENT
+  $g.ReleaseHdc($hdc); $g.Dispose()
+  if (-not $ok) { $full.Dispose(); return $null }
+  # DWMWA_EXTENDED_FRAME_BOUNDS (9): görünür çerçeve
+  $fr = New-Object CpNative+RECT
+  $vis = @{ x = $wr.Left; y = $wr.Top; w = $ww; h = $wh }
+  if ([CpNative]::DwmGetWindowAttribute($hwnd, 9, [ref]$fr, 16) -eq 0) {
+    $cx = [Math]::Max(0, $fr.Left - $wr.Left); $cy = [Math]::Max(0, $fr.Top - $wr.Top)
+    $cw = [Math]::Min($fr.Right - $fr.Left, $ww - $cx); $ch = [Math]::Min($fr.Bottom - $fr.Top, $wh - $cy)
+    if ($cw -gt 0 -and $ch -gt 0 -and ($cw -lt $ww -or $ch -lt $wh)) {
+      $crop = $full.Clone((New-Object System.Drawing.Rectangle($cx, $cy, $cw, $ch)), $full.PixelFormat)
+      $full.Dispose(); $full = $crop
+      $vis = @{ x = $fr.Left; y = $fr.Top; w = $cw; h = $ch }
+    }
+  }
+  return @{ bmp = $full; rect = $vis }
+}
+
 function Cmd-Screenshot($a) {
+  $bmp = $null
   if ($a.handle) {
     $w = Window-Of $a.handle
     $r = Rect $w
     if (-not $r) { Fail 'NO_BOUNDS' 'Pencere görünür değil' }
+    $cap = Capture-Window ([IntPtr][int64]$a.handle)
+    if ($cap) { $bmp = $cap.bmp; $r = $cap.rect }
   } else {
     $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
     $r = @{ x = $vs.X; y = $vs.Y; w = $vs.Width; h = $vs.Height }
   }
-  $bmp = New-Object System.Drawing.Bitmap([int]$r.w, [int]$r.h)
-  $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.CopyFromScreen([int]$r.x, [int]$r.y, 0, 0, $bmp.Size)
-  $g.Dispose()
+  if (-not $bmp) {
+    # Tam ekran (veya PrintWindow başarısız): ekrandan kopyala — yalnızca görünür masaüstünde mümkündür
+    $bmp = New-Object System.Drawing.Bitmap([int]$r.w, [int]$r.h)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    try { $g.CopyFromScreen([int]$r.x, [int]$r.y, 0, 0, $bmp.Size) }
+    catch { $g.Dispose(); $bmp.Dispose(); Fail 'NO_SCREEN' 'Ekran görüntüsü alınamadı (masaüstü görünür değil veya kilitli)' }
+    $g.Dispose()
+  }
   $maxW = if ($a.maxWidth) { [int]$a.maxWidth } else { 1600 }
   if ($bmp.Width -gt $maxW) {
     $scale = $maxW / $bmp.Width

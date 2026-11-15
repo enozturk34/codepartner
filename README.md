@@ -49,6 +49,15 @@ npm run test:validate -- --provider ollama --model gemma4:12b   # aynı doğrula
 - **E2E:** ayrı geçici veri klasörü (`CODEPARTNER_USER_DATA`) ve sahte OpenAI uyumlu sunucu kullanır, gerçek verinize dokunmaz. Ekran görüntüleri `tests/e2e/screenshots/`. Herhangi bir exe'yi test etmek için `CP_E2E_EXE=<yol>`.
 - **Installer doğrulaması (0.1.0):** `CodePartner-Setup-0.1.0.exe /S /D=<klasör>` ile sessiz kurulum → kurulu exe üzerinde E2E 23/23 → sessiz kaldırma (dosyalar, kısayollar ve kayıt defteri girdisi temizlendi).
 
+### Görünmeyen masaüstünde çalıştırma
+Pencere açan testler (E2E, UI Automation, Playwright/Edge) ekranınızda pencere açar ve odak çalar. Bunları ayrı, görünmeyen bir Windows masaüstünde (`WinSta0\CodePartnerTest`) çalıştırmak için:
+```bash
+npm run isolated -- npx vitest run
+npm run isolated -- npm run test:e2e
+npm run isolated -- npm run test:e2e:packaged
+```
+Çıktı bu terminale aktarılır, çıkış kodu korunur. Komutun tüm süreç ağacı bir Job Object'e bağlıdır: Ctrl+C veya çalıştırıcının kapanması görünmeyen masaüstünde süreç bırakmaz. O masaüstünde klavye/fare olayı (SendInput) çalışmaz; testler UI Automation desenlerini kullandığı için etkilenmez. Pencere ekran görüntüleri `PrintWindow` ile alındığından orada da çalışır.
+
 ### Canlı model testi
 `npm run test:live`, çalışan Ollama veya LM Studio'yu algılar ve adında "gemma" geçen modeli (yoksa ilk modeli) kullanır. İki şeyi kontrol eder: model cevap veriyor mu (kabul testi 2) ve `read_file` aracıyla proje dosyasını okuyup içeriğini aktarabiliyor mu (kabul testi 3). Motor çalışmıyorsa testler atlanır ve nedeni yazılır. Seçenekler: `CP_LIVE_MODEL=gemma4:12b`, `CP_LIVE_OLLAMA_URL`, `CP_LIVE_LMSTUDIO_URL`.
 

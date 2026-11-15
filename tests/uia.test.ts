@@ -1,5 +1,6 @@
 // Windows UI Automation host testleri — kontrollü test uygulaması üzerinde (kabul testi 13).
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { inflateSync } from 'node:zlib'
 import { UiaHost, UiaError } from '../src/main/computer/uia-host'
 import { startTestApp, type TestApp } from './fixtures/test-app.mts'
 
@@ -70,6 +71,22 @@ describe.runIf(process.platform === 'win32')('UIA host', { timeout: 30_000 }, ()
     const s = await host.call<{ png: string; width: number }>('screenshot', { handle: win.handle })
     expect(s.width).toBeGreaterThan(100)
     expect(Buffer.from(s.png, 'base64').subarray(1, 4).toString()).toBe('PNG')
+  })
+
+  it('ekran görüntüsü pencere içeriğini taşır (boş/siyah değil; görünmeyen masaüstünde de)', async () => {
+    // PrintWindow pencereyi kendi içeriğinden çizer; CopyFromScreen görünmeyen masaüstünde hata verir veya siyah döner
+    const s = await host.call<{ png: string; width: number; height: number }>('screenshot', { handle: win.handle })
+    const png = Buffer.from(s.png, 'base64')
+    // IDAT parçalarını birleştir, aç; ham satır verisindeki farklı bayt değerleri sayılır (düz renk/siyah ≈ birkaç değer)
+    const idat: Buffer[] = []
+    for (let o = 8; o < png.length; ) {
+      const len = png.readUInt32BE(o)
+      if (png.toString('latin1', o + 4, o + 8) === 'IDAT') idat.push(png.subarray(o + 8, o + 8 + len))
+      o += 12 + len
+    }
+    const raw = inflateSync(Buffer.concat(idat))
+    expect(new Set(raw).size).toBeGreaterThan(30)
+    expect(s.height).toBeGreaterThan(100)
   })
 
   it('geçersiz referansta anlaşılır hata', async () => {
