@@ -140,6 +140,12 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - **Hesap kullanımı paneli** (Ajan Yönetim Merkezi → Kullanım ve maliyet): OpenRouter `GET /key` ile bugün/hafta/ay/toplam kullanım, anahtar limiti ve kalan (tüm uygulamalar; hesap bakiyesi `/credits` yönetim anahtarı istediği için yok). Claude aboneliği: kota (5 saatlik oturum, haftalık, durum, sıfırlanma) Claude Code'un kendi `rate_limit_event` çıktısından son gözlenen değer (OAuth token okunmaz, ek istek yok; yalnızca CodePartner abonelikle görev çalıştırınca güncellenir) ve CodePartner'ın abonelikten payı (son 5 saat/7 gün/toplam); resmi kullanım sayfası bağlantısı. Birleşik panodaki abonelik kutusu artık ayara göre (önceden her zaman "Kullanılmıyor").
 - **Paketleme:** 0.2.0 installer; `tests/e2e/upgrade.e2e.mts` ile 0.1.0 → 0.2.0 yükseltme, migration, ayar/veri korunması, paneller, yeniden açma ve kaldırma.
 
+## 0.4.0 kurulum dosyası (Aşama 10.5.1)
+- `release/CodePartner-Setup-0.4.0.exe` (imzasız, ≈122 MiB, otomatik güncelleme yok): Aşama 10.5 (akıllı model yönlendirici, uzman model seçimi) dahil.
+- Doğrulama: birim 357/357, E2E 40/40; yükseltme 0.3.0 → 0.4.0 **9/9** (şema 11 → 12); temiz kurulum ve **kurulu 0.4.0 exe'de tam E2E 40/40**; sessiz kaldırma temiz.
+- Gerçek sağlayıcı: Gemma Orchestrator 10 PASS / 1 FAIL (S10 plan onayı, kararsız zaman aşımı) / 1 NOT TESTED; yönlendirici R1–R3 PASS, R5 FAIL (OpenRouter hesap veri politikası `:free` modeli engelledi; yönlendirici bunu ayırt etmiyor). Ayrıntı: `CODEPARTNER_PHASE_10_5_1_REPORT.md`.
+- Kimlik denetimi: ortamdaki `OPENROUTER_API_KEY` bir yer tutucu; uygulama anahtarı yalnızca şifreli depodan okur; 9.7 testlerindeki anahtar gizli istemden geldi.
+
 ## 0.3.0 kurulum dosyası
 - `release/CodePartner-Setup-0.3.0.exe` (imzasız, ≈128 MB): Aşama 10.1 (model yöneticisi, Türkçe ses, sesli okuma), 10.2 (görsel üretimi), 10.3 (anlatımlı video) ve 10.4 (Merkezi AI Orchestrator) dahil. Ses ve görsel çalışma ortamları kurulum dosyasında yok, uygulama içinden "Kur" ile indirilir.
 - Doğrulama: birim 327/327; yükseltme 0.2.1 → 0.3.0 **9/9** (şema 10 → 11, ayarlar, şifreli anahtar ve veriler korunur, kaldırmada kullanıcı verisi kalır); **kurulu 0.3.0 exe'de tam E2E 39/39** (gerçek ses, görsel ve video adımları dahil); sessiz kaldırma sonrası exe, kayıt defteri girdisi ve masaüstü kısayolu yok.

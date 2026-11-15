@@ -255,7 +255,7 @@ describe.skipIf(!target)('Orchestrator — gerçek model', () => {
     await done
     const o = latest(a, s.id)
     const subs = repos.agents.list({ rootSessionId: s.id }).filter((x) => x.role !== 'main')
-    add({ id: 'S10', title: 'Plan onayı çalışır', verdict: !waited ? (o.mode === 'direct' ? 'NOT TESTED' : 'FAIL') : o.status === 'rejected' && subs.length === 0 ? 'PASS' : 'FAIL', detail: waited ? `onay bekledi (${o.tasks.length} görev), reddedildi → durum=${o.status}, alt ajan=${subs.length}` : `onay aşamasına gelmedi (mod=${o.mode}, durum=${o.status})` })
+    add({ id: 'S10', title: 'Plan onayı çalışır', verdict: !waited ? (o.mode === 'direct' ? 'NOT TESTED' : 'FAIL') : o.status === 'rejected' && subs.length === 0 ? 'PASS' : 'FAIL', detail: waited ? `onay bekledi (${o.tasks.length} görev), reddedildi → durum=${o.status}, alt ajan=${subs.length}` : `onay aşamasına gelmedi (mod=${o.mode}, durum=${o.status}, hata=${(o.error ?? '—').slice(0, 300)})` })
     settings.update({ orchestrator: { planApproval: 'auto' } })
   })
 

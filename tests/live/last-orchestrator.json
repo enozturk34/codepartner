@@ -1,31 +1,31 @@
 {
   "suite": "orchestrator-live",
-  "at": "2026-11-15T19:03:32.074Z",
+  "at": "2026-11-15T21:55:50.133Z",
   "model": "ollama/gemma4:12b",
   "checks": [
     {
       "id": "S1",
       "title": "Basit görevi merkezi model doğrudan tamamlar",
       "verdict": "PASS",
-      "detail": "mod=direct, durum=completed, plan çağrısı=false, alt ajan=0, yanıt=\"Bu proje, küçük bir TypeScript hesap makinesi kütüphanesidir.\""
+      "detail": "mod=direct, durum=completed, plan çağrısı=false, alt ajan=0, yanıt=\"Bu proje, TypeScript ile geliştirilmiş küçük bir hesap makinesi kütüphanesidir.\""
     },
     {
       "id": "S2",
       "title": "Karmaşık görev alt görevlere ayrılır (merkezi model JSON planı)",
       "verdict": "PASS",
-      "detail": "1 plan çağrısı; mod=delegate; görevler=T1:research, T2:review←T1, T3:code←T1+T2; özet=\"src/math.ts dosyası araştırılarak fonksiyon özetleri çıkarılacak, ardından bu özetler üzerinden hata\"; 130 sn"
+      "detail": "1 plan çağrısı; mod=delegate; görevler=T1:research, T2:review←T1, T3:research←T1+T2; özet=\"src/math.ts dosyasının fonksiyonlarının özetlenmesi, olası hataların tespiti ve sonuçların raporlanm\"; 57 sn"
     },
     {
       "id": "S3",
       "title": "Birden fazla ajan oluşturulur",
       "verdict": "PASS",
-      "detail": "3 alt ajan: code/completed, review/completed, research/completed"
+      "detail": "3 alt ajan: research/completed, review/completed, research/completed"
     },
     {
       "id": "S4",
       "title": "Görev bağımlılıkları doğru uygulanır",
       "verdict": "PASS",
-      "detail": "T2 başladı 35330 ms; bağımlılıklar bitti 35329 ms; T3 başladı 64224 ms; bağımlılıklar bitti 35329/64224 ms"
+      "detail": "T2 başladı 32190 ms; bağımlılıklar bitti 32190 ms; T3 başladı 39237 ms; bağımlılıklar bitti 32190/39237 ms"
     },
     {
       "id": "S5",
@@ -37,37 +37,37 @@
       "id": "S6",
       "title": "Görev sonuçları birleştirilir (tek nihai yanıt)",
       "verdict": "PASS",
-      "detail": "durum=completed; yanıt=\"**Özet** `src/math.ts` dosyası üzerinde gerçekleştirilen araştırma ve hata analizi süreçleri başarıyla tamamlanmış ve sonuçlar birleştirilerek raporlanmıştır. Ç\""
+      "detail": "durum=completed; yanıt=\"**Özet** `src/math.ts` dosyası içerisindeki matematiksel fonksiyonların işlevleri analiz edilmiş, bu fonksiyonlarda karşılaşılabilecek kritik hatalar (sıfıra bö\""
     },
     {
       "id": "S8",
       "title": "Token ve maliyet kayıtları doğru (merkezi/alt ajan ayrı, çift sayım yok)",
       "verdict": "PASS",
-      "detail": "8 kayıt (kaynak: provider); merkezi 5290 tk (2 orchestration çağrısı), alt ajanlar 15228 tk, görünüm toplamı 20518; maliyet $0 (yerel); tahmini $0; token bildirimi sağlayıcıdan"
+      "detail": "7 kayıt (kaynak: provider); merkezi 7558 tk (2 orchestration çağrısı), alt ajanlar 9194 tk, görünüm toplamı 16752; maliyet $0 (yerel); tahmini $0; token bildirimi sağlayıcıdan"
     },
     {
       "id": "S7",
       "title": "Merkezi model değiştirilir",
       "verdict": "NOT TESTED",
-      "detail": "İkinci gerçek model yok: tek yerel model (gemma4:12b) kurulu ve ortamdaki OPENROUTER_API_KEY geçerli değil (/api/v1/key reddetti). İlk çalıştırmada istek yeni modele (ücretsiz OpenRouter modeli) yönlendirildi ama HTTP 401 ile başarısız oldu; bu yüzden PASS sayılmadı. Oturum modeli değişmedi (gemma4:12b)."
+      "detail": "İkinci gerçek model yok (yalnızca tek yerel model; OPENROUTER_API_KEY yok)"
     },
     {
       "id": "S9",
       "title": "Ajan iptal edilir",
       "verdict": "PASS",
-      "detail": "T1 iptal → cancelled; bağımlılar: T2:skipped; görev failed ile bitti (ana görev devam etti)"
+      "detail": "T1 iptal → cancelled; bağımlılar: T2:skipped, T3:skipped; görev failed ile bitti (ana görev devam etti)"
     },
     {
       "id": "S10",
       "title": "Plan onayı çalışır",
-      "verdict": "PASS",
-      "detail": "onay bekledi (3 görev), reddedildi → durum=rejected, alt ajan=0"
+      "verdict": "FAIL",
+      "detail": "onay aşamasına gelmedi (mod=null, durum=failed)"
     },
     {
       "id": "S11",
       "title": "İzin motoru korunur (alt ajan yazması onaysız yapılamaz)",
-      "verdict": "NOT TESTED",
-      "detail": "1. çalıştırma: model işi alt ajana dağıtmadı (doğrudan mod); ana ajanın 4 yazma denemesinin 4'ü de Ask modunda onay istedi, reddedildi, NOTES.md oluşmadı (4 yazma denemesi → denied,denied,denied,denied; onay istendi: 4; NOTES.md var mı: false; mod=direct). 2. çalıştırma (delegasyonu açıkça isteyen istem): planlama çağrısı 120 sn bağlantı süre sınırında zaman aşımına uğradı; GPU %99 doluydu (Unreal Editor açık), kullanıcıyı etkilememek için tekrar denenmedi. Alt ajan yolu mock testlerde PASS."
+      "verdict": "PASS",
+      "detail": "2 yazma denemesi (2 alt ajandan: code) → denied,denied; onay istendi: 3; NOTES.md var mı: false; mod=delegate"
     },
     {
       "id": "S12",
@@ -75,6 +75,5 @@
       "verdict": "PASS",
       "detail": "bağlam 262144 token (Ollama bildirimi); görev ~284715 token → durum=failed, model çağrısı=0; mesaj=\"Görev metni merkezi modelin bağlam penceresine sığmıyor (~553116 token; gemma4:12b bağlamı 262144 token). Görevi bölün v\". Not: sağlayıcının kendi bağlam hatası yolu (Ollama aşımda hata yerine kırpar) gerçek modelle denenemedi"
     }
-  ],
-  "note": "S1-S6, S8-S10, S12: 21:50 çalıştırması (gemma4:12b, 335 sn). S7/S11 21:56-22:01 yeniden denemeleri."
+  ]
 }
