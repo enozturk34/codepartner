@@ -45,6 +45,7 @@ import { LocalModelManager, VoiceSection } from './LocalAiSections'
 import { ImageSection } from './ImageSection'
 import { VideoSection } from './VideoSection'
 import { OrchestratorSection } from './OrchestratorSection'
+import { RoutingSection } from './RoutingSection'
 
 interface NavItem {
   id: SettingsSection | string
@@ -66,6 +67,7 @@ const NAV: NavItem[] = [
   { id: 'caching', label: 'Önbellek', icon: <Database /> },
   { id: 'router', label: 'Model yönlendirici', icon: <Route /> },
   { id: 'orchestrator', label: 'Merkezi Orchestrator', icon: <Network /> },
+  { id: 'routing', label: 'Uzman model seçimi', icon: <Route /> },
   { id: 'agent', label: 'Agent ayarları', icon: <Bot /> },
   { id: 'permissions', label: 'İzinler', icon: <Shield /> },
   { id: 'computer', label: 'Computer Use', icon: <Monitor /> },
@@ -113,6 +115,7 @@ export function SettingsView() {
           {settingsSection === 'caching' && <CachingSection />}
           {settingsSection === 'router' && <RouterSection />}
           {settingsSection === 'orchestrator' && <OrchestratorSection />}
+          {settingsSection === 'routing' && <RoutingSection />}
           {settingsSection === 'voice' && <VoiceSection />}
           {settingsSection === 'image' && <ImageSection />}
           {settingsSection === 'video' && <VideoSection />}

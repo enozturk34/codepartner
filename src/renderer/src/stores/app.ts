@@ -16,6 +16,7 @@ export type SettingsSection =
   | 'caching'
   | 'router'
   | 'orchestrator'
+  | 'routing'
   | 'agent'
   | 'computer'
   | 'mcp'

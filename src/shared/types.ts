@@ -3,6 +3,7 @@
 export * from './agent-types'
 export * from './local-ai-types'
 export * from './orchestrator-types'
+export * from './routing-types'
 import type { ImageSettings, VideoSettings, VoiceSettings } from './local-ai-types'
 import type { OrchestratorSettings } from './orchestrator-types'
 import type { RoutingSettings } from './routing-types'

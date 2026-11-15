@@ -14,6 +14,7 @@ import { call, errorMessage } from '../../lib/api'
 import { toast } from '../../stores/toast'
 import { Button } from '../ui/button'
 import { Badge } from '../ui/primitives'
+import { RoutingCell, RoutingDetails, SourceBadge } from './RoutingDetails'
 
 const STATUS: Record<OrchestrationView['status'], { label: string; tone: 'neutral' | 'accent' | 'ok' | 'warn' | 'danger' }> = {
   analyzing: { label: 'Analiz ediliyor', tone: 'accent' },
@@ -44,6 +45,7 @@ const money = (v: number | null | undefined): string => (v === null || v === und
 export function OrchestrationCard({ o, compact }: { o: OrchestrationView; compact?: boolean }) {
   const decide = useOrchestrator((s) => s.decide)
   const [open, setOpen] = useState<string | null>(null)
+  const [centralOpen, setCentralOpen] = useState(false)
   const st = STATUS[o.status]
   const a = o.analysis
   const central = `${o.centralModel.providerId}/${o.centralModel.modelId}`
@@ -96,6 +98,16 @@ export function OrchestrationCard({ o, compact }: { o: OrchestrationView; compac
           {!compact && <span className="col-span-full">Beklenen çıktı: {a.expectedOutput}</span>}
         </div>
       )}
+      {o.centralRouting && (
+        <div className="px-3 pb-2" data-testid="central-routing">
+          <button className="flex flex-wrap items-center gap-1 text-left text-muted hover:text-accent" onClick={() => setCentralOpen(!centralOpen)}>
+            {centralOpen ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+            Merkezi model kararı: <b className="text-fg">{o.centralRouting.modelLabel ?? central}</b>
+            <SourceBadge source={o.centralRouting.source} />
+          </button>
+          {centralOpen && <RoutingDetails r={o.centralRouting} />}
+        </div>
+      )}
       {o.summary && <p className="px-3 pb-2">{o.summary}</p>}
       {o.tasks.length > 0 && (
         <div className="overflow-x-auto px-3 pb-2">
@@ -130,8 +142,14 @@ export function OrchestrationCard({ o, compact }: { o: OrchestrationView; compac
                         {ROLE[t.role]} <span className="text-muted">({t.assignedAgent})</span>
                       </td>
                       <td className="pr-2 text-muted" title={t.modelNote ?? undefined}>
-                        {t.preferredModel ? t.preferredModel.modelId : 'merkezi'}
-                        {t.modelNote && ' *'}
+                        {t.routing ? (
+                          <RoutingCell r={t.routing} />
+                        ) : (
+                          <>
+                            {t.preferredModel ? t.preferredModel.modelId : 'merkezi'}
+                            {t.modelNote && ' *'}
+                          </>
+                        )}
                       </td>
                       <td className="pr-2 text-muted">{t.dependencies.join(', ') || '—'}</td>
                       <td className="pr-2">
@@ -162,6 +180,7 @@ export function OrchestrationCard({ o, compact }: { o: OrchestrationView; compac
                           <p>Tamamlanma ölçütü: {t.completionCriteria}</p>
                           {t.modelNote && <p className="text-warn">{t.modelNote}</p>}
                           {t.error && <p className="text-danger">{t.error}</p>}
+                          {t.routing && <RoutingDetails r={t.routing} o={o} t={t} />}
                           {t.result && <pre data-testid="task-result" className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap rounded bg-panel p-2 text-[11.5px] text-fg">{t.result}</pre>}
                         </td>
                       </tr>

@@ -9,6 +9,8 @@ import { cn, formatTokens, relativeTime } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Badge, Input, Switch } from '../ui/primitives'
 import { OrchestrationForAgent } from './OrchestrationPanel'
+import { SourceBadge } from './RoutingDetails'
+import { ROLE_PROFILE_LABEL, ROUTING_CATEGORY_LABEL, ROUTING_GROUP_LABEL, SELECTION_SOURCE_LABEL } from '@shared/types'
 import { Card, HBarChart, Legend, TimeStackChart } from './charts'
 import { AgentTree } from './AgentTree'
 import { BudgetApprovals } from './BudgetApprovals'
@@ -346,8 +348,13 @@ function AgentsTabView() {
                     <td className="border-b border-border pr-2">
                       <StatusBadge status={a.status} />
                     </td>
-                    <td className="max-w-[160px] truncate border-b border-border pr-2 text-muted" title={`${a.providerId ?? ''} / ${a.modelId ?? ''}`}>
+                    <td className="max-w-[160px] truncate border-b border-border pr-2 text-muted" title={`${a.providerId ?? ''} / ${a.modelId ?? ''}${a.routing ? ` · ${ROUTING_CATEGORY_LABEL[a.routing.category]} · ${SELECTION_SOURCE_LABEL[a.routing.source]}` : ''}`}>
                       {a.modelId ?? '—'}
+                      {a.routing && (
+                        <span className="ml-1 text-[10.5px] text-subtle" data-testid="agent-routing-source">
+                          {SELECTION_SOURCE_LABEL[a.routing.source]}
+                        </span>
+                      )}
                     </td>
                     <td className="whitespace-nowrap border-b border-border pr-2 text-muted">{elapsed(a, now)}</td>
                     <td className="border-b border-border pr-2 text-muted">
@@ -521,6 +528,31 @@ function AgentDetailPanel({ now }: { now: number }) {
           <Field label="Aktif dosya">{activeFile ?? '—'}</Field>
           {a.retryOf && <Field label="Yeniden deneme">önceki kayıt: {a.retryOf.slice(0, 8)}</Field>}
         </Card>
+        {a.routing && (
+          <Card title="Model seçimi" testId="agent-routing">
+            <Field label="Kategori">
+              {ROUTING_GROUP_LABEL[a.routing.group]} · {ROUTING_CATEGORY_LABEL[a.routing.category]} ({ROLE_PROFILE_LABEL[a.routing.profile]})
+            </Field>
+            <Field label="Seçim kaynağı">
+              <SourceBadge source={a.routing.source} />
+            </Field>
+            <Field label="Gerekçe">
+              <ul className="list-disc pl-4">
+                {a.routing.rationale.slice(0, 6).map((x, i) => (
+                  <li key={i}>{x}</li>
+                ))}
+              </ul>
+            </Field>
+            <Field label="Tahmini / gerçek">
+              {formatTokens(a.routing.estimatedInputTokens + a.routing.estimatedOutputTokens)} token · {a.routing.estimatedCostUsd === null ? 'bilinmiyor' : formatCost(a.routing.estimatedCostUsd)} / {tokenText(a.usage)} token · {costText(a.usage)}
+            </Field>
+            {a.routing.fallbacks.map((f, i) => (
+              <p key={i} className="text-[11px] text-warning">
+                Yedek: {f.from.modelId} → {f.to ? f.to.modelId : 'durdu'} — {f.reason}
+              </p>
+            ))}
+          </Card>
+        )}
         <Card title="Token ve maliyet" testId="agent-usage">
           <Field label="Kendi çağrıları">
             {a.usage.calls} çağrı · {tokenText(a.usage)} token ({formatTokens(a.usage.input)} giriş / {formatTokens(a.usage.output)} çıkış
