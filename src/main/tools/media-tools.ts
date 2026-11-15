@@ -91,4 +91,63 @@ export const generateImage = defineTool({
   }
 }) as ToolDefinition
 
-export const MEDIA_TOOLS: ToolDefinition[] = [textToSpeech, generateImage]
+const IMAGE_EXT = /\.(png|jpe?g|webp)$/i
+
+export const createVideo = defineTool({
+  name: 'create_video',
+  description:
+    'Sahnelerden Türkçe anlatımlı bir MP4 video oluşturur: her sahnede bir görsel (imagePrompt ile yerel Z-Image üretimi VEYA projedeki ' +
+    'var olan bir görsel), anlatım yerel Türkçe sesle seslendirilir, altyazı ve yavaş kamera hareketi eklenir. Tamamen bu bilgisayarda üretilir; ' +
+    'birkaç dakika sürebilir. Sahne başına anlatım 1–3 cümle olmalı. imagePrompt İngilizce ve ayrıntılı olursa daha iyi sonuç verir. ' +
+    'Çıktı proje içinde YENİ bir .mp4 dosyasıdır (altyazı varsa aynı adla .srt de yazılır).',
+  category: 'media',
+  timeoutSec: 30 * 60,
+  schema: z.object({
+    path: z.string().min(5).max(500).regex(/\.mp4$/i, 'Çıktı .mp4 uzantılı olmalı').describe('Proje köküne göre çıktı yolu, ör. "video/tanitim.mp4"'),
+    scenes: z
+      .array(
+        z.object({
+          narration: z.string().trim().max(1500).optional().describe('Bu sahnede seslendirilecek Türkçe metin'),
+          imagePrompt: z.string().trim().min(3).max(4000).optional().describe('Üretilecek görselin istemi'),
+          image: z.string().min(1).max(500).regex(IMAGE_EXT, 'Görsel png/jpg/webp olmalı').optional().describe('Projedeki var olan görselin yolu'),
+          style: z.enum(STYLES).optional().describe('Ahenk Cep motorunda anlatımın duygusu')
+        })
+      )
+      .min(1)
+      .max(12),
+    format: z.enum(['16:9', '9:16', '1:1']).optional(),
+    subtitles: z.boolean().optional()
+  }),
+  risk: (a, c) => {
+    const out = resolveWithinRoot(c.projectRoot, a.path)
+    // Girdi görselleri de proje içinde olmalı (okuma)
+    for (const s of a.scenes) if (s.image) resolveWithinRoot(c.projectRoot, s.image)
+    return { kind: 'write', scope: 'project', paths: [out, out.replace(/\.mp4$/i, '.srt')] }
+  },
+  summarize: (a) => `Video oluştur → ${a.path} (${a.scenes.length} sahne${a.format ? `, ${a.format}` : ''})`,
+  async execute(a, ctx) {
+    if (!ctx.video) throw new ToolError('Video üretimi kapalı veya hazır değil (Ayarlar → Video üretimi: FFmpeg ve Türkçe ses gerekir).')
+    const abs = resolveWithinRoot(ctx.projectRoot, a.path)
+    if (existsSync(abs)) throw new ToolError(`${a.path} zaten var; farklı bir dosya adı seçin.`)
+    const scenes = a.scenes.map((s, i) => {
+      if (s.image && s.imagePrompt) throw new ToolError(`Sahne ${i + 1}: image ve imagePrompt birlikte verilemez`)
+      const image = s.image ? resolveWithinRoot(ctx.projectRoot, s.image) : undefined
+      if (image && !existsSync(image)) throw new ToolError(`Sahne ${i + 1}: ${s.image} bulunamadı`)
+      return { narration: s.narration, imagePrompt: s.imagePrompt, image, style: s.style }
+    })
+    const v = ctx.video.settings
+    mkdirSync(path.dirname(abs), { recursive: true })
+    const r = await ctx.video.create({ scenes, format: a.format ?? v.format, subtitles: a.subtitles ?? v.subtitles, motion: v.motion }, abs, ctx.signal)
+    const change = ctx.recordChange({ path: a.path, op: 'create', before: null, after: null })
+    if (r.srtPath) {
+      const rel = path.relative(ctx.projectRoot, r.srtPath).split(path.sep).join('/')
+      ctx.recordChange({ path: rel, op: 'create', before: null, after: null })
+    }
+    return {
+      output: `Video oluşturuldu: ${a.path} (${r.durationSec.toFixed(1)} sn, ${r.width}×${r.height}, ${r.scenes} sahne, ${(r.sizeBytes / 1048576).toFixed(1)} MB; üretim ${r.elapsedSec.toFixed(0)} sn)${r.srtPath ? ' + altyazı .srt' : ''}`,
+      fileChangeId: change.id
+    }
+  }
+}) as ToolDefinition
+
+export const MEDIA_TOOLS: ToolDefinition[] = [textToSpeech, generateImage, createVideo]

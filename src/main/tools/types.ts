@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import type { AgentSettings, FileChange, ImageRequest, ImageResult, ImageSettings, MemoryItem, PlanStep, ToolRisk, TtsEngine, TtsResult, TtsStyle, VoiceSettings } from '@shared/types'
+import type { VideoRequest, VideoResult, VideoSettings, AgentSettings, FileChange, ImageRequest, ImageResult, ImageSettings, MemoryItem, PlanStep, ToolRisk, TtsEngine, TtsResult, TtsStyle, VoiceSettings } from '@shared/types'
 import type { PtyManager } from '../terminal/pty-manager'
 import type { ProjectFiles } from './project-files'
 import type { UiaHost } from '../computer/uia-host'
@@ -38,6 +38,13 @@ export interface ToolContext {
   voice?: VoiceContext
   /** Görsel üretimi (Aşama 10.2) — yalnızca özellik açıkken dolu */
   image?: ImageContext
+  /** Anlatımlı video (Aşama 10.3) — yalnızca özellik açıkken dolu */
+  video?: VideoContext
+}
+
+export interface VideoContext {
+  settings: VideoSettings
+  create(req: VideoRequest, outAbs: string, signal?: AbortSignal): Promise<VideoResult>
 }
 
 export interface ImageContext {
@@ -87,6 +94,8 @@ export interface ToolDefinition<S extends z.ZodType = z.ZodType> {
   risk(args: z.infer<S>, ctx: RiskContext): ToolRisk
   /** Hedefi sorgulaması gereken araçlar için (ör. masaüstünde hedef uygulama, parola alanı) asenkron risk */
   riskAsync?(args: z.infer<S>, ctx: RiskContext): Promise<ToolRisk>
+  /** Genel araç süre sınırından uzun sürebilecek araçlar için (sn); büyük olan geçerli olur */
+  timeoutSec?: number
   /** Arayüzde "ne yapıyor" satırı */
   summarize(args: z.infer<S>): string
   execute(args: z.infer<S>, ctx: ToolContext): Promise<ToolResult>

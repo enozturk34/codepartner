@@ -34,7 +34,7 @@ import type { ModelCatalog } from '../providers/catalog'
 import type { ToolRegistry } from '../tools/registry'
 import type { PermissionEngine } from '../permissions/permission-engine'
 import type { PtyManager } from '../terminal/pty-manager'
-import type { ImageContext, ToolContext, VoiceContext } from '../tools/types'
+import type { ImageContext, ToolContext, VideoContext, VoiceContext } from '../tools/types'
 import { ProjectFiles } from '../tools/project-files'
 import { streamChat } from '../providers/openai-compatible'
 import { estimateCost } from '../providers/openrouter'
@@ -196,6 +196,8 @@ export interface AgentDeps {
   voice?: { installed(): boolean; speak: VoiceContext['speak'] }
   /** Görsel üretimi (Aşama 10.2); yoksa veya ayar kapalıysa generate_image sunulmaz */
   image?: { installed(): boolean; generate: ImageContext['generate'] }
+  /** Anlatımlı video (Aşama 10.3); available: FFmpeg ve ses ortamı hazır mı */
+  video?: { available(): boolean; create: VideoContext['create'] }
   /** Bilgisayar kontrolü altyapısı (yoksa ilgili araçlar devre dışı) */
   computer?: {
     uia: UiaHost
@@ -1040,6 +1042,7 @@ export class AgentRuntime {
           : undefined,
       voice: this.voiceOn() ? { settings: settings.get().voice, speak: (r) => this.d.voice!.speak(r) } : undefined,
       image: this.imageOn() ? { settings: settings.get().image, generate: (r, sig) => this.d.image!.generate(r, sig) } : undefined,
+      video: this.videoOn() ? { settings: settings.get().video, create: (r, out, sig) => this.d.video!.create(r, out, sig) } : undefined,
       memory: {
         save: (kind, content) => repos.memory.add({ projectId: project.id, kind, content, source: 'agent', sessionId: scope.recordSessionId })
       },
@@ -1508,8 +1511,12 @@ export class AgentRuntime {
     const cu = this.d.settings.get().computerUse
     if (t.category === 'desktop') return cu.enabled && cu.desktop && !!this.d.computer && process.platform === 'win32'
     if (t.category === 'browser') return cu.enabled && cu.browser && !!this.d.computer
-    if (t.category === 'media') return t.name === 'generate_image' ? this.imageOn() : this.voiceOn()
+    if (t.category === 'media') return t.name === 'generate_image' ? this.imageOn() : t.name === 'create_video' ? this.videoOn() : this.voiceOn()
     return true
+  }
+
+  private videoOn(): boolean {
+    return this.d.settings.get().video.enabled && !!this.d.video?.available()
   }
 
   private imageOn(): boolean {
@@ -1763,7 +1770,8 @@ export class AgentRuntime {
       return finish(r.isError ? 'error' : 'done', r.output, r.isError, { durationMs: view.durationMs })
     }
 
-    const timeout = AbortSignal.timeout(settings.get().agent.toolTimeoutSec * 1000)
+    const timeoutSec = Math.max(settings.get().agent.toolTimeoutSec, tool.timeoutSec ?? 0)
+    const timeout = AbortSignal.timeout(timeoutSec * 1000)
     const signal = AbortSignal.any([h.signal, timeout])
     const started = Date.now()
     try {
@@ -1805,7 +1813,7 @@ export class AgentRuntime {
     } catch (err) {
       view.durationMs = Date.now() - started
       if (h.signal.aborted) return finish('cancelled', 'İşlem iptal edildi.', true)
-      if (timeout.aborted) return finish('error', `Araç zaman aşımına uğradı (${settings.get().agent.toolTimeoutSec} sn).`, true)
+      if (timeout.aborted) return finish('error', `Araç zaman aşımına uğradı (${timeoutSec} sn).`, true)
       return finish('error', `Hata: ${err instanceof Error ? err.message : String(err)}`, true)
     }
   }

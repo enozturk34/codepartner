@@ -44,6 +44,7 @@ const partialSettings = z
       })
       .partial(),
     defaultModel: modelRefSchema.nullable(),
+    video: z.object({ enabled: z.boolean(), format: z.enum(['16:9', '9:16', '1:1']), subtitles: z.boolean(), motion: z.boolean() }).partial().strict(),
     image: z
       .object({
         enabled: z.boolean(),
@@ -288,6 +289,19 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'voice:install': none,
   'voice:read': z.object({ text: z.string().trim().min(1).max(2000) }),
   'image:status': none,
+  'video:status': none,
+  'video:create': z.object({
+    // Arayüzden yalnızca istemle üretilen görseller (rastgele dosya yolu kabul edilmez)
+    scenes: z.array(z.object({
+      narration: z.string().trim().max(1500).optional(),
+      imagePrompt: z.string().trim().min(3).max(4000).optional(),
+      style: z.enum(['neutral', 'angry', 'calm', 'cheerful', 'empathetic', 'sad', 'surprised']).optional()
+    })).min(1).max(12),
+    format: z.enum(['16:9', '9:16', '1:1']).optional(),
+    subtitles: z.boolean().optional(),
+    motion: z.boolean().optional()
+  }),
+  'video:cancel': none,
   'image:install': none,
   'image:generate': z.object({
     prompt: z.string().trim().min(1).max(4000),

@@ -7,6 +7,9 @@ import type {
   ImageRequest,
   ImageResult,
   ImageStatus,
+  VideoRequest,
+  VideoResult,
+  VideoStatus,
   LocalAiStatus,
   TtsEngine,
   TtsResult,
@@ -265,6 +268,11 @@ export interface InvokeMap {
   'image:status': { in: undefined; out: ImageStatus }
   'image:install': { in: undefined; out: { started: boolean } }
   'image:generate': { in: ImageRequest; out: { result: ImageResult; pngBase64: string } }
+  // ---------- Aşama 10.3: anlatımlı video ----------
+  'video:status': { in: undefined; out: VideoStatus }
+  /** Önizleme videosu userData/video-preview altına yazılır; yol ve içerik döner */
+  'video:create': { in: VideoRequest; out: { result: VideoResult; path: string; mp4Base64: string } }
+  'video:cancel': { in: undefined; out: boolean }
   'voice:preview': { in: { text: string; engine?: TtsEngine; style?: TtsStyle; speed?: number }; out: { result: TtsResult; wavBase64: string } }
 }
 
@@ -405,6 +413,9 @@ export const INVOKE_CHANNELS = [
   'image:status',
   'image:install',
   'image:generate',
+  'video:status',
+  'video:create',
+  'video:cancel',
   'voice:preview'
 ] as const satisfies readonly InvokeChannel[]
 

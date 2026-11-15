@@ -26,6 +26,9 @@ import { registerLocalAiIpc } from './ipc/local-ai'
 import { OllamaManager } from './local-ai/ollama-manager'
 import { TtsService } from './voice/tts-service'
 import { ComfyService } from './image/comfy-service'
+import { createVideo } from './video/video-service'
+import { ffmpegCached, findFfmpeg } from './video/ffmpeg'
+import { videoDeps } from './ipc/local-ai'
 import { freeVramFor, readGpus } from './local-ai/gpu'
 import { createMainWindow, getMainWindow, isTrustedSender, DEV_URL } from './window'
 import { createLogger } from './logger'
@@ -129,6 +132,8 @@ if (!app.requestSingleInstanceLock()) {
       }
     })
     const comfyRef = comfy
+    // Video (Aşama 10.3): FFmpeg açılışta aranır; Ayarlar → Video durumu yeniden arar
+    void findFfmpeg()
     agent = new AgentRuntime({
       repos,
       settings,
@@ -140,6 +145,10 @@ if (!app.requestSingleInstanceLock()) {
       providers,
       voice: { installed: () => ttsRef.installed(), speak: (r) => ttsRef.speak(r) },
       image: { installed: () => comfyRef.installed(), generate: (r, signal) => comfyRef.generate(r, signal) },
+      video: {
+        available: () => !!ffmpegCached() && ttsRef.installed(),
+        create: (r, out, signal) => createVideo(r, out, videoDeps({ settings, tts: ttsRef, comfy: comfyRef }), () => {}, signal)
+      },
       computer: {
         uia,
         browser,

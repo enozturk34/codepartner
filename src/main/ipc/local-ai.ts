@@ -11,6 +11,9 @@ import { installTtsRuntime } from '../voice/tts-install'
 import type { ComfyService } from '../image/comfy-service'
 import { installComfyRuntime, modelsInstalled, ZIMAGE_FILES } from '../image/comfy-install'
 import { minimalEnv } from '../local-ai/env'
+import { createVideo, type VideoDeps } from '../video/video-service'
+import { findFfmpeg } from '../video/ffmpeg'
+import { readdir } from 'node:fs/promises'
 import { createLogger } from '../logger'
 import type { LocalAiEvent, LocalAiStatus, TtsEngine, TtsResult, TtsStyle, VoiceStatus } from '@shared/types'
 
@@ -160,9 +163,48 @@ export function registerLocalAiIpc(router: IpcRouter, ctx: LocalAiContext): void
       })
     return { started: true }
   })
+  // ---------- Anlatımlı video (Aşama 10.3) ----------
+  let videoJob: AbortController | null = null
+  router.handle('video:status', S['video:status'], async () => {
+    const ff = await findFfmpeg(true)
+    return { ffmpeg: ff ? { path: ff.ffmpeg, version: ff.version } : null, voiceInstalled: tts.installed(), imageInstalled: ctx.comfy.installed() }
+  })
+  router.handle('video:cancel', S['video:cancel'], () => {
+    videoJob?.abort()
+    return !!videoJob
+  })
+  router.handle('video:create', S['video:create'], async (req) => {
+    if (videoJob) throw Object.assign(new Error('Başka bir video hazırlanıyor'), { code: 'BUSY' })
+    const ac = new AbortController()
+    videoJob = ac
+    try {
+      const dir = path.join(path.dirname(ctx.previewDir), 'video-preview')
+      await mkdir(dir, { recursive: true })
+      // Son 3 önizleme saklanır
+      const old = (await readdir(dir).catch(() => [] as string[])).filter((f) => /^video-\d+\.(mp4|srt)$/.test(f)).sort()
+      for (const f of old.slice(0, Math.max(0, old.length - 4))) await rm(path.join(dir, f), { force: true }).catch(() => {})
+      const out = path.join(dir, `video-${Date.now()}.mp4`)
+      const result = await createVideo(req, out, videoDeps(ctx), (p) => ctx.emit({ type: 'video-progress', ...p }), ac.signal)
+      return { result, path: out, mp4Base64: (await readFile(out)).toString('base64') }
+    } finally {
+      videoJob = null
+    }
+  })
+
   router.handle('image:generate', S['image:generate'], async (req) => {
     const s = settings.get().image
     const { png, result } = await ctx.comfy.generate({ width: s.width, height: s.height, steps: s.steps, ...req })
     return { result, pngBase64: png.toString('base64') }
   })
+}
+
+/** Video hattının bağımlılıkları: kurulu olanlar bağlanır (eksik olan anlaşılır hatayla bildirilir) */
+export function videoDeps(ctx: Pick<LocalAiContext, 'settings' | 'tts' | 'comfy'>): VideoDeps {
+  const v = ctx.settings.get().voice
+  return {
+    speak: ctx.tts.installed() ? (r) => ctx.tts.speak(r) : undefined,
+    generateImage: ctx.comfy.installed() ? (r, sig) => ctx.comfy.generate(r, sig) : undefined,
+    voice: { engine: v.engine, style: v.style, speed: v.speed, steps: v.steps },
+    imageSteps: ctx.settings.get().image.steps
+  }
 }

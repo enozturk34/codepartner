@@ -85,6 +85,7 @@ export const settingsSchema = z.object({
     steps: z.number().int().min(1).max(50),
     autoUnloadLlm: z.boolean()
   }),
+  video: z.object({ enabled: z.boolean(), format: z.enum(['16:9', '9:16', '1:1']), subtitles: z.boolean(), motion: z.boolean() }),
   terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number().int().min(10).max(24) }),
   providers: z.object({
     ollama: z.object({ enabled: z.boolean(), baseUrl: httpUrl }),
@@ -119,6 +120,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   computerUse: { enabled: false, browser: true, desktop: true, browserChannel: 'msedge', cloudScreenshots: 'ask' },
   voice: { enabled: false, engine: 'ema', style: 'neutral', speed: 1, steps: 16, threads: 8, autoRead: false },
   image: { enabled: false, width: 1024, height: 1024, steps: 8, autoUnloadLlm: true },
+  video: { enabled: false, format: '16:9', subtitles: true, motion: true },
   terminal: { defaultShell: 'powershell', fontSize: 13 },
   providers: {
     ollama: { enabled: true, baseUrl: 'http://localhost:11434' },

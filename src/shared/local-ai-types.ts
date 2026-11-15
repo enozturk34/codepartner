@@ -50,6 +50,7 @@ export type LocalAiEvent =
   | { type: 'image-install'; line: string }
   | { type: 'image-download'; name: string; done: number; total: number }
   | { type: 'image-install-done'; ok: boolean; error?: string }
+  | { type: 'video-progress'; stage: 'image' | 'voice' | 'clip' | 'concat'; scene: number; scenes: number; message: string }
 
 // ---------- Türkçe ses ----------
 export type TtsEngine = 'ema' | 'ahenk-cep'
@@ -148,4 +149,51 @@ export interface ImageStatus {
   /** İndirme boyutu ve lisans bilgisi */
   downloadGB: number
   license: string
+}
+
+// ---------- Anlatımlı video (Aşama 10.3) ----------
+export type VideoFormat = '16:9' | '9:16' | '1:1'
+
+export interface VideoSettings {
+  /** Ajanın `create_video` aracını kullanabilmesi */
+  enabled: boolean
+  format: VideoFormat
+  subtitles: boolean
+  /** Görsellerde yavaş yakınlaşma/uzaklaşma (Ken Burns) */
+  motion: boolean
+}
+
+export interface VideoScene {
+  /** Seslendirilecek Türkçe anlatım (boşsa sahne sessiz, 3 sn) */
+  narration?: string
+  /** Z-Image ile üretilecek görselin istemi */
+  imagePrompt?: string
+  /** Var olan görsel: proje içi yol (ajan) veya mutlak yol (yalnızca ana süreç) */
+  image?: string
+  /** Yalnızca Ahenk Cep */
+  style?: TtsStyle
+}
+
+export interface VideoRequest {
+  scenes: VideoScene[]
+  format?: VideoFormat
+  subtitles?: boolean
+  motion?: boolean
+}
+
+export interface VideoResult {
+  durationSec: number
+  width: number
+  height: number
+  scenes: number
+  sizeBytes: number
+  elapsedSec: number
+  /** Altyazı dosyası (varsa, mp4 ile yan yana) */
+  srtPath: string | null
+}
+
+export interface VideoStatus {
+  ffmpeg: { path: string; version: string } | null
+  voiceInstalled: boolean
+  imageInstalled: boolean
 }

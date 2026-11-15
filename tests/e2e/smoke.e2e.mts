@@ -783,6 +783,22 @@ try {
     await page.getByRole('button', { name: 'Sohbete dön' }).click()
   })
 
+  await step('Video üretimi (10.3): durum satırları, ses/görsel yokken düzenleyici gizli ve ajan anahtarı pasif; kapalıyken create_video sunulmaz', async () => {
+    const toolNames = mock.requests
+      .filter((r) => /chat\/completions$/.test(r.url))
+      .flatMap((r) => ((r.body as { tools?: Array<{ function?: { name?: string } }> })?.tools ?? []).map((t) => t.function?.name))
+    assert.ok(!toolNames.includes('create_video'), 'video kapalıyken create_video sunulmamalı')
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'Video üretimi' }).click()
+    await page.getByText('Türkçe ses', { exact: true }).waitFor()
+    const body = await page.locator('body').innerText()
+    assert.match(body, /FFmpeg/)
+    assert.equal(await page.getByTestId('video-editor').count(), 0)
+    assert.equal(await page.locator('[data-testid="video-enabled"] button').isDisabled(), true)
+    await page.screenshot({ path: path.join(shots, '35-video-settings.png') })
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
+  })
+
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
     const rows = page.locator('.xterm-rows')
@@ -878,6 +894,26 @@ try {
     assert.deepEqual(nat, { w: 1024, h: 1024 })
     assert.match(await page.getByTestId('image-result').innerText(), /1024×1024 · 8 adım · seed \d+ · [\d.]+ sn · Z-Image Turbo/)
     await page.screenshot({ path: path.join(shots, '34-image.png') })
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
+  })
+
+  await step(`Video üretimi (10.3): ${comfyAvailable && ttsAvailable ? 'gerçek görsel + Türkçe ses + FFmpeg ile arayüzden tek sahnelik video' : 'ortam yok — atlandı'}`, async () => {
+    if (!(comfyAvailable && ttsAvailable)) return
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'Video üretimi' }).click()
+    await page.getByTestId('video-editor').waitFor({ timeout: 15000 })
+    // Tek sahne bırakılır
+    await page.getByTestId('video-scene').nth(1).getByRole('button', { name: 'Sahneyi sil' }).click()
+    assert.equal(await page.getByTestId('video-scene').count(), 1)
+    await page.getByTestId('video-create').click()
+    await page.getByTestId('video-progress').waitFor({ timeout: 10000 })
+    await page.getByTestId('video-result').waitFor({ timeout: 300000 })
+    await page.waitForFunction(() => {
+      const v = document.querySelector('[data-testid="video-result"] video') as HTMLVideoElement | null
+      return !!v && v.videoWidth === 1920 && v.duration > 2
+    }, null, { timeout: 30000 })
+    assert.match(await page.getByTestId('video-result').innerText(), /sn · 1920×1080 · 1 sahne · [\d.]+ MB/)
+    await page.screenshot({ path: path.join(shots, '36-video.png') })
     await page.getByRole('button', { name: 'Sohbete dön' }).click()
   })
 
