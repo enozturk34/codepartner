@@ -33,8 +33,10 @@ async function step(name: string, fn: () => Promise<void>): Promise<void> {
 }
 
 async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
+  // --packaged veya CP_E2E_EXE verilirse paketlenmiş uygulama (release/win-unpacked/CodePartner.exe) test edilir
+  const exe = process.env.CP_E2E_EXE ?? (process.argv.includes('--packaged') ? path.join(root, 'release/win-unpacked/CodePartner.exe') : undefined)
   const app = await electron.launch({
-    args: [path.join(root, 'out/main/index.js')],
+    ...(exe ? { executablePath: path.resolve(exe), args: [] } : { args: [path.join(root, 'out/main/index.js')] }),
     cwd: root,
     env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '' }
   })
@@ -50,6 +52,16 @@ type Body = { messages?: Array<{ role: string; content: unknown }> }
 const lastToolText = (b: Body): string => String([...(b.messages ?? [])].reverse().find((m) => m.role === 'tool')?.content ?? '')
 const handleIn = (b: Body): number => Number(new RegExp(`handle=(\\d+)[^\\n]*${TEST_APP_TITLE}`).exec(lastToolText(b))?.[1] ?? 0)
 const refIn = (b: Body, label: string): string => new RegExp(`\\[(e\\d+)\\] \\w+ "${label}"`).exec(lastToolText(b))?.[1] ?? 'e0'
+// Playwright araçları için yerel test sayfası (paketli uygulamada playwright-core'un asar içinden çalıştığını da doğrular)
+const web = await (async () => {
+  const http = await import('node:http')
+  const srv = http.createServer((_q, r) => {
+    r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    r.end('<!doctype html><title>CP Web Testi</title><h1>CP-E2E-WEB-OK</h1><button>Gönder</button>')
+  })
+  await new Promise<void>((res) => srv.listen(0, '127.0.0.1', res))
+  return { url: `http://127.0.0.1:${(srv.address() as { port: number }).port}/`, close: () => srv.close() }
+})()
 const mock = await startMockServer({
   delayMs: 30,
   openRouterKey: OR_KEY,
@@ -71,6 +83,9 @@ const mock = await startMockServer({
     () => ({ toolCalls: [{ name: 'desktop_find', args: { handle: cu.handle, name: 'Kaydet', control_type: 'Button' } }] }),
     (b) => ({ toolCalls: [{ name: 'desktop_invoke', args: { ref: refIn(b, 'Kaydet') } }] }),
     () => ({ toolCalls: [{ name: 'desktop_screenshot', args: { handle: cu.handle } }] }),
+    { toolCalls: [{ name: 'open_url', args: { url: web.url } }] },
+    { toolCalls: [{ name: 'browser_read_page', args: {} }] },
+    { toolCalls: [{ name: 'browser_close', args: {} }] },
     { text: 'Test uygulamasında ad kaydedildi.' },
     // Aşama 7: araştırma alt ajanı → MCP aracı → nihai yanıt; ardından elle sıkıştırma özeti
     { toolCalls: [{ name: 'spawn_subagent', args: { role: 'research', task: 'README dosyasını incele ve projenin ne olduğunu özetle', files: ['README.md'] } }] },
@@ -318,7 +333,7 @@ try {
     await page.screenshot({ path: path.join(shots, '13-cloud-chat.png') })
   })
 
-  await step('Bilgisayar kontrolü onayla etkinleşir; ajan test uygulamasında alana yazar ve düğmeye basar — kabul testi 13', async () => {
+  await step('Bilgisayar kontrolü onayla etkinleşir; ajan test uygulamasında alana yazar, düğmeye basar ve tarayıcıda sayfa okur — kabul testi 13', async () => {
     const testApp = await startTestApp()
     try {
       await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
@@ -342,6 +357,11 @@ try {
       await page.getByText('Test uygulamasında ad kaydedildi.').waitFor({ timeout: 30000 })
       assert.ok(testApp.saved.includes('E2E ajanı'), `test uygulaması kaydı: ${JSON.stringify(testApp.saved)}`)
       await page.getByTestId('tool-screenshot').last().waitFor({ timeout: 10000 })
+      // Tarayıcı (Playwright): sayfa metni modele güvenilmeyen veri olarak döndü
+      const sawWeb = mock.requests.some((r) =>
+        ((r.body as Body | undefined)?.messages ?? []).some((m) => m.role === 'tool' && String(m.content).includes('CP-E2E-WEB-OK'))
+      )
+      assert.ok(sawWeb, 'browser_read_page çıktısı modele ulaşmadı')
       await page.screenshot({ path: path.join(shots, '15-computer-done.png') })
     } finally {
       testApp.stop()
@@ -457,6 +477,7 @@ try {
 } finally {
   await app?.close().catch(() => {})
   await mock.close()
+  web.close()
   try {
     rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
   } catch {

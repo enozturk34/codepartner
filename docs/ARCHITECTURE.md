@@ -13,7 +13,7 @@
 | Editör | Monaco (Aşama 3) | Diff görünümü |
 | Tarayıcı | Playwright (Aşama 6) | Ayrı profil |
 | Test | Vitest 5 | Birim + entegrasyon |
-| Paketleme | electron-builder 26 (NSIS) | Aşama 8 |
+| Paketleme | electron-builder 26 (NSIS) | Aşama 8 ✅ |
 
 > `node:sqlite` seçimi: better-sqlite3 her Electron sürümü için native rebuild gerektirir. Node 24'ün yerleşik SQLite modülü senkron API sunar ve Electron main process'te ek derleme gerektirmez. Repository katmanı soyutlandığı için ileride değiştirilebilir.
 

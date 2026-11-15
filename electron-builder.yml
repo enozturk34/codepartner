@@ -1,15 +1,26 @@
-# Windows paketleme yapılandırması — Aşama 8'de doğrulanacak (henüz installer üretilip test edilmedi).
+# Windows paketleme yapılandırması (Aşama 8). `npm run dist` → release/CodePartner-Setup-<sürüm>.exe
 appId: com.codepartner.app
 productName: CodePartner
+copyright: CodePartner
 directories:
   output: release
   buildResources: build
 files:
   - out/**
   - package.json
+  # node-pty: yalnızca çalışma zamanı dosyaları (kaynak kod, derleme bağımlılıkları ve hata ayıklama sembolleri hariç)
+  - "!node_modules/node-pty/{src,deps,third_party,scripts,typings}/**"
+  - "!node_modules/node-pty/binding.gyp"
+  - "!node_modules/node-addon-api/**"
+  - "!node_modules/node-pty/prebuilds/{darwin-arm64,darwin-x64,win32-arm64}/**"
+  - "!**/*.pdb"
+# node-pty prebuild'leri N-API'dir; Electron için yeniden derleme (Visual Studio) gerekmez
+npmRebuild: false
 asarUnpack:
+  # Yerel .node modülleri, winpty-agent.exe ve conpty/OpenConsole.exe asar dışında olmalı
   - node_modules/node-pty/**
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch: [x64]
@@ -18,4 +29,10 @@ nsis:
   perMachine: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
+  createStartMenuShortcut: true
   shortcutName: CodePartner
+  artifactName: CodePartner-Setup-${version}.exe
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  # Kaldırırken kullanıcı verisi (oturumlar, ayarlar, şifreli anahtarlar) korunur; kullanıcı isterse elle silebilir
+  deleteAppDataOnUninstall: false

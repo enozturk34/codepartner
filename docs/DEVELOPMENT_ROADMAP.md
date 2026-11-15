@@ -12,7 +12,7 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 | 5 | OpenRouter (katalog, fiyat, ücretsiz filtre, `openrouter/free`), özel sağlayıcı, safeStorage | 10, 11 | ✅ (sahte OpenRouter sunucusuyla e2e; katalog gerçek API'den de doğrulandı) |
 | 6 | Playwright tarayıcı araçları, Windows UI Automation, ekran görüntüsü + vision | 13 | ✅ (gerçek Edge + gerçek WinForms test uygulaması; 152 birim + 20 adımlı e2e) |
 | 7 | Multi-agent, proje hafızası, context compression, MCP | (U11) | ✅ (sahte model + gerçek stdio MCP sunucusu; 166 birim + 23 adımlı e2e) |
-| 8 | Birim/entegrasyon/E2E testleri, NSIS installer, README | tümü | ⬜ |
+| 8 | Birim/entegrasyon/E2E testleri, NSIS installer, README | tümü | ✅ (166 birim + 23 adımlı e2e; e2e paketli ve kurulu exe'de de geçti; installer kur/kaldır doğrulandı; gerçek model için canlı test hazır, çalıştırılmadı) |
 
 ## Kabul testi eşlemesi
 1. Uygulama açılır, proje klasörü seçilir → Aşama 1
@@ -74,13 +74,22 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - **Akıllı bağlam:** Kullanıcı mesajındaki anahtar kelimelerle dosya adları ve içerikleri puanlanır; en ilgili dosyalar istemde önerilir (süre ve dosya sınırlı).
 - **MCP:** stdio ve Streamable HTTP sunucuları (`@modelcontextprotocol/sdk`). Ayarlar → MCP'de sunucu ekleme, durum, araç listesi, yeniden bağlanma. Araçlar `mcp__<sunucu>__<araç>` adıyla Agent Runtime'a kaydedilir, girdileri sunucunun JSON şemasıyla (ajv) doğrulanır. Ortam değişkeni/başlık sırları DPAPI ile şifreli saklanır, modele gönderilmez.
 
+## Aşama 8'de yapılanlar
+- **Paketleme:** electron-builder NSIS (kullanıcı başına, klasör seçilebilir, masaüstü/Başlat kısayolu, simge). node-pty N-API prebuild'leri asar dışında; kaynak kod, diğer platform ikilileri ve `.pdb` dosyaları pakete girmez. Yeniden derleme yok (`npmRebuild: false`). Installer ≈122 MB.
+- **Paketli uygulama doğrulaması:** E2E `--packaged` / `CP_E2E_EXE` ile paketlenmiş exe'yi başlatır. node-pty, UI Automation, playwright-core (asar içinden) ve MCP paketli uygulamada çalıştı. Sessiz kurulum (`/S /D=`) → kurulu exe'de E2E 23/23 → sessiz kaldırma; dosyalar, kısayollar ve kayıt defteri girdisi temizlendi.
+- **E2E'ye tarayıcı adımı:** ajan yerel bir sayfayı Playwright ile açıp okur (kabul testi 13 kapsamında).
+- **Canlı model testi:** `npm run test:live` çalışan Ollama/LM Studio'daki gerçek modelle kabul testleri 2 ve 3'ü dener; motor yoksa atlar. Düzenek sahte sunucuyla doğrulandı.
+- **Sertleştirme:** paketli uygulamada `ELECTRON_RENDERER_URL` yok sayılır, geliştirmede yalnızca localhost kabul edilir (ortam değişkeniyle pencere başka bir sayfaya yönlendirilemez).
+- README kullanıcı kurulumu, model kurulumu, test komutları, veri konumları ve kabul testi tablosuyla yeniden yazıldı.
+
 ## Bilinen sınırlamalar / sonraki adımlar
+- **Uygulama içinden model indirme/silme (Aşama 2) yapılmadı:** modeller Ollama/LM Studio'nun kendi arayüzünden indirilir.
+- **Installer imzasız**, otomatik güncelleme yok.
 - **Gerçek modelle doğrulanmadı:** Ajan döngüsü senaryolu sahte modelle test edildi. Gemma 4'ün araçları ne kadar iyi kullandığı Ollama/LM Studio kurulunca denenmeli.
 - **Ollama bağlam uzunluğu:** OpenAI uyumlu uç nokta `num_ctx` kabul etmez; Ollama'nın varsayılan bağlamı küçükse uzun araç tanımları kırpılabilir. Aşama 2 devamında Ollama yerel `/api/chat` istemcisi + `num_ctx` ayarı eklenecek.
 - Komut sınıflandırıcı desen tabanlı bir güvenlik ağıdır, kum havuzu değildir: Bypass modunda tanınmayan bir komutun proje dışında yan etkisi olabilir. Yasaklı dizin kontrolü dosya araçlarında kesin, komutlarda yalnızca çalışma klasörü düzeyindedir.
 - Git checkpoint izlenmeyen (untracked) dosyaları içermez; onlar değişiklik günlüğüyle geri alınır.
 - Masaüstü otomasyonu UIA desteği zayıf uygulamalarda (bazı oyunlar, özel çizimli arayüzler) yalnızca koordinat tıklamasıyla çalışabilir. Klavye/fare olayları odaktaki pencereye gider; kullanıcı aynı anda bilgisayarı kullanırsa çakışabilir.
-- Paketlenmiş uygulamada playwright-core'un asar içinden çalıştığı Aşama 8'de doğrulanacak.
 - `.gitignore` yalnızca proje kökündeki dosyadan okunur (alt klasör `.gitignore` dosyaları henüz yok).
 - `list_processes` yalnızca CodePartner'ın yönettiği terminalleri listeler (işletim sistemi süreç listesi değil).
 - Akıllı bağlam anahtar kelime puanlamasıdır; gömme (embedding) tabanlı anlamsal arama yok.

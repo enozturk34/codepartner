@@ -1,85 +1,113 @@
 # CodePartner
 
-Windows 11 için masaüstü AI kodlama ajanı. Yerel (Ollama, LM Studio) ve — ileride — bulut (OpenRouter) modellerle çalışır. Arayüz Türkçedir.
+Windows 11 için masaüstü AI kodlama ajanı. Yerel modellerle (Ollama, LM Studio; hedef Gemma 4 12B) ve bulut modellerle (OpenRouter, OpenAI uyumlu özel sağlayıcılar) çalışır. Arayüz Türkçedir.
 
-> **Durum:** Aşama 0, 1, 3, 4, 5, 6 ve 7 tamamlandı; Aşama 2'nin çekirdeği çalışıyor. Yerel modellerin yanında OpenRouter ve özel OpenAI uyumlu sağlayıcılar kullanılabilir. İsteğe bağlı bilgisayar kontrolüyle ajan tarayıcıyı (Playwright) ve Windows uygulamalarını (UI Automation) kullanabilir. Büyük görevleri alt ajanlara bölebilir, proje hafızası tutar, uzun konuşmaları özetler ve MCP sunucularının araçlarını kullanabilir. Ajan proje dosyalarını okuyabilir, oluşturup düzenleyebilir, terminal ve Git komutları çalıştırabilir. Hangi işlemlerin onay isteyeceğini **Onay iste / Otomatik / İzinleri atla** modları belirler; korunan işlemler hiçbir modda yapılamaz. Her değişiklik geri alınabilir. Ajan döngüsü sahte model sunucusuyla doğrulandı; gerçek Gemma 4 ile henüz denenmedi. Ayrıntı: [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md)
+> **Durum (0.1.0):** Aşama 0–8 tamamlandı. Aşama 2'deki uygulama içinden model indirme/silme yapılmadı. Ajan proje dosyalarını okur, oluşturur, düzenler; terminal ve Git komutları çalıştırır; isteğe bağlı olarak tarayıcıyı (Playwright) ve Windows uygulamalarını (UI Automation) kullanır. Büyük görevleri alt ajanlara bölebilir, proje hafızası tutar, uzun konuşmaları özetler ve MCP araçlarını kullanır. Tüm ajan akışları sahte model sunucusuyla, paketlenmiş ve kurulmuş uygulamada uçtan uca test edildi. **Gerçek Gemma 4 ile ajan testi henüz yapılmadı** (bkz. [Canlı model testi](#canlı-model-testi)).
 
-## Gereksinimler
-- Windows 11 x64
-- Node.js ≥ 22.12 (geliştirme Node 24 ile yapıldı)
-- Sohbet için: [Ollama](https://ollama.com) veya [LM Studio](https://lmstudio.ai) ve en az bir yüklü model (hedef: Gemma 4 12B, örn. `ollama pull gemma4:12b`)
+## Kurulum (kullanıcı)
+1. `release/CodePartner-Setup-0.1.0.exe` dosyasını çalıştırın. Kurulum kullanıcı başınadır (yönetici izni gerekmez); klasör seçilebilir; masaüstü ve Başlat menüsü kısayolu oluşturulur.
+2. Installer imzalı değildir; Windows SmartScreen "Bilinmeyen yayımcı" uyarısı gösterebilir → **Ek bilgi → Yine de çalıştır**.
+3. Kaldırma: **Ayarlar → Uygulamalar → CodePartner → Kaldır**. Oturumlar, ayarlar ve şifreli anahtarlar `%APPDATA%\CodePartner` altında kalır; tamamen silmek için bu klasörü elle silin.
 
-## Kurulum ve çalıştırma
+### Model kurulumu
+CodePartner model indirmez; bir model motoru gerekir:
+- **Ollama:** [ollama.com](https://ollama.com) → `ollama pull gemma4:12b` (≈8 GB). Varsayılan adres `http://localhost:11434`.
+- **LM Studio:** [lmstudio.ai](https://lmstudio.ai) → bir Gemma 4 modeli indirin → **Developer → Start Server** (veya `lms server start`). Varsayılan adres `http://localhost:1234/v1`.
+- **OpenRouter (bulut):** Ayarlar → LLM sağlayıcıları → OpenRouter anahtarı. Yerel modelden buluta geçişte hangi verinin gönderileceği gösterilir ve onayınız istenir.
+
+Uygulama açıldığında yerel motorları kendisi algılar; model seçici yalnızca gerçekten yüklü modelleri listeler.
+
+### İlk kullanım
+1. **Proje klasörü aç** → bir klasör seçin.
+2. Model seçiciden modeli seçin, görevi yazın.
+3. İzin modu (alt çubuk): **Onay iste** (her değişiklikte sorar) · **Otomatik** (proje içi okuma/yazma ve güvenli komutlar onaysız; silme ve diğer komutlar sorar) · **İzinleri atla** (açık onayla etkinleşir; korunan işlemler yine engellidir).
+4. Değişiklikler sağ panelde diff olarak görünür; tek tek veya oturumun tamamı geri alınabilir. Git depolarında ilk değişiklikten önce otomatik checkpoint alınır.
+
+## Geliştirme
+Gereksinimler: Windows 11 x64, Node.js ≥ 22.12 (geliştirme Node 24 ile yapıldı).
 ```bash
 npm install
 npm run dev          # geliştirme (HMR)
 npm run build        # üretim derlemesi → out/
 npm start            # derlenmiş uygulamayı aç
+npm run dist         # NSIS installer → release/CodePartner-Setup-<sürüm>.exe
+npm run dist:dir     # yalnızca paketlenmiş klasör → release/win-unpacked/
 ```
-npm 11, yükleme betiklerini yalnızca `package.json → allowScripts` içindeki paketler için çalıştırır (node-pty, electron-winstaller). Electron ikilisi ilk çalıştırmada indirilir.
+npm 11, yükleme betiklerini yalnızca `package.json → allowScripts` içindeki paketler için çalıştırır. node-pty'nin N-API prebuild'leri kullanılır; Visual Studio derleme araçları gerekmez (`npmRebuild: false`). Paketleme yapılandırması: [electron-builder.yml](electron-builder.yml).
 
 ## Testler
 ```bash
-npm run typecheck    # main/preload, renderer ve e2e için TypeScript
-npm test             # Vitest: güvenlik, kalıcılık, sağlayıcılar, araçlar, izinler, geri alma, checkpoint, ajan döngüsü, terminal, UI Automation, Playwright, alt ajanlar, hafıza, sıkıştırma ve MCP (166 test)
-npm run build && npm run test:e2e   # gerçek Electron penceresiyle uçtan uca smoke testi
+npm run typecheck          # main/preload, renderer ve e2e için TypeScript
+npm test                   # Vitest birim/entegrasyon testleri (166 test)
+npm run build && npm run test:e2e        # gerçek Electron penceresiyle uçtan uca test (23 adım)
+npm run dist:dir && npm run test:e2e:packaged   # aynı E2E, paketlenmiş CodePartner.exe ile
+npm run test:live          # gerçek yerel modelle canlı test (Ollama/LM Studio çalışıyorsa)
 ```
-E2E testi ayrı bir geçici veri klasörü (`CODEPARTNER_USER_DATA`) ve sahte OpenAI uyumlu sunucu kullanır; gerçek verinize dokunmaz. Ekran görüntüleri `tests/e2e/screenshots/` altına yazılır.
+- **Birim/entegrasyon:** yol güvenliği, kalıcılık, sağlayıcılar, araçlar, izin motoru, geri alma, checkpoint, ajan döngüsü, terminal (node-pty), gerçek WinForms test uygulamasında UI Automation, gerçek Edge'de Playwright, alt ajanlar, hafıza, sıkıştırma, gerçek stdio MCP sunucusu.
+- **E2E:** ayrı geçici veri klasörü (`CODEPARTNER_USER_DATA`) ve sahte OpenAI uyumlu sunucu kullanır, gerçek verinize dokunmaz. Ekran görüntüleri `tests/e2e/screenshots/`. Herhangi bir exe'yi test etmek için `CP_E2E_EXE=<yol>`.
+- **Installer doğrulaması (0.1.0):** `CodePartner-Setup-0.1.0.exe /S /D=<klasör>` ile sessiz kurulum → kurulu exe üzerinde E2E 23/23 → sessiz kaldırma (dosyalar, kısayollar ve kayıt defteri girdisi temizlendi).
 
-## Şu an çalışanlar
+### Canlı model testi
+`npm run test:live`, çalışan Ollama veya LM Studio'yu algılar ve adında "gemma" geçen modeli (yoksa ilk modeli) kullanır. İki şeyi kontrol eder: model cevap veriyor mu (kabul testi 2) ve `read_file` aracıyla proje dosyasını okuyup içeriğini aktarabiliyor mu (kabul testi 3). Motor çalışmıyorsa testler atlanır ve nedeni yazılır. Seçenekler: `CP_LIVE_MODEL=gemma4:12b`, `CP_LIVE_OLLAMA_URL`, `CP_LIVE_LMSTUDIO_URL`.
+
+## Özellikler
 | Özellik | Durum |
 |---|---|
-| Proje klasörü açma, sabitleme, son projeler, kaldırma | ✅ |
-| Oturumlar: oluştur, yeniden adlandır, sil; yeniden başlatmada korunur | ✅ |
-| Ollama / LM Studio otomatik algılama, bağlantı testi, model listesi ve yetenekleri (API'den) | ✅ |
-| Streaming sohbet, düşünce (reasoning) akışı, durdurma, token kullanımı | ✅ (sahte sunucuyla test edildi) |
-| Oturum içinde model değiştirme, varsayılan model | ✅ |
-| Gerçek terminal paneli (PowerShell / PowerShell 7 / CMD / WSL), çoklu sekme, süreç sonlandırma | ✅ |
-| Ayarlar: Genel, Görünüm, LLM sağlayıcıları, Yerel modeller, Terminal, Kısayollar | ✅ |
-| Agent Runtime: çok adımlı görev, plan, iptal, duraklat/sürdür, adım sınırı, görev sırasında yönlendirme | ✅ |
-| 28 araç: dosya (13), terminal (6), Git (8), plan; native tool calling + metin protokolü | ✅ |
-| Satır içi onay kartları; korunan işlemler (sistem dosyası silme, disk biçimlendirme, güvenlik ayarları…) her zaman engelli | ✅ |
-| Değişiklik günlüğü, diff, sağ panel (plan / değişiklikler / araçlar), Monaco editör + diff editörü | ✅ |
-| Ayarlar: Agent ayarları (araçlar, adım sınırı, zaman aşımları, protokol) | ✅ |
-| OpenRouter: dinamik katalog, arama/filtre (ücretsiz, araç, görsel), fiyat, bağlam, `openrouter/free`, maliyet | ✅ |
-| Özel OpenAI uyumlu sağlayıcılar (şifreli anahtar, model yetenek beyanı, akışsız destek) | ✅ |
-| Buluta geçişte gizlilik onayı, oturum içinde model değişimi | ✅ |
-| Bilgisayar kontrolü: Playwright (Edge/Chrome, ayrı profil) + Windows UI Automation, ekran görüntüsü → vision, acil durdurma (Ctrl+Alt+Q) | ✅ (varsayılan kapalı, açık onayla etkinleşir) |
-| Alt ajanlar (araştırma / kod / test / inceleme), paralel salt okunur ajanlar, dosya kilidiyle çakışma kontrolü | ✅ (sahte modelle) |
-| Proje hafızası (Ayarlar → Hafıza, `memory_save`), otomatik ve elle bağlam sıkıştırma, ilgili dosya önerisi | ✅ |
-| MCP sunucuları (stdio / HTTP): ekleme, durum, araç listesi, şifreli sırlar, izin motoru entegrasyonu | ✅ (gerçek stdio MCP test sunucusuyla) |
-| İzin modları (Onay iste / Otomatik / İzinleri atla; oturum, proje, genel), Bypass onay diyaloğu | ✅ |
-| İzin kuralları (komut öneki / glob), izinli ve yasaklı dizinler, işlem geçmişi, sıfırlama | ✅ |
-| Geri alma (tek değişiklik / oturumun tamamı, çakışma kontrolü), otomatik ve elle Git checkpoint | ✅ |
-| Uygulama içinden model indirme/silme | ⬜ Aşama 2 devamı |
-| Windows installer | ⬜ Aşama 8 (`electron-builder.yml` hazır, doğrulanmadı) |
+| Proje klasörü açma, sabitleme, son projeler; oturumlar yeniden başlatmada korunur | ✅ |
+| Ollama / LM Studio algılama, model listesi ve yetenekleri (API'den), streaming, düşünce akışı, durdurma | ✅ (sahte sunucuyla test edildi) |
+| OpenRouter: dinamik katalog, ücretsiz/araç/görsel filtreleri, fiyat, `openrouter/free`, maliyet; özel OpenAI uyumlu sağlayıcılar | ✅ |
+| API anahtarları DPAPI (`safeStorage`) ile şifreli; buluta geçişte gizlilik onayı | ✅ |
+| Agent Runtime: çok adımlı görev, plan, iptal, duraklat/sürdür, adım sınırı, görev sırasında yönlendirme; native tool calling + metin protokolü | ✅ |
+| Dosya, terminal ve Git araçları; Monaco editör ve diff editörü | ✅ |
+| İzin modları ve kuralları, izinli/yasaklı dizinler, korunan işlemler, işlem geçmişi | ✅ |
+| Değişiklik günlüğü, geri alma, otomatik ve elle Git checkpoint | ✅ |
+| Gerçek terminal paneli (PowerShell / PowerShell 7 / CMD / WSL) | ✅ |
+| Bilgisayar kontrolü: Playwright (Edge/Chrome, ayrı profil) + Windows UI Automation, ekran görüntüsü → vision, acil durdurma **Ctrl+Alt+Q** | ✅ (varsayılan kapalı) |
+| Alt ajanlar (araştırma / kod / test / inceleme), dosya kilidiyle çakışma kontrolü | ✅ (sahte modelle) |
+| Proje hafızası, otomatik ve elle bağlam sıkıştırma, ilgili dosya önerisi | ✅ |
+| MCP sunucuları (stdio / HTTP), şifreli sırlar, izin motoru entegrasyonu | ✅ |
+| Windows NSIS installer | ✅ (kuruldu, test edildi, kaldırıldı; imzasız) |
+| Uygulama içinden model indirme/silme | ⬜ yapılmadı — modeller Ollama/LM Studio'dan indirilir |
+| Açık tema | ⬜ yalnızca koyu tema |
 
 ## Kabul testleri
 | # | Senaryo | Durum |
 |---|---|---|
-| 1 | Uygulama açılır, proje klasörü seçilir | ✅ e2e |
-| 2 | Yerel Gemma modeli cevap verir | 🟡 Akış sahte Ollama sunucusuyla doğrulandı; bu makinede Ollama/LM Studio kurulu olmadığından gerçek Gemma ile denenmedi |
-| 3 | Model proje dosyalarını okur | ✅ birim + e2e (sahte model) |
-| 4 | Yeni dosya oluşturur | ✅ birim + e2e (sahte model, arayüzden onay) |
-| 5 | Var olan dosyayı düzenler | ✅ birim + e2e (sahte model) |
+| 1 | Uygulama açılır, proje klasörü seçilir | ✅ e2e (geliştirme, paketli ve kurulu exe) |
+| 2 | Yerel Gemma modeli cevap verir | 🟡 Akış sahte Ollama sunucusuyla doğrulandı. Gerçek modelle `npm run test:live` hazır, ama bu makinede LM Studio sunucusu açık değildi ve diskteki tek model (Gemma 4 31B, 16.5 GB) mevcut boş bellek için büyük olduğundan çalıştırılmadı |
+| 3 | Model proje dosyalarını okur | ✅ birim + e2e (sahte model); gerçek model için `test:live` |
+| 4 | Yeni dosya oluşturur | ✅ birim + e2e |
+| 5 | Var olan dosyayı düzenler | ✅ birim + e2e |
 | 6 | Değişikliklerin diff'i gösterilir | ✅ e2e (araç kartı + Monaco diff editörü) |
+| 7 | Auto ve Bypass'ta normal proje işlemleri gereksiz izin istemeden yapılır | ✅ birim + e2e |
 | 8 | Terminal komutu çalıştırılır, çıktı modele döner | ✅ birim + e2e |
-| 9 | Hata alınca analiz edip yeniden dener | 🟡 Döngü doğrulandı (başarısız komut → dosya oluştur → tekrar çalıştır, senaryolu modelle); gerçek modelin muhakemesi denenmedi |
-| 12 | Uzun çalışan terminal işlemi durdurulur | ✅ birim + e2e (`ping -t` / `Start-Sleep 600`) |
-| 14 | Yeniden başlatmada oturumlar korunur | ✅ birim + e2e (araç kartları dahil) |
-| 7 | Auto ve Bypass'ta normal proje işlemleri gereksiz izin istemeden yapılır | ✅ birim (mod matrisi + ajan) + e2e (Bypass diyaloğu → onaysız görev) |
-| 15 | Bypass açıkken bile korunan işlemler engellenir | ✅ birim (her modda 8 korunan komut, kuralla açılamama) + e2e |
-| 10 | OpenRouter modeline geçiş | ✅ birim + e2e (sahte OpenRouter sunucusu: anahtar doğrulama, katalog, onay, streaming yanıt, maliyet). Gerçek OpenRouter ile sohbet sizin anahtarınızla denenmeli; gerçek katalog (470 model) uygulama içinden alınabildi |
-| 11 | API anahtarı şifreli saklanır | ✅ birim + e2e (DPAPI; veritabanı ve veri klasörünün tüm dosyalarında düz metin anahtar aranır, bulunmaz) |
-| 13 | Bilgisayar kontrolüyle test uygulamasında işlem | ✅ birim (gerçek WinForms test uygulaması: alana yazma, düğmeye basma, parola alanı engeli; gerçek Edge'de form doldurma/gönderme) + e2e (arayüzden etkinleştirme → ajan → test uygulaması "Kaydedildi") |
+| 9 | Hata alınca analiz edip yeniden dener | 🟡 Döngü senaryolu modelle doğrulandı; gerçek modelin muhakemesi denenmedi |
+| 10 | OpenRouter modeline geçiş | ✅ birim + e2e (sahte OpenRouter); gerçek katalog uygulama içinden alındı |
+| 11 | API anahtarı şifreli saklanır | ✅ birim + e2e (veri klasöründe düz metin anahtar aranır, bulunmaz) |
+| 12 | Uzun çalışan terminal işlemi durdurulur | ✅ birim + e2e |
+| 13 | Bilgisayar kontrolüyle test uygulamasında işlem | ✅ birim + e2e (WinForms test uygulaması + Edge'de sayfa okuma; paketli uygulamada da) |
+| 14 | Yeniden başlatmada oturumlar korunur | ✅ birim + e2e |
+| 15 | Bypass açıkken bile korunan işlemler engellenir | ✅ birim + e2e |
+
+## Veri konumları
+- `%APPDATA%\CodePartner\codepartner.db`: projeler, oturumlar, mesajlar, ayarlar, şifreli anahtarlar (SQLite).
+- `backups\`: geri alma yedekleri · `attachments\`: ekran görüntüleri · `browser-profile\`: CodePartner tarayıcı profili (kişisel tarayıcınızdan ayrı).
 
 ## Güvenlik özeti
-- Renderer: `nodeIntegration:false`, `contextIsolation:true`, `sandbox:true`, üretimde sıkı CSP, dış gezinme engelli.
-- IPC: kanal beyaz listesi + gönderen frame doğrulaması + her çağrıda Zod şeması. Renderer dosya yolu göndermez (proje kökü OS diyaloğundan, terminal dizini proje kaydından gelir).
-- Yol doğrulama (`src/main/security/paths.ts`): realpath, junction/symlink kaçışı, `..`, UNC/cihaz yolları, ADS, hassas dosyalar (`.env`, anahtarlar).
-- Sırlar: `safeStorage` (DPAPI); şifreleme yoksa kaydedilmez. Loglarda anahtar maskeleme.
+- Renderer: `nodeIntegration:false`, `contextIsolation:true`, `sandbox:true`, sıkı CSP, dış gezinme engelli; paketli uygulamada geliştirme sunucusu adresi yok sayılır.
+- IPC: kanal beyaz listesi, gönderen frame doğrulaması ve her çağrıda Zod şeması.
+- Her araç çağrısı main process'teki izin motorundan geçer; model çıktısı, web sayfası ve MCP içeriği güvenilmeyen veridir.
+- Yol doğrulama: realpath, junction/symlink kaçışı, `..`, UNC/cihaz yolları, ADS, hassas dosyalar (`.env`, anahtarlar).
+- Sırlar: `safeStorage` (DPAPI); şifreleme yoksa kaydedilmez; modele gönderilmez, loglarda maskelenir.
 
 Ayrıntılar: [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md)
+
+## Bilinen sınırlamalar
+- Gerçek Gemma 4 ile ajan davranışı (araç kullanma kalitesi) doğrulanmadı.
+- Ollama'nın OpenAI uyumlu uç noktası `num_ctx` almaz; Ollama'nın varsayılan bağlamı küçükse uzun araç tanımları kırpılabilir.
+- Komut sınıflandırıcı desen tabanlı bir güvenlik ağıdır, kum havuzu değildir.
+- Installer kod imzalı değildir; otomatik güncelleme yoktur.
+- Daha fazlası: [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md#bilinen-sınırlamalar--sonraki-adımlar)
 
 ## Dokümanlar
 [PRD](docs/CODEPARTNER_PRD.md) · [Mimari](docs/ARCHITECTURE.md) · [Yol haritası](docs/DEVELOPMENT_ROADMAP.md) · [Güvenlik](docs/SECURITY_MODEL.md) · [Veritabanı](docs/DATABASE_SCHEMA.md) · [Sağlayıcılar](docs/PROVIDER_ARCHITECTURE.md) · [Araçlar](docs/TOOL_REGISTRY.md)

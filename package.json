@@ -3,6 +3,7 @@
   "productName": "CodePartner",
   "version": "0.1.0",
   "description": "CodePartner — Windows için masaüstü AI kodlama ajanı",
+  "author": "CodePartner",
   "private": true,
   "main": "out/main/index.js",
   "scripts": {
@@ -11,8 +12,11 @@
     "start": "electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc -p tsconfig.e2e.json",
     "test": "vitest run",
+    "test:live": "vitest run -c vitest.live.config.mts",
     "test:e2e": "node tests/e2e/smoke.e2e.mts",
-    "dist": "npm run build && electron-builder --win"
+    "dist": "npm run build && electron-builder --win",
+    "dist:dir": "npm run build && electron-builder --win --dir",
+    "test:e2e:packaged": "node tests/e2e/smoke.e2e.mts --packaged"
   },
   "dependencies": {
     "node-pty": "^1.1.0",

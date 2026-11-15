@@ -1,11 +1,18 @@
-import { BrowserWindow, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createLogger } from './logger'
 
 const log = createLogger('window')
 
-export const DEV_URL = process.env.ELECTRON_RENDERER_URL ?? null
+// Paketli uygulamada geliştirme sunucusu adresi yok sayılır: bir ortam değişkeni pencereyi (ve preload API'sini)
+// başka bir sayfaya yönlendirememeli. Ayrıca yalnızca localhost http adresleri kabul edilir.
+function devUrl(): string | null {
+  const u = process.env.ELECTRON_RENDERER_URL
+  if (!u || app.isPackaged) return null
+  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(u) ? u : null
+}
+export const DEV_URL = devUrl()
 const RENDERER_HTML = path.join(__dirname, '../renderer/index.html')
 const RENDERER_DIR_URL = pathToFileURL(path.dirname(RENDERER_HTML)).href + '/'
 
