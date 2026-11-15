@@ -147,6 +147,8 @@ Kullanıcı tarafından 2026-11-15 17:36'da **abonelik modu** ile çalıştırı
 
 Not: Kullanıcının Console hesabındaki $100 promosyon kredisi "API" ve "Agent SDK" için geçerli. Bu iki çalıştırmanın (≈$0.032) bu krediden düşüp düşmediği Console → Maliyet sayfasından teyit edilmeli; yazılım bunu göremez.
 
+**Abonelik yolunun tekrarları (2026-11-15):** 18:43 BLOCKED (yeni terminalde beyan yoktu; uygunluk 3/5, görev başlatılmadı). 18:45 ve 18:47 **PASS**: uygunluk 5/5, tüm maddeler PASS, maliyet 0 (`claude-subscription`). 18:47'de kota gözlemi de PASS (§9).
+
 Önceki çalıştırmalar: 17:04 BLOCKED (giriş yok, beyan yok). 17:31 BLOCKED: beyanlar verilmişti ama CLI o anda giriş yöntemini `api_key` bildirdi. Sonradan aynı durum yeniden üretilemedi; ortamda `ANTHROPIC_*` değişkeni yoktu ve sahte anahtarla da `claude.ai` bildirildi. Kesin neden bilinmiyor, büyük olasılıkla giriş akışı o anda tamamlanmamıştı. Önlem olarak giriş kontrolü artık abonelik göreviyle aynı temiz ortamda (`ANTHROPIC_*`/`CLAUDE_*` temizlenmiş) çalışıyor (`8bc0039`). Bu iki BLOCKED sonucu, uygunluk kontrolünün koşullar eksikken aboneliği gerçekten kapalı tuttuğunu da gösterir.
 
 Not: Sonuç dosyasında "abonelik yolu" satırı, uygunluk geçtiği halde test kodundaki bir etiket hatası yüzünden `NOT TESTED` yazıldı; görev aynı çalıştırmada abonelikle tamamlandığı için burada PASS gösterildi ve etiket düzeltildi.
@@ -189,10 +191,10 @@ Ajan Yönetim Merkezi → Kullanım ve maliyet → "Hesap kullanımı".
 | OpenRouter `GET /key`: bugün (UTC), bu hafta, bu ay, toplam, anahtar limiti/kalan, ücretsiz model sayacı; anahtar arayüzde/hata mesajında yok | PASS (mock HTTP, birim + E2E) |
 | OpenRouter hesap bakiyesi | Gösterilmez: `/credits` yönetim anahtarı gerektiriyor (resmi doküman); bağlantı verilir |
 | Claude kotası: CLI'ın `rate_limit_event` mesajı (durum, 5 saatlik ve haftalık oran, sıfırlanma) ayrıştırılır ve saklanır; süresi geçen pencere gösterilmez | PASS (birim; olay şeması kurulu CLI 2.1.291'in kendi şemasından alındı) |
-| Gerçek CLI'ın bu olayı abonelik görevinde yaydığı | **NOT TESTED** — panel eklendikten sonra abonelikle gerçek görev çalıştırılmadı; ilk gerçek görevde doğrulanacak |
+| Gerçek CLI'ın bu olayı abonelik görevinde yaydığı | **PASS (gerçek)**, 2026-11-15 18:47: durum `allowed`, sınırlayan pencere `five_hour`; 5 saatlik %45 (sıfırlanma 2026-11-15 19:20), 7 günlük %34 (sıfırlanma 2026-11-21 04:00). `unifiedWindows` alanı geldi. Runtime değeri kaydetti; panelin okuduğu `lastClaudeRateLimit` aynı değeri döndürdü (`tests/live/phase97/claude-code.live.test.ts` → `quota`) |
 | CodePartner'ın abonelikten payı (son 5 saat/7 gün/toplam; yalnızca `claude-subscription` kayıtları) | PASS (birim, sahte CLI ile entegrasyon) |
 | Birleşik panodaki abonelik kutusu ayara göre | PASS (E2E: kapalıyken "Kapalı · API anahtarıyla") |
-| Kota çubuklarının dolu hali (görsel) | NOT TESTED görsel olarak; E2E'de kota gözlenmemiş hal doğrulandı |
+| Kota çubuklarının dolu hali (görsel) | NOT TESTED görsel olarak: gerçek veri artık var, ama panelin bu veriyle çizildiği ekranda doğrulanmadı. E2E'de kota gözlenmemiş hal doğrulandı |
 
 Not: Claude kotası Claude'un tüm kullanımını kapsar (sohbet, Claude Code, diğer cihazlar) ve yalnızca CodePartner abonelikle görev çalıştırdığında güncellenir; panel son gözlem zamanını gösterir.
 
@@ -211,7 +213,8 @@ Not: Claude kotası Claude'un tüm kullanımını kapsar (sohbet, Claude Code, d
 - **OpenRouter ve prompt önbelleği:** tamamlandı, tüm maddeler PASS (gerçek). Kullanıcıdan beklenen bir şey yok.
 - **Gerçek Claude Code (abonelik):** tamamlandı, PASS (gerçek).
 - **Anthropic API ve Claude Code'un API anahtarı yolu:** tamamlandı, PASS (gerçek), 2026-11-15 18:41. Toplam harcama ≈$0.032.
-- **Açık kalan:** Claude kota olayının (`rate_limit_event`) gerçek abonelik görevinde gözlenmesi ve kota çubuklarının dolu hali (§9). Bunun için beyanlarla bir abonelik görevi gerekir: `npm run test:real -- claude --auth subscription --max-usd 0.10`.
+- **Claude kota olayı:** gerçek abonelik görevinde gözlendi, PASS (18:47).
+- **Açık kalan:** Kota çubuklarının gerçek veriyle ekranda çizilmesi. Yalnızca görsel doğrulama; veri yolu PASS.
 - **Ticari dağıtım:** CodePartner başkalarına dağıtılacaksa Anthropic Ticari Koşulları beyanı dağıtan tarafın kararıdır; yazılım bunu doğrulayamaz.
 
 Sonuçlar `tests/live/phase97/results/*.json` dosyalarına yazılır (anahtar içermez).
