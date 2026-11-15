@@ -42,6 +42,7 @@ npm test                   # Vitest birim/entegrasyon testleri (166 test)
 npm run build && npm run test:e2e        # gerçek Electron penceresiyle uçtan uca test (23 adım)
 npm run dist:dir && npm run test:e2e:packaged   # aynı E2E, paketlenmiş CodePartner.exe ile
 npm run test:live          # gerçek yerel modelle canlı test (Ollama/LM Studio çalışıyorsa)
+npm run test:validate      # gerçek LM Studio modeliyle tam doğrulama (sohbet, streaming, tool calling, hata giderme, güvenlik)
 ```
 - **Birim/entegrasyon:** yol güvenliği, kalıcılık, sağlayıcılar, araçlar, izin motoru, geri alma, checkpoint, ajan döngüsü, terminal (node-pty), gerçek WinForms test uygulamasında UI Automation, gerçek Edge'de Playwright, alt ajanlar, hafıza, sıkıştırma, gerçek stdio MCP sunucusu.
 - **E2E:** ayrı geçici veri klasörü (`CODEPARTNER_USER_DATA`) ve sahte OpenAI uyumlu sunucu kullanır, gerçek verinize dokunmaz. Ekran görüntüleri `tests/e2e/screenshots/`. Herhangi bir exe'yi test etmek için `CP_E2E_EXE=<yol>`.
@@ -49,6 +50,8 @@ npm run test:live          # gerçek yerel modelle canlı test (Ollama/LM Studio
 
 ### Canlı model testi
 `npm run test:live`, çalışan Ollama veya LM Studio'yu algılar ve adında "gemma" geçen modeli (yoksa ilk modeli) kullanır. İki şeyi kontrol eder: model cevap veriyor mu (kabul testi 2) ve `read_file` aracıyla proje dosyasını okuyup içeriğini aktarabiliyor mu (kabul testi 3). Motor çalışmıyorsa testler atlanır ve nedeni yazılır. Seçenekler: `CP_LIVE_MODEL=gemma4:12b`, `CP_LIVE_OLLAMA_URL`, `CP_LIVE_LMSTUDIO_URL`.
+
+Gerçek model doğrulama raporu: [CODEPARTNER_REAL_MODEL_VALIDATION.md](CODEPARTNER_REAL_MODEL_VALIDATION.md). Son durum: LM Studio kurulumu bozuk olduğu için gerçek model testleri yapılamadı.
 
 ## Özellikler
 | Özellik | Durum |
