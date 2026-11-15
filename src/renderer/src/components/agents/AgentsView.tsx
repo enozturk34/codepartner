@@ -53,7 +53,8 @@ export const ROLE_LABEL: Record<AgentRoleId, string> = {
   research: 'Araştırma',
   code: 'Kod',
   test: 'Test',
-  review: 'İnceleme'
+  review: 'İnceleme',
+  creative: 'Yaratıcı'
 }
 const EVENT_LABEL: Record<string, string> = {
   AgentCreated: 'Ajan oluşturuldu',

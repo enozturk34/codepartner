@@ -2,7 +2,9 @@
 // Bu dosya Node veya DOM API'si içermez.
 export * from './agent-types'
 export * from './local-ai-types'
+export * from './orchestrator-types'
 import type { ImageSettings, VideoSettings, VoiceSettings } from './local-ai-types'
+import type { OrchestratorSettings } from './orchestrator-types'
 
 export type PermissionMode = 'ask' | 'auto' | 'bypass'
 
@@ -45,7 +47,7 @@ export interface Session {
   updatedAt: number
 }
 
-export type SubagentRole = 'research' | 'code' | 'test' | 'review'
+export type SubagentRole = 'research' | 'code' | 'test' | 'review' | 'creative'
 
 export interface MemoryItem {
   id: string
@@ -138,6 +140,8 @@ export interface MessageMeta {
   finishReason?: string
   error?: string
   cancelled?: boolean
+  /** Merkezi Orchestrator kaydı (Aşama 10.4) */
+  orchestrationId?: string
   /** assistant: bu adımda istenen araç çağrıları */
   toolCalls?: ToolCallRef[]
   /** tool: hangi çağrının sonucu */
@@ -345,6 +349,8 @@ export interface AppSettings {
   image: ImageSettings
   /** Anlatımlı video (Aşama 10.3) */
   video: VideoSettings
+  /** Merkezi AI Orchestrator (Aşama 10.4) */
+  orchestrator: OrchestratorSettings
   terminal: { defaultShell: ShellId; fontSize: number }
   providers: {
     ollama: ProviderEndpointSettings

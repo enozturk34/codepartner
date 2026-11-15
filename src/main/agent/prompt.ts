@@ -75,6 +75,7 @@ const SUBAGENT_SECTION = [
   '- code: belirli bir değişikliği yapar (aynı anda bir kod ajanı; aynı dosyayı başka ajan düzenliyorsa çakışma hatası alır).',
   '- test: testleri/derlemeyi çalıştırıp analiz eder.',
   '- review: yapılan değişiklikleri inceler.',
+  '- creative: kurulu medya araçlarıyla (seslendirme, görsel, anlatımlı video) üretim yapar; kurulu olmayan yeteneği (müzik, ses efekti, motion design) üretemez.',
   'Alt ajana net, kendi başına anlaşılır bir görev ve ilgili dosyaları ver; dönen raporu doğrulayıp kullanıcıya özetle. Küçük işlerde alt ajan kullanma.',
   '',
   '# Hafıza',

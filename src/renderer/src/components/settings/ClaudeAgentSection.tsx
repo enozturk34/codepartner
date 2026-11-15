@@ -79,7 +79,8 @@ const ROLES: Array<[SubagentRole, string]> = [
   ['research', 'Araştırma ajanı'],
   ['code', 'Kod ajanı'],
   ['test', 'Test ajanı'],
-  ['review', 'İnceleme ajanı']
+  ['review', 'İnceleme ajanı'],
+  ['creative', 'Yaratıcı içerik ajanı']
 ]
 
 export function ClaudeAgentSection() {

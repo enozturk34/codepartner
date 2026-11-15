@@ -37,6 +37,17 @@ export type AgentEventType =
   | 'UsageRecorded'
   | 'BudgetWarning'
   | 'BudgetExceeded'
+  // Merkezi Orchestrator (Aşama 10.4)
+  | 'OrchestrationStarted'
+  | 'OrchestrationDirect'
+  | 'PlanCreated'
+  | 'PlanInvalid'
+  | 'PlanNote'
+  | 'PlanApproved'
+  | 'PlanRejected'
+  | 'TaskResultReceived'
+  | 'ContextLimitReached'
+  | 'OrchestrationCompleted'
 
 export type AgentRoleId = 'main' | SubagentRole
 
@@ -185,7 +196,7 @@ export interface FileChangeAudit {
   createdAt: number
   toolCallId: string | null
 }
-export type UsagePurpose = 'agent' | 'compaction' | 'benchmark'
+export type UsagePurpose = 'agent' | 'compaction' | 'benchmark' | 'orchestration'
 
 export interface UsageRecordView {
   id: string

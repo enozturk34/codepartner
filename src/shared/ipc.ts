@@ -56,6 +56,10 @@ import type {
   FileChange,
   FileChangeDetail,
   PlanStep,
+  CapabilityStatus,
+  CentralModelInfo,
+  OrchestrationView,
+  OrchestratorEvent,
   ToolCallView,
   Message,
   ModelRef,
@@ -214,6 +218,12 @@ export interface InvokeMap {
   'budgets:remove': { in: { id: string }; out: void }
   'budgets:pending': { in: void; out: BudgetApprovalRequest[] }
   'budgets:decide': { in: { id: string; decision: 'continue' | 'stop' }; out: { ok: boolean } }
+  // Merkezi AI Orchestrator (Aşama 10.4)
+  'orchestrator:list': { in: { sessionId: string }; out: OrchestrationView[] }
+  'orchestrator:get': { in: { id: string }; out: OrchestrationView }
+  'orchestrator:decide': { in: { id: string; decision: 'approve' | 'reject' }; out: { ok: boolean } }
+  'orchestrator:centralModels': { in: void; out: CentralModelInfo[] }
+  'orchestrator:capabilities': { in: void; out: CapabilityStatus[] }
 
   // ---------- Model Performansı (Aşama 9.1) ----------
   'performance:report': { in: { filters: PerfFilters }; out: PerformanceReport }
@@ -294,6 +304,7 @@ export interface EventMap {
   'agents:event': AgentLiveEvent
   /** Bütçe uyarısı / onay isteği / karar */
   'budget:event': BudgetEvent
+  'orchestrator:event': OrchestratorEvent
   /** Model indirme ilerlemesi, ses kurulumu günlüğü */
   'localAi:event': LocalAiEvent
 }
@@ -384,6 +395,11 @@ export const INVOKE_CHANNELS = [
   'budgets:remove',
   'budgets:pending',
   'budgets:decide',
+  'orchestrator:list',
+  'orchestrator:get',
+  'orchestrator:decide',
+  'orchestrator:centralModels',
+  'orchestrator:capabilities',
   'performance:report',
   'benchmark:tasks',
   'benchmark:start',
@@ -421,7 +437,7 @@ export const INVOKE_CHANNELS = [
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]
 
-export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event', 'localAi:event'] as const satisfies readonly EventChannel[]
+export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event', 'localAi:event', 'orchestrator:event'] as const satisfies readonly EventChannel[]
 
 /** Preload'un renderer'a açtığı API */
 export interface CodePartnerBridge {

@@ -29,10 +29,10 @@ const updatePlan = defineTool({
 const spawnSubagent = defineTool({
   name: 'spawn_subagent',
   description:
-    'Bir alt göreve özel alt ajan başlatır ve raporunu döndürür. role: research (kodu inceler, değiştirmez), code (değişiklik yapar), test (testleri çalıştırır), review (değişiklikleri inceler). Görev tanımı kendi başına anlaşılır olmalı.',
+    'Bir alt göreve özel alt ajan başlatır ve raporunu döndürür. role: research (kodu inceler, değiştirmez), code (değişiklik yapar), test (testleri çalıştırır), review (değişiklikleri inceler), creative (kurulu medya araçlarıyla seslendirme/görsel/anlatımlı video üretir). Görev tanımı kendi başına anlaşılır olmalı.',
   category: 'agent',
   schema: z.object({
-    role: z.enum(['research', 'code', 'test', 'review']),
+    role: z.enum(['research', 'code', 'test', 'review', 'creative']),
     task: z.string().min(10).max(8000).describe('Alt ajanın yapacağı iş — net ve kendi başına anlaşılır'),
     files: z.array(z.string().max(1000)).max(30).optional().describe('İlgili dosya yolları'),
     context: z.string().max(8000).optional().describe('Ana ajanın bildiği ek bağlam')

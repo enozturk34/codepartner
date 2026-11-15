@@ -49,12 +49,29 @@ export const routerSchema = z.object({
   preferredModels: z.array(z.object({ providerId: z.string().regex(PROVIDER_ID_RE), modelId: z.string().min(1).max(300) })).max(20)
 })
 export const claudeAgentSchema = z.object({
-  backends: z.object({ research: backendSchema, code: backendSchema, test: backendSchema, review: backendSchema }),
+  backends: z.object({ research: backendSchema, code: backendSchema, test: backendSchema, review: backendSchema, creative: backendSchema }),
   model: z.string().trim().max(100).regex(/^[\w.:@/-]*$/, 'Geçersiz model adı'),
   maxTurns: z.number().int().min(1).max(200),
   dataAck: z.boolean(),
   authMode: z.enum(['api_key', 'subscription']),
   subscriptionAttest: z.object({ commercialTerms: z.boolean(), ownAccount: z.boolean(), at: z.number().nullable() })
+})
+
+/** Merkezi model: sağlayıcı katmanındaki bir model veya Claude Code CLI ('claude-agent') */
+export const centralModelSchema = z.object({
+  providerId: z.string().regex(/^(ollama|lmstudio|openrouter|custom:[0-9a-f-]{36}|claude-agent)$/, 'Geçersiz sağlayıcı kimliği'),
+  modelId: z.string().min(1).max(300)
+})
+export const orchestratorSchema = z.object({
+  enabled: z.boolean(),
+  centralModel: centralModelSchema.nullable(),
+  cloudAck: z.boolean(),
+  planApproval: z.enum(['ask', 'auto']),
+  maxDepth: z.number().int().min(1).max(3),
+  maxAgents: z.number().int().min(1).max(20),
+  maxConcurrent: z.number().int().min(1).max(6),
+  maxTasks: z.number().int().min(1).max(30),
+  taskBudgetUsd: z.number().positive().max(1000).nullable()
 })
 
 export const settingsSchema = z.object({
@@ -86,6 +103,7 @@ export const settingsSchema = z.object({
     autoUnloadLlm: z.boolean()
   }),
   video: z.object({ enabled: z.boolean(), format: z.enum(['16:9', '9:16', '1:1']), subtitles: z.boolean(), motion: z.boolean() }),
+  orchestrator: orchestratorSchema,
   terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number().int().min(10).max(24) }),
   providers: z.object({
     ollama: z.object({ enabled: z.boolean(), baseUrl: httpUrl }),
@@ -104,7 +122,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ui: { fontSize: 14 },
   caching: { mode: 'automatic', responseCache: false },
   router: { mode: 'manual', preferLocal: false, maxCostPerTaskUsd: null, preferredModels: [] },
-  claudeAgent: { backends: { research: 'native', code: 'native', test: 'native', review: 'native' }, model: '', maxTurns: 30, dataAck: false, authMode: 'api_key', subscriptionAttest: { commercialTerms: false, ownAccount: false, at: null } },
+  claudeAgent: { backends: { research: 'native', code: 'native', test: 'native', review: 'native', creative: 'native' }, model: '', maxTurns: 30, dataAck: false, authMode: 'api_key', subscriptionAttest: { commercialTerms: false, ownAccount: false, at: null } },
   agent: {
     toolsEnabled: true,
     maxSteps: 30,
@@ -121,6 +139,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voice: { enabled: false, engine: 'ema', style: 'neutral', speed: 1, steps: 16, threads: 8, autoRead: false },
   image: { enabled: false, width: 1024, height: 1024, steps: 8, autoUnloadLlm: true },
   video: { enabled: false, format: '16:9', subtitles: true, motion: true },
+  // Varsayılan kapalı: mevcut kullanıcıların akışı değişmez. Sınırlar spawn_subagent için de geçerlidir.
+  orchestrator: { enabled: false, centralModel: null, cloudAck: false, planApproval: 'ask', maxDepth: 1, maxAgents: 8, maxConcurrent: 3, maxTasks: 12, taskBudgetUsd: null },
   terminal: { defaultShell: 'powershell', fontSize: 13 },
   providers: {
     ollama: { enabled: true, baseUrl: 'http://localhost:11434' },

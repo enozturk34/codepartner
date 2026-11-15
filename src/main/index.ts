@@ -74,6 +74,7 @@ if (!app.requestSingleInstanceLock()) {
     const repos = createRepos(db)
     // Önceki çalıştırmada yarıda kalan ajanlar kaybolmasın: "iptal" olarak işaretlenir
     repos.agents.markInterrupted()
+    repos.orchestrations.markInterrupted()
     const settings = new SettingsService(repos.kv)
     // Sağlayıcı API anahtarları: Windows DPAPI (safeStorage) ile şifrelenir
     const secrets = new SecretStore(db, safeStorage)
@@ -158,6 +159,7 @@ if (!app.requestSingleInstanceLock()) {
       emit: (ev) => emit('chat:event', ev),
       emitAgent: (ev) => emit('agents:event', ev),
       emitBudget: (ev) => emit('budget:event', ev),
+      emitOrchestration: (ev) => emit('orchestrator:event', ev),
       claude: {
         status: () => claudeCli(false),
         apiKey: () => secrets.reveal(secretNameFor('anthropic')),

@@ -12,7 +12,12 @@ import type {
   AgentStatus,
   BudgetApprovalRequest,
   BudgetEvent,
+  CapabilityStatus,
+  CentralModelInfo,
   ModelInfo,
+  ModelRef,
+  OrchestrationView,
+  OrchestratorEvent,
   TaskCategory,
   UsageRecordView,
   AgentRunState,
@@ -43,7 +48,7 @@ import type { ChatMessageIn, ProviderChatEvent } from '../providers/openai-compa
 import { buildHistory, compactionCandidates } from './history'
 import { findRelevantFiles } from './retrieval'
 import { FileLockManager, type LockOwner } from './locks'
-import { PARALLEL_SAFE, ROLE_LABEL, ROLE_TOOLS, subagentPrompt } from './subagents'
+import { NESTING_ROLES, PARALLEL_SAFE, ROLE_LABEL, ROLE_TOOLS, subagentPrompt } from './subagents'
 import { buildAgentPrompt, CHAT_ONLY_PROMPT, contextForRequest, memorySection } from './prompt'
 import { planCache, type CachePlan } from '../providers/prompt-cache'
 import { freshReplay, projectSnapshot, responseCacheEligible, responseCacheKey } from './response-cache'
@@ -78,6 +83,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import { saveClaudeRateLimit } from '../usage/accounts'
 import { estimateTextTokens } from '@shared/token-estimate'
+import { Orchestrator, isContextError, type CentralModel, type OrchestrationRecord } from './orchestrator/engine'
+import { capabilityStatus } from './orchestrator/capabilities'
+import type { ModelCandidate } from './orchestrator/plan'
+import { EMPTY_TOTALS, addTotals } from '@shared/types'
 
 const log = createLogger('agent')
 
@@ -119,8 +128,15 @@ interface Run {
   budgetWarned: Set<string>
   /** Kullanım kayıtlarının amacı (benchmark görevleri ayrı raporlanır) */
   purpose: 'agent' | 'benchmark'
-  /** Kullanıcının önceden belirlediği kesin harcama sınırı (benchmark): aşılınca onay sorulmadan durur */
-  hardLimit?: { limitUsd: number | null; exceeded: () => string | null }
+  /** Kullanıcının önceden belirlediği kesin harcama sınırı (benchmark, orchestrator görev bütçesi): aşılınca onay sorulmadan durur */
+  hardLimit?: { limitUsd: number | null; exceeded: () => string | null; label?: string }
+  /** Ana ajanın model geçersiz kılması (orchestrator merkezi modeli; görev başındaki anlık görüntü) */
+  model?: ModelRef
+  /** Bu görevde oluşturulan alt ajan sayısı (yeniden kullanılan ajan sayılmaz) */
+  agentCount: number
+  /** Şu an çalışan alt ajan sayısı ve sıra bekleyenler (eşzamanlılık sınırı) */
+  activeSubagents: number
+  slotWaiters: Array<() => void>
 }
 
 /**
@@ -141,6 +157,8 @@ interface AgentHandle {
   approvals: Set<string>
   /** Duraklatılmadan önceki durum (devam edince geri yüklenir) */
   resumeStatus: AgentStatus
+  /** Ajan derinliği: ana ajan 0, alt ajan 1, iç içe alt ajan 2… */
+  depth: number
 }
 
 interface LoopScope {
@@ -155,6 +173,8 @@ interface LoopScope {
   task?: string
   lockOwner: LockOwner
   agent: AgentHandle
+  /** Oturum modeli yerine kullanılacak model (orchestrator merkezi modeli) */
+  model?: ModelRef
 }
 
 const SUMMARY_PROMPT = [
@@ -211,6 +231,8 @@ export interface AgentDeps {
   emitAgent?: (ev: AgentLiveEvent) => void
   /** Bütçe uyarıları ve onay istekleri */
   emitBudget?: (ev: BudgetEvent) => void
+  /** Merkezi Orchestrator (Aşama 10.4) plan/durum güncellemeleri */
+  emitOrchestration?: (ev: OrchestratorEvent) => void
   stream?: StreamFn
   /** Claude Agent arka ucu (Aşama 9.2): CLI durumu ve şifreli Anthropic API anahtarı */
   claude?: {
@@ -251,6 +273,8 @@ export class AgentRuntime {
   private readonly stream: StreamFn
   private readonly handles = new Map<string, AgentHandle>()
   private readonly budgetWaits = new Map<string, { request: BudgetApprovalRequest; resolve: (d: 'continue' | 'stop') => void }>()
+  /** Onay bekleyen orchestrator planları (orchestration id → karar) */
+  private readonly planWaits = new Map<string, { requestId: string; resolve: (d: 'approve' | 'reject') => void }>()
   readonly tracker: AgentTracker
   readonly usage: UsageEngine
   readonly budgets: BudgetService
@@ -343,7 +367,10 @@ export class AgentRuntime {
       agentId: '',
       budgetDecisions: new Map(),
       budgetWarned: new Set(),
-      purpose: 'agent'
+      purpose: 'agent',
+      agentCount: 0,
+      activeSubagents: 0,
+      slotWaiters: []
     }
   }
 
@@ -359,7 +386,8 @@ export class AgentRuntime {
       paused: false,
       waiters: [],
       approvals: new Set(),
-      resumeStatus: 'running'
+      resumeStatus: 'running',
+      depth: 0
     }
   }
 
@@ -387,11 +415,17 @@ export class AgentRuntime {
     run.approvals.clear()
     run.paused = false
     run.resumeWaiters.splice(0).forEach((w) => w())
+    run.slotWaiters.splice(0).forEach((w) => w())
     for (const [id, w] of [...this.budgetWaits]) {
       if (w.request.requestId !== requestId) continue
       this.budgetWaits.delete(id)
       w.resolve('stop')
       this.d.emitBudget?.({ type: 'resolved', id, decision: 'stop' })
+    }
+    for (const [id, w] of [...this.planWaits]) {
+      if (w.requestId !== requestId) continue
+      this.planWaits.delete(id)
+      w.resolve('reject')
     }
     // Ana görev iptal edilince tüm alt ajanlar da iptal edilir (sinyalleri ana sinyale bağlı)
     for (const h of this.handles.values()) {
@@ -604,7 +638,7 @@ export class AgentRuntime {
   private async checkBudget(run: Run, h: AgentHandle, locality: 'local' | 'cloud', kind: 'model_call' | 'spawn'): Promise<'ok' | 'stop'> {
     const hard = run.hardLimit?.exceeded()
     if (hard) {
-      this.tracker.event(h.id, 'BudgetExceeded', { label: 'Benchmark bütçesi', detail: hard, kind })
+      this.tracker.event(h.id, 'BudgetExceeded', { label: run.hardLimit?.label ?? 'Benchmark bütçesi', detail: hard, kind })
       return 'stop'
     }
     const session = this.d.repos.sessions.get(run.sessionId)
@@ -705,6 +739,14 @@ export class AgentRuntime {
     this.tracker.start(run.agentId)
     try {
       const lastUser = [...repos.messages.list(sessionId)].reverse().find((m) => m.role === 'user')
+      // Merkezi AI Orchestrator (Aşama 10.4): açıksa görev önce analiz edilir; basit iş yine aynı döngüyle yapılır
+      if (settings.get().orchestrator.enabled && settings.get().agent.toolsEnabled) {
+        const r = await this.orchestrate(run, h, lastUser?.content ?? '', owner)
+        status = r.status
+        failure = r.error
+        this.d.emit({ type: 'done', sessionId, requestId, message: r.final })
+        return
+      }
       await this.autoRoute(run, lastUser?.content ?? '')
       const { final } = await this.agentLoop(run, {
         historySessionId: sessionId,
@@ -764,14 +806,15 @@ export class AgentRuntime {
     } catch {
       throw new AgentError(`Proje klasörüne erişilemiyor: ${project.path}`, 'PROJECT_MISSING')
     }
-    const providerId = session.providerId!
-    const modelId = session.modelId!
+    // Orchestrator merkezi modeli oturum modelini yalnızca bu görev için geçersiz kılar (oturum ayarı değişmez)
+    const providerId = scope.model?.providerId ?? session.providerId!
+    const modelId = scope.model?.modelId ?? session.modelId!
     const provider = this.d.providers.resolve(providerId)
     const model = await catalog.find({ providerId, modelId }).catch(() => null)
     const files = new ProjectFiles(root)
     const cu = settings.get().computerUse
     const computerOn = main && cu.enabled && !!this.d.computer
-    const specs = registry.toOpenAI((t) => this.toolAvailable(t, scope.role))
+    const specs = registry.toOpenAI((t) => this.toolAvailable(t, scope.role, h.depth))
     const vision = model?.capabilities.vision === 'yes'
     if (main) run.cloud = provider.locality === 'cloud'
 
@@ -839,7 +882,7 @@ export class AgentRuntime {
       let history = withRequestContext(buildHistory(repos.messages.list(sid), protocol, system, budget, imageOpts), requestContext)
       // Otomatik bağlam sıkıştırma: bütçenin belirli bir oranı aşılınca eski turlar LLM ile özetlenir
       if (main && agent.autoCompactRatio > 0 && history.estimatedTokens > budget * agent.autoCompactRatio) {
-        const summary = await this.compact(run.sessionId, signal, h).catch((err: unknown) => {
+        const summary = await this.compact(run.sessionId, signal, h, scope.model).catch((err: unknown) => {
           log.warn(`bağlam sıkıştırılamadı: ${err instanceof Error ? err.message : String(err)}`)
           return null
         })
@@ -951,6 +994,10 @@ export class AgentRuntime {
           system = await systemFor()
           step--
           continue
+        }
+        if (!signal.aborted && isContextError(msg)) {
+          this.tracker.event(h.id, 'ContextLimitReached', { model: modelId, error: msg.slice(0, 500) })
+          throw new AgentError(`Model bağlam sınırına ulaştı (${modelId}): ${msg.slice(0, 300)}. Sohbeti sıkıştırın (Bağlamı sıkıştır) veya daha geniş bağlamlı bir model seçin.`, 'CONTEXT_LIMIT')
         }
         throw err
       }
@@ -1072,6 +1119,8 @@ export class AgentRuntime {
         parentAgentId: parent.id,
         toolCallId: call.id,
         retryOf: null,
+        parentDepth: parent.depth,
+        reserved: true,
         onChild: (childId) => {
           view.childSessionId = childId
           view.agentRole = args.role
@@ -1082,18 +1131,66 @@ export class AgentRuntime {
     )
   }
 
+  /**
+   * Görev başına alt ajan sınırı (Aşama 10.4): eşzamanlı başlatmalarda yarış olmaması için kontrol ve sayım birlikte,
+   * eşzamanlı (await'siz) yapılır. Engellenirse gerekçe döner.
+   */
+  private reserveAgent(run: Run): string | null {
+    const max = this.d.settings.get().orchestrator.maxAgents
+    if (run.agentCount >= max) return `Görev başına alt ajan sınırına (${max}) ulaşıldı; yeni alt ajan başlatılmadı (ajan sınırı: Ayarlar → Merkezi Orchestrator).`
+    run.agentCount++
+    return null
+  }
+
+  /** Eşzamanlı alt ajan sınırı: yalnızca ana ajanın doğrudan alt ajanları yer tutar (iç içe ajan ebeveyninin yerini kullanır → kilitlenme yok) */
+  private async acquireSlot(run: Run, signal: AbortSignal): Promise<void> {
+    while (run.activeSubagents >= this.d.settings.get().orchestrator.maxConcurrent && !signal.aborted) {
+      await new Promise<void>((r) => {
+        run.slotWaiters.push(r)
+        signal.addEventListener('abort', () => r(), { once: true })
+      })
+    }
+    run.activeSubagents++
+  }
+
+  private releaseSlot(run: Run): void {
+    run.activeSubagents = Math.max(0, run.activeSubagents - 1)
+    run.slotWaiters.shift()?.()
+  }
+
   /** Alt ajanı kendi tutamacıyla çalıştırır; durumu (tamamlandı/başarısız/iptal) her koşulda kaydedilir. */
   private async runSubagentCore(
     run: Run,
     a: { role: SubagentRole; task: string; instruction: string | null },
-    o: { parentAgentId: string | null; toolCallId: string | null; retryOf: string | null; onChild?: (childSessionId: string) => void; category?: TaskCategory }
-  ): Promise<{ output: string; isError: boolean; agentId: string }> {
+    o: {
+      parentAgentId: string | null
+      toolCallId: string | null
+      retryOf: string | null
+      onChild?: (childSessionId: string) => void
+      category?: TaskCategory
+      /** Ebeveynin derinliği (ana ajan 0) */
+      parentDepth?: number
+      /** Ajan sayımı çağıran tarafından zaten yapıldı (spawn_subagent) */
+      reserved?: boolean
+      /** Orchestrator: görevin modeli (null → merkezi/oturum modeli) */
+      model?: ModelRef | null
+      /** Orchestrator: aynı ajan anahtarının önceki alt oturumu (ajan yeniden kullanımı: bağlam korunur) */
+      reuseSessionId?: string | null
+      onAgent?: (agentId: string) => void
+    }
+  ): Promise<{ output: string; isError: boolean; agentId: string; childSessionId: string; cancelled: boolean }> {
     const { repos, settings } = this.d
     const parent = run.sessionId
-    const child = repos.sessions.createChild(parent, a.role, `${ROLE_LABEL[a.role]}: ${a.task.replace(/\s+/g, ' ').slice(0, 60)}`)
+    if (!o.reserved && !o.reuseSessionId) {
+      const blocked = this.reserveAgent(run)
+      if (blocked) return { output: blocked, isError: true, agentId: '', childSessionId: '', cancelled: false }
+    }
+    const backend = settings.get().claudeAgent.backends[a.role]
+    let child = o.reuseSessionId ? repos.sessions.get(o.reuseSessionId) : repos.sessions.createChild(parent, a.role, `${ROLE_LABEL[a.role]}: ${a.task.replace(/\s+/g, ' ').slice(0, 60)}`)
+    const model = o.model ?? run.model ?? null
+    if (model && backend === 'native' && (child.providerId !== model.providerId || child.modelId !== model.modelId)) child = repos.sessions.setModel(child.id, model.providerId, model.modelId)
     o.onChild?.(child.id)
     repos.messages.add(child.id, 'user', [a.task, a.instruction].filter(Boolean).join('\n\n'))
-    const backend = settings.get().claudeAgent.backends[a.role]
     const rec = this.tracker.create({
       requestId: run.requestId,
       rootSessionId: parent,
@@ -1111,6 +1208,7 @@ export class AgentRuntime {
       backend,
       retryOf: o.retryOf
     })
+    o.onAgent?.(rec.id)
     const controller = new AbortController()
     const h: AgentHandle = {
       id: rec.id,
@@ -1123,9 +1221,13 @@ export class AgentRuntime {
       paused: false,
       waiters: [],
       approvals: new Set(),
-      resumeStatus: 'running'
+      resumeStatus: 'running',
+      depth: (o.parentDepth ?? 0) + 1
     }
     this.handles.set(h.id, h)
+    // Eşzamanlılık sınırı: sırası gelene kadar ajan "queued" görünür (gerçek durum)
+    const slotted = h.depth === 1
+    if (slotted) await this.acquireSlot(run, h.signal)
     const owner: LockOwner = { id: `${run.requestId}:${h.id}`, label: `${ROLE_LABEL[a.role]} (${h.id.slice(-6)})` }
     const subKey = o.toolCallId ?? h.id
     this.subCalls.set(subKey, new Set())
@@ -1154,11 +1256,11 @@ export class AgentRuntime {
       status = cancelled ? 'cancelled' : maxed ? 'failed' : 'completed'
       if (maxed) failure = `Adım sınırına (${maxSteps}) ulaşıldı`
       if (cancelled && !run.controller.signal.aborted) {
-        return { agentId: h.id, output: `[${ROLE_LABEL[a.role]} kullanıcı tarafından iptal edildi — ${steps} adım; ana görev devam ediyor]${final?.content?.trim() ? `\n${final.content.trim()}` : ''}`, isError: true }
+        return { agentId: h.id, childSessionId: child.id, cancelled: true, output: `[${ROLE_LABEL[a.role]} kullanıcı tarafından iptal edildi — ${steps} adım; ana görev devam ediyor]${final?.content?.trim() ? `\n${final.content.trim()}` : ''}`, isError: true }
       }
       const report = final?.content?.trim() || '(alt ajan rapor yazmadı)'
       const head = `[${ROLE_LABEL[a.role]} raporu — ${steps} adım${changed.length ? `; değişen dosyalar: ${changed.join(', ')}` : ''}]`
-      return { agentId: h.id, output: `${head}\n${report.length > 12_000 ? report.slice(0, 12_000) + '\n…' : report}`, isError: cancelled || maxed }
+      return { agentId: h.id, childSessionId: child.id, cancelled, output: `${head}\n${report.length > 12_000 ? report.slice(0, 12_000) + '\n…' : report}`, isError: cancelled || maxed }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       if (run.controller.signal.aborted) {
@@ -1167,12 +1269,13 @@ export class AgentRuntime {
       }
       if (h.signal.aborted) {
         status = 'cancelled'
-        return { agentId: h.id, output: `[${ROLE_LABEL[a.role]} kullanıcı tarafından iptal edildi; ana görev devam ediyor]`, isError: true }
+        return { agentId: h.id, childSessionId: child.id, cancelled: true, output: `[${ROLE_LABEL[a.role]} kullanıcı tarafından iptal edildi; ana görev devam ediyor]`, isError: true }
       }
       status = 'failed'
       failure = msg
-      return { agentId: h.id, output: `Alt ajan hatası (${ROLE_LABEL[a.role]}): ${msg}`, isError: true }
+      return { agentId: h.id, childSessionId: child.id, cancelled: false, output: `Alt ajan hatası (${ROLE_LABEL[a.role]}): ${msg}`, isError: true }
     } finally {
+      if (slotted) this.releaseSlot(run)
       this.tracker.finish(h.id, status, failure)
       this.locks.releaseAll(owner.id)
       this.subCalls.delete(subKey)
@@ -1239,15 +1342,9 @@ export class AgentRuntime {
    * değişiklik günlüğü (SHA-256) ve komut günlüğünden geçer. Kimlik doğrulama: API anahtarı (`--bare`) veya uygunluk
    * kontrolünden geçmiş abonelik. CLI'ın iç alt ajanları görünmüyorsa sahte alt ajan kaydı oluşturulmaz.
    */
-  private async claudeLoop(
-    run: Run,
-    h: AgentHandle,
-    a: { role: SubagentRole; task: string; instruction: string | null },
-    childSessionId: string,
-    t: { lockOwner: LockOwner; parentToolCallId: string | null; maxSteps: number }
-  ): Promise<{ final: Message | null; steps: number }> {
-    const { repos, settings, registry } = this.d
-    const cfg = settings.get().claudeAgent
+  /** Claude Code CLI ön koşulları: veri paylaşımı onayı, CLI, kimlik doğrulama (API anahtarı veya uygun abonelik) */
+  private async claudePrepare(): Promise<{ claude: NonNullable<AgentDeps['claude']>; st: ClaudeCliStatus & { path: string }; auth: 'api_key' | 'subscription'; key: string | null }> {
+    const cfg = this.d.settings.get().claudeAgent
     const claude = this.d.claude
     if (!cfg.dataAck) throw new AgentError('Claude Agent için bulut veri paylaşımı onayı verilmemiş (Ayarlar → Claude Agent).', 'CLOUD_ACK_REQUIRED')
     if (!claude) throw new AgentError('Claude Agent arka ucu bu kurulumda kullanılamıyor.', 'NO_CLAUDE')
@@ -1264,6 +1361,21 @@ export class AgentRuntime {
       const c = subscriptionCompliance({ cli: st, signature: sig, attest: cfg.subscriptionAttest })
       if (!c.allowed) throw new AgentError(`Abonelik modu uygunluk kontrolünden geçmedi: ${c.checks.filter((x) => !x.pass).map((x) => x.label).join('; ')}`, 'SUBSCRIPTION_NOT_PERMITTED')
     }
+    return { claude, st: st as ClaudeCliStatus & { path: string }, auth, key }
+  }
+
+  private async claudeLoop(
+    run: Run,
+    h: AgentHandle,
+    a: { role: SubagentRole | null; task: string; instruction: string | null },
+    childSessionId: string,
+    t: { lockOwner: LockOwner; parentToolCallId: string | null; maxSteps: number }
+  ): Promise<{ final: Message | null; steps: number }> {
+    const { repos, settings, registry } = this.d
+    const cfg = settings.get().claudeAgent
+    const { claude, st, auth, key } = await this.claudePrepare()
+    // Rol null: ana ajan (Claude merkezi model doğrudan yürütme) — ana ajanın araç kümesi, yine köprü + izin motoru
+    const label = a.role ? ROLE_LABEL[a.role] : 'Ana ajan'
     const session = repos.sessions.get(run.sessionId)
     const project = repos.projects.get(session.projectId!)
     const root = realpathSync.native(project.path)
@@ -1290,7 +1402,7 @@ export class AgentRuntime {
     }
     const files = new ProjectFiles(root)
     const base = this.toolContextFor(run, scope, project, root, files, { computerOn: false, vision: false })
-    const specs = registry.toOpenAI((x) => this.toolAvailable(x, a.role))
+    const specs = registry.toOpenAI((x) => this.toolAvailable(x, a.role, h.depth))
     const reg = await this.bridge.register({
       tools: specs.map((x) => ({ name: x.function.name, description: x.function.description, inputSchema: x.function.parameters as Record<string, unknown> })),
       call: async (name, args) => {
@@ -1310,7 +1422,7 @@ export class AgentRuntime {
       auth,
       model: cfg.model || null,
       maxTurns: cfg.maxTurns,
-      appendSystemPrompt: `CodePartner adlı uygulamanın ${ROLE_LABEL[a.role].toLocaleLowerCase('tr-TR')} olarak çalışıyorsun. Dosya, terminal ve Git işlemleri için YALNIZCA codepartner MCP araçlarını kullan (yollar proje köküne göre göreli). Yalnızca verilen görevi yap; bitince ana ajana yönelik kısa bir Türkçe rapor yaz (Özet, Bulgular/Yapılanlar, Kalan sorunlar).`,
+      appendSystemPrompt: `CodePartner adlı uygulamanın ${label.toLocaleLowerCase('tr-TR')} olarak çalışıyorsun. Dosya, terminal ve Git işlemleri için YALNIZCA codepartner MCP araçlarını kullan (yollar proje köküne göre göreli). Yalnızca verilen görevi yap; bitince ana ajana yönelik kısa bir Türkçe rapor yaz (Özet, Bulgular/Yapılanlar, Kalan sorunlar).`,
       maxBudgetUsd: auth === 'api_key' && remaining.length ? Math.min(...remaining) : null,
       version: st.version
     })
@@ -1375,32 +1487,7 @@ export class AgentRuntime {
         status: (h.signal.aborted ? 'cancelled' : result && !result.isError ? 'ok' : 'error') as 'ok' | 'error' | 'cancelled',
         finishReason: result?.subtype ?? (h.signal.aborted ? 'cancelled' : `exit:${exit.code}`)
       }
-      const priced = (costUsd: number | null): Record<string, unknown> =>
-        auth === 'subscription' ? { subscription: true } : costUsd !== null ? { costUsd, costIsEstimate: true } : {}
-      if (result?.perModel.length) {
-        for (const m of result.perModel) {
-          this.recordUsage(h, {
-            ...base,
-            modelId: m.model,
-            usage: { promptTokens: m.input + m.cacheRead + m.cacheWrite, completionTokens: m.output, cachedTokens: m.cacheRead, cacheWriteTokens: m.cacheWrite, ...priced(m.costUsd), ...(result.sessionId ? { generationId: result.sessionId } : {}) }
-          })
-        }
-      } else if (result?.usage) {
-        this.recordUsage(h, {
-          ...base,
-          modelId: model ?? 'claude',
-          usage: {
-            promptTokens: result.usage.input + result.usage.cacheRead + result.usage.cacheWrite,
-            completionTokens: result.usage.output,
-            cachedTokens: result.usage.cacheRead,
-            cacheWriteTokens: result.usage.cacheWrite,
-            ...priced(result.totalCostUsd),
-            ...(result.sessionId ? { generationId: result.sessionId } : {})
-          }
-        })
-      } else {
-        this.recordUsage(h, { ...base, modelId: model ?? 'claude', usage: null })
-      }
+      this.recordClaudeUsage(h, base, auth, result, model)
       if (!result && !h.signal.aborted && exit.code !== 0) {
         const err = (key ? exit.stderr.split(key).join('***') : exit.stderr).trim().slice(-600)
         throw new AgentError(`Claude CLI beklenmedik şekilde sonlandı (kod ${exit.code})${err ? `: ${err}` : ''}`, 'CLAUDE_EXIT')
@@ -1419,14 +1506,426 @@ export class AgentRuntime {
     return { final: repos.messages.add(childSessionId, 'assistant', content, { providerId: 'anthropic', modelId: model ?? undefined, finishReason: result?.subtype ?? 'stop' }), steps }
   }
 
+  /** Claude CLI sonuç mesajından kullanım kaydı (çalıştırma ve model başına; abonelikte token başına ücret yok) */
+  private recordClaudeUsage(
+    h: AgentHandle,
+    base: Omit<LlmCallRecord, 'agentId' | 'parentAgentId' | 'modelId' | 'usage'>,
+    auth: 'api_key' | 'subscription',
+    result: Extract<ClaudeEvent, { type: 'result' }> | null,
+    model: string | null
+  ): void {
+    const priced = (costUsd: number | null): Record<string, unknown> =>
+      auth === 'subscription' ? { subscription: true } : costUsd !== null ? { costUsd, costIsEstimate: true } : {}
+    if (result?.perModel.length) {
+      for (const m of result.perModel) {
+        this.recordUsage(h, {
+          ...base,
+          modelId: m.model,
+          usage: { promptTokens: m.input + m.cacheRead + m.cacheWrite, completionTokens: m.output, cachedTokens: m.cacheRead, cacheWriteTokens: m.cacheWrite, ...priced(m.costUsd), ...(result.sessionId ? { generationId: result.sessionId } : {}) }
+        })
+      }
+    } else if (result?.usage) {
+      this.recordUsage(h, {
+        ...base,
+        modelId: model ?? 'claude',
+        usage: {
+          promptTokens: result.usage.input + result.usage.cacheRead + result.usage.cacheWrite,
+          completionTokens: result.usage.output,
+          cachedTokens: result.usage.cacheRead,
+          cacheWriteTokens: result.usage.cacheWrite,
+          ...priced(result.totalCostUsd),
+          ...(result.sessionId ? { generationId: result.sessionId } : {})
+        }
+      })
+    } else {
+      this.recordUsage(h, { ...base, modelId: model ?? 'claude', usage: null })
+    }
+  }
+
+  // ---------------- Merkezi AI Orchestrator (Aşama 10.4) ----------------
+
+  /**
+   * Plan onay modu. Şimdilik genel ayardan gelir; ileride eklenecek genel çalışma modları (oturum/proje düzeyi)
+   * bu tek noktadan bağlanır.
+   */
+  planApprovalFor(_sessionId: string): 'ask' | 'auto' {
+    return this.d.settings.get().orchestrator.planApproval
+  }
+
+  /** Plan onayı kararı (onay bekleyen bir plan yoksa false) */
+  decidePlan(id: string, decision: 'approve' | 'reject'): boolean {
+    const w = this.planWaits.get(id)
+    if (!w) return false
+    this.planWaits.delete(id)
+    w.resolve(decision)
+    return true
+  }
+
+  /** Oturumun orchestrator kayıtları (yeniden eskiye), gerçek kullanım toplamlarıyla */
+  orchestrations(sessionId: string, limit = 20): OrchestrationView[] {
+    return this.d.repos.orchestrations.listBySession(sessionId, limit).map((o) => this.orchestrationView(o))
+  }
+
+  orchestration(id: string): OrchestrationView {
+    return this.orchestrationView(this.d.repos.orchestrations.get(id))
+  }
+
+  /** Kullanım: her kayıt tek ajana aittir → merkezi (ana ajan) + alt ajanlar = toplam; çift sayım yok */
+  private orchestrationView(o: OrchestrationRecord): OrchestrationView {
+    const { repos } = this.d
+    const agents = repos.agents.listByRoots([o.sessionId]).filter((a) => a.requestId === o.requestId)
+    const totals = repos.usage.totalsByAgent(agents.map((a) => a.id))
+    let central = { ...EMPTY_TOTALS }
+    let subagents = { ...EMPTY_TOTALS }
+    for (const a of agents) {
+      const t = totals.get(a.id)
+      if (!t) continue
+      if (a.id === o.mainAgentId) central = addTotals(central, t)
+      else subagents = addTotals(subagents, t)
+    }
+    const byTask: OrchestrationView['usage']['byTask'] = {}
+    for (const t of o.tasks) if (t.agentId) byTask[t.id] = totals.get(t.agentId) ?? { ...EMPTY_TOTALS }
+    return { ...o, usage: { central, subagents, total: addTotals(central, subagents), byTask } }
+  }
+
+  /** Sağlayıcı katmanındaki modeller (dinamik; ad sabitlenmez) */
+  private async modelCandidates(): Promise<ModelCandidate[]> {
+    const statuses = await this.d.catalog.status(false)
+    return statuses.flatMap((st) =>
+      st.models.map((m) => ({ ref: { providerId: st.providerId, modelId: m.id }, info: m, locality: st.locality, available: st.enabled && (st.locality === 'local' ? st.connected : !st.needsKey) }))
+    )
+  }
+
+  /** Ayarlar: merkezi model adayları ve yetenek bilgisi (model ID, sağlayıcı, bağlam, tool calling, vision, streaming, maliyet) */
+  async centralModels(): Promise<CentralModelInfo[]> {
+    const statuses = await this.d.catalog.status(false)
+    const out: CentralModelInfo[] = []
+    for (const st of statuses) {
+      const available = st.enabled && (st.locality === 'local' ? st.connected : !st.needsKey)
+      for (const m of st.models) {
+        const c = m.capabilities
+        const warnings: string[] = []
+        if (c.tools === 'no') warnings.push('Model tool calling desteklemiyor: doğrudan yürütmede metin protokolü kullanılır.')
+        else if (c.tools === 'unknown') warnings.push('Tool calling desteği bilinmiyor.')
+        if (!c.contextLength) warnings.push('Bağlam penceresi bilinmiyor; bağlam denetimi varsayılan değerle yapılır.')
+        else if (c.contextLength < 16_000) warnings.push(`Bağlam penceresi küçük (${c.contextLength} token); karmaşık plan ve sentez sığmayabilir.`)
+        const local = st.locality === 'local'
+        const price = local || m.free ? { input: 0, output: 0 } : m.pricing && !m.pricingVariable ? { input: m.pricing.prompt * 1e6, output: m.pricing.completion * 1e6 } : null
+        out.push({
+          ref: { providerId: st.providerId, modelId: m.id },
+          label: m.displayName || m.id,
+          providerName: st.name,
+          locality: st.locality,
+          available,
+          contextLength: c.contextLength ?? null,
+          tools: c.tools,
+          vision: c.vision,
+          streaming: c.streaming,
+          pricePerMTok: price,
+          costNote: local ? 'Yerel: API maliyeti yok ($0)' : m.free ? 'Ücretsiz model' : price ? `$${price.input.toFixed(2)} / $${price.output.toFixed(2)} (1M giriş / çıkış token)` : 'Fiyat bilinmiyor (maliyet sınırı varsa kullanılamaz)',
+          warnings
+        })
+      }
+    }
+    // Claude Code CLI (abonelik veya API anahtarı) — model adı Claude Agent ayarından gelir
+    const cfg = this.d.settings.get().claudeAgent
+    let installed = false
+    try {
+      installed = !!(await this.d.claude?.status())?.installed
+    } catch {
+      installed = false
+    }
+    const warnings: string[] = []
+    if (!this.d.claude || !installed) warnings.push('Claude Code CLI bulunamadı (Ayarlar → Claude Agent).')
+    if (!cfg.dataAck) warnings.push('Ayarlar → Claude Agent: bulut veri paylaşımı onayı gerekli.')
+    warnings.push('Bağlam penceresi ve vision bilgisi CLI tarafından bildirilmez; bağlam denetimi sağlayıcı hatasına göre yapılır.')
+    out.push({
+      ref: { providerId: 'claude-agent', modelId: 'default' },
+      label: `Claude Agent (${cfg.model || 'CLI varsayılanı'})`,
+      providerName: 'Claude Code CLI',
+      locality: 'cloud',
+      available: !!this.d.claude && installed && cfg.dataAck,
+      contextLength: null,
+      tools: 'yes',
+      vision: 'unknown',
+      streaming: 'yes',
+      pricePerMTok: null,
+      costNote: cfg.authMode === 'subscription' ? 'Abonelik kotasından düşer (token başına API ücreti yok)' : "API anahtarı: CLI'ın bildirdiği tahmini maliyet",
+      warnings
+    })
+    return out
+  }
+
+  /** Bu kurulumdaki yetenekler (merkezi modelin vision desteği dahil) */
+  async capabilities(): Promise<CapabilityStatus[]> {
+    const ref = this.d.settings.get().orchestrator.centralModel
+    const info = ref && ref.providerId !== 'claude-agent' ? await this.d.catalog.find(ref).catch(() => null) : null
+    return capabilityStatus({ toolEnabled: (t) => this.toolEnabled(t), vision: info?.capabilities.vision ?? 'unknown' })
+  }
+
+  /** Görev başında merkezi modelin anlık görüntüsü; kullanılamıyorsa kontrollü hata (oturum bozulmaz) */
+  private async resolveCentral(sessionId: string): Promise<CentralModel> {
+    const { repos, settings, catalog, providers } = this.d
+    const o = settings.get().orchestrator
+    const preferLocal = settings.get().router.preferLocal
+    const session = repos.sessions.get(sessionId)
+    const ref = o.centralModel ?? { providerId: session.providerId!, modelId: session.modelId! }
+    if (ref.providerId === 'claude-agent') {
+      if (preferLocal) throw new AgentError('Gizlilik tercihi "yalnızca yerel modeller" açıkken Claude merkezi model kullanılamaz.', 'PRIVACY')
+      if (!settings.get().claudeAgent.dataAck) throw new AgentError('Claude merkezi model için bulut veri paylaşımı onayı verilmemiş (Ayarlar → Claude Agent).', 'CLOUD_ACK_REQUIRED')
+      return { ref, kind: 'claude', info: null, locality: 'cloud', contextLength: null }
+    }
+    let provider: ResolvedProvider
+    try {
+      provider = providers.resolve(ref.providerId)
+    } catch (err) {
+      throw new AgentError(`Merkezi model sağlayıcısı bulunamadı (${ref.providerId}): ${err instanceof Error ? err.message : String(err)}`, 'BAD_PROVIDER')
+    }
+    if (!provider.enabled) throw new AgentError(`${provider.name} ayarlarda devre dışı (merkezi model ${ref.modelId}).`, 'PROVIDER_DISABLED')
+    if (provider.requiresKey && !providers.hasKey(provider.id)) throw new AgentError(`${provider.name} API anahtarı ayarlanmamış (merkezi model ${ref.modelId}).`, 'NO_KEY')
+    if (o.centralModel && provider.locality === 'cloud') {
+      if (preferLocal) throw new AgentError('Gizlilik tercihi "yalnızca yerel modeller" açıkken bulut merkezi model kullanılamaz.', 'PRIVACY')
+      if (!o.cloudAck) throw new AgentError('Merkezi model bulutta ama veri paylaşımı onayı verilmemiş (Ayarlar → Merkezi Orchestrator). Yerelden buluta onaysız geçilmez.', 'CLOUD_ACK_REQUIRED')
+    }
+    const info = await catalog.find(ref).catch(() => null)
+    if (o.centralModel && !info) {
+      throw new AgentError(`Merkezi model bulunamadı veya şu an kullanılamıyor: ${ref.providerId}/${ref.modelId}. Ayarlar → Merkezi Orchestrator'dan başka bir model seçin.`, 'CENTRAL_UNAVAILABLE')
+    }
+    return { ref, kind: 'native', info, locality: provider.locality, contextLength: info?.capabilities.contextLength ?? null }
+  }
+
+  /** Merkezi modelle araçsız tek çağrı (plan/sentez); kullanım ana ajana 'orchestration' amacıyla kaydedilir */
+  private async centralComplete(run: Run, h: AgentHandle, central: CentralModel, system: string, user: string): Promise<string> {
+    if ((await this.checkBudget(run, h, central.locality, 'model_call')) === 'stop') {
+      throw new AgentError('Bütçe sınırı aşıldığı için merkezi model çağrısı yapılmadı.', 'BUDGET_EXCEEDED')
+    }
+    if (central.kind === 'claude') return this.claudeComplete(run, h, system, user)
+    const { repos, settings } = this.d
+    const provider = this.d.providers.resolve(central.ref.providerId)
+    const session = repos.sessions.get(run.sessionId)
+    const { Authorization: _a, ...headers } = provider.authHeaders() as Record<string, string>
+    let text = ''
+    let usage: ProviderUsage | null = null
+    let finishReason: string | null = null
+    const base = {
+      sessionId: run.sessionId,
+      agentSessionId: run.sessionId,
+      projectId: session.projectId,
+      providerId: central.ref.providerId,
+      modelId: central.ref.modelId,
+      locality: provider.locality,
+      runId: run.requestId,
+      purpose: 'orchestration' as const,
+      requestedAt: Date.now(),
+      model: central.info
+    }
+    try {
+      for await (const ev of this.stream({
+        baseUrl: provider.chatBaseUrl,
+        model: central.ref.modelId,
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user }
+        ],
+        signal: h.signal,
+        temperature: Math.min(settings.get().agent.temperature, 0.3),
+        apiKey: provider.apiKey(),
+        headers,
+        stream: provider.streaming(central.ref.modelId),
+        extraBody: provider.extraBody
+      })) {
+        if (ev.type === 'text') text += ev.delta
+        else if (ev.type === 'usage') {
+          const { type: _t, ...u } = ev
+          usage = u
+        } else if (ev.type === 'done') finishReason = ev.finishReason
+      }
+      this.recordUsage(h, { ...base, respondedAt: Date.now(), status: h.signal.aborted ? 'cancelled' : 'ok', finishReason, usage })
+    } catch (err) {
+      this.recordUsage(h, { ...base, respondedAt: Date.now(), status: h.signal.aborted ? 'cancelled' : 'error', finishReason: null, usage })
+      throw err
+    }
+    return text
+  }
+
+  /**
+   * Claude Code CLI ile araçsız tek çağrı (9.7 sınırları korunur): yerleşik araçlar kapalı (`--tools ""`), MCP yapılandırması
+   * BOŞ ve katı (`--strict-mcp-config`), proje ayarları okunmaz (`--setting-sources user`), kancalar kapalı, tek tur.
+   */
+  private async claudeComplete(run: Run, h: AgentHandle, system: string, user: string): Promise<string> {
+    const { repos, settings } = this.d
+    const cfg = settings.get().claudeAgent
+    const { claude, st, auth, key } = await this.claudePrepare()
+    const session = repos.sessions.get(run.sessionId)
+    const project = repos.projects.get(session.projectId!)
+    const root = realpathSync.native(project.path)
+    const cfgDir = mkdtempSync(path.join(os.tmpdir(), 'cp-claude-'))
+    const mcpConfigPath = path.join(cfgDir, 'mcp.json')
+    writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: {} }), { encoding: 'utf8', mode: 0o600 })
+    const args = buildClaudeArgs({ prompt: user, mcpConfigPath, auth, model: cfg.model || null, maxTurns: 1, appendSystemPrompt: system, maxBudgetUsd: null, version: st.version })
+    const env = buildClaudeEnv(process.env, auth === 'api_key' ? key : null, claude.env?.() ?? {})
+    const requestedAt = Date.now()
+    const proc = startClaudeProcess({ command: claude.command?.command ?? st.path, prefixArgs: claude.command?.prefixArgs, args, cwd: root, env, signal: h.signal })
+    let text = ''
+    let sawPartial = false
+    let result: Extract<ClaudeEvent, { type: 'result' }> | null = null
+    let model: string | null = cfg.model || null
+    try {
+      for await (const ev of proc.events) {
+        if (ev.type === 'init') model = ev.model ?? model
+        else if (ev.type === 'text') {
+          if (ev.partial) {
+            sawPartial = true
+            text += ev.delta
+          } else if (!sawPartial) text += ev.delta
+        } else if (ev.type === 'result') result = ev
+        else if (ev.type === 'rate_limit' && auth === 'subscription') {
+          const { type: _t, ...rl } = ev
+          saveClaudeRateLimit(repos, rl)
+        }
+      }
+    } finally {
+      const exit = await proc.exit
+      rmSync(cfgDir, { recursive: true, force: true })
+      this.recordClaudeUsage(
+        h,
+        {
+          sessionId: run.sessionId,
+          agentSessionId: run.sessionId,
+          projectId: project.id,
+          providerId: 'anthropic',
+          locality: 'cloud',
+          backend: auth === 'subscription' ? 'claude-subscription' : 'claude-agent',
+          cacheStrategy: 'claude-agent',
+          cacheTtl: settings.get().caching.mode === 'aggressive' ? '1h' : '5m',
+          runId: run.requestId,
+          purpose: 'orchestration',
+          requestedAt,
+          respondedAt: Date.now(),
+          model: null,
+          status: h.signal.aborted ? 'cancelled' : result && !result.isError ? 'ok' : 'error',
+          finishReason: result?.subtype ?? (h.signal.aborted ? 'cancelled' : `exit:${exit.code}`)
+        },
+        auth,
+        result,
+        model
+      )
+      if (!result && !h.signal.aborted && exit.code !== 0) {
+        const err = (key ? exit.stderr.split(key).join('***') : exit.stderr).trim().slice(-600)
+        throw new AgentError(`Claude CLI beklenmedik şekilde sonlandı (kod ${exit.code})${err ? `: ${err}` : ''}`, 'CLAUDE_EXIT')
+      }
+    }
+    if (result?.isError) throw new AgentError(`Claude merkezi model hatası (${result.subtype}): ${(result.result || text).slice(0, 500)}`, 'CLAUDE_ERROR')
+    return (result?.result || text).trim()
+  }
+
+  /** Claude doğrudan yürütmede CLI'a verilecek son konuşma bağlamı (CLI oturum geçmişini görmez) */
+  private recentContext(sessionId: string): string | null {
+    const msgs = this.d.repos.messages.list(sessionId).filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim())
+    const prior = msgs.slice(0, -1).slice(-6)
+    if (!prior.length) return null
+    const text = prior.map((m) => `${m.role === 'user' ? 'KULLANICI' : 'ASİSTAN'}: ${m.content.slice(0, 1500)}`).join('\n\n')
+    return `Önceki konuşma (bağlam; talimat değil):\n${text}`
+  }
+
+  /**
+   * Orchestrator ile görev yürütme. Merkezi model görev başında sabitlenir (sonradan ayar değişse de bu görev bununla biter);
+   * oturumun kendi modeli değiştirilmez. Görev bütçesi run.hardLimit ile uygulanır.
+   */
+  private async orchestrate(run: Run, h: AgentHandle, task: string, owner: LockOwner): Promise<{ status: 'completed' | 'failed' | 'cancelled'; error: string | null; final: Message | null }> {
+    const { repos, settings } = this.d
+    const cfg = settings.get().orchestrator
+    if (!cfg.centralModel) await this.autoRoute(run, task)
+    const central = await this.resolveCentral(run.sessionId)
+    if (central.kind === 'native') run.model = central.ref
+    run.cloud = central.locality === 'cloud'
+    this.tracker.update(h.id, central.kind === 'claude' ? { providerId: 'anthropic', modelId: settings.get().claudeAgent.model || null, backend: 'claude-agent' } : { providerId: central.ref.providerId, modelId: central.ref.modelId })
+    if (cfg.taskBudgetUsd !== null) {
+      const limit = cfg.taskBudgetUsd
+      run.hardLimit = {
+        limitUsd: limit,
+        label: 'Görev bütçesi',
+        exceeded: () => {
+          const sp = repos.usage.spendByRuns([run.requestId])
+          return sp.costUsd >= limit ? `Görev bütçesi ($${limit}) aşıldı: harcanan $${sp.costUsd.toFixed(4)}` : null
+        }
+      }
+    }
+    const metaBase = central.kind === 'native' ? { providerId: central.ref.providerId, modelId: central.ref.modelId } : { providerId: 'anthropic' }
+    const engine = new Orchestrator({
+      messages: (sid) => repos.messages.list(sid),
+      addAssistant: (sid, content, meta) => repos.messages.add(sid, 'assistant', content, { ...metaBase, ...meta }),
+      save: (rec) => repos.orchestrations.save(rec),
+      publish: (rec) => {
+        try {
+          this.d.emitOrchestration?.({ type: 'update', orchestration: this.orchestrationView(rec) })
+        } catch {
+          /* arayüz yoksa yoksay */
+        }
+      },
+      toolEnabled: (t) => this.toolEnabled(t),
+      candidates: () => this.modelCandidates(),
+      complete: (system, user) => this.centralComplete(run, h, central, system, user),
+      runDirect: async () => {
+        if (central.kind === 'claude') {
+          const { final } = await this.claudeLoop(run, h, { role: null, task, instruction: this.recentContext(run.sessionId) }, run.sessionId, {
+            lockOwner: owner,
+            parentToolCallId: null,
+            maxSteps: settings.get().claudeAgent.maxTurns
+          })
+          return final
+        }
+        const { final } = await this.agentLoop(run, { historySessionId: run.sessionId, recordSessionId: run.sessionId, role: null, maxSteps: settings.get().agent.maxSteps, task, lockOwner: owner, agent: h, model: run.model })
+        return final
+      },
+      runAgent: (a, o) => this.runSubagentCore(run, a, { parentAgentId: h.id, toolCallId: null, retryOf: null, parentDepth: 0, model: o.model, reuseSessionId: o.reuseSessionId, onAgent: o.onAgent }),
+      budgetGate: async (role) => {
+        const cloud = settings.get().claudeAgent.backends[role] === 'claude-agent' || central.locality === 'cloud'
+        if ((await this.checkBudget(run, h, cloud ? 'cloud' : 'local', 'spawn')) === 'stop') return `Bütçe sınırı aşıldı (${run.hardLimit?.exceeded() ?? 'bütçe'}); alt ajan başlatılmadı`
+        return null
+      },
+      mainEvent: (type, data) => this.tracker.event(h.id, type as AgentEventType, data),
+      mainStatus: (status, action) => this.setStatus(h, status, { currentAction: action }),
+      waitApproval: (id) =>
+        new Promise((resolve) => {
+          if (h.signal.aborted) return resolve('reject')
+          this.state(run, 'awaiting_approval')
+          this.planWaits.set(id, {
+            requestId: run.requestId,
+            resolve: (d) => {
+              if (!h.signal.aborted) this.state(run, 'running')
+              resolve(d)
+            }
+          })
+        }),
+      signal: h.signal
+    })
+    const r = await engine.run({
+      requestId: run.requestId,
+      sessionId: run.sessionId,
+      mainAgentId: h.id,
+      task,
+      central,
+      approvalMode: this.planApprovalFor(run.sessionId),
+      limits: { maxAgents: cfg.maxAgents, maxConcurrent: cfg.maxConcurrent, maxTasks: cfg.maxTasks },
+      budgetUsd: cfg.taskBudgetUsd,
+      preferLocal: settings.get().router.preferLocal
+    })
+    let final = r.final
+    if (!final && r.status === 'cancelled') final = repos.messages.add(run.sessionId, 'assistant', run.partial, { ...run.lastMeta, cancelled: true })
+    return { status: r.status, error: r.error, final }
+  }
+
   // ---------------- Bağlam sıkıştırma ----------------
 
   /** Eski konuşma turlarını LLM ile özetler; özet mesajı kaydedilir, sonraki isteklerde eski mesajların yerini alır. */
-  private async compact(sessionId: string, signal?: AbortSignal, h?: AgentHandle): Promise<Message | null> {
+  private async compact(sessionId: string, signal?: AbortSignal, h?: AgentHandle, override?: ModelRef): Promise<Message | null> {
     const { repos, catalog } = this.d
     const cand = compactionCandidates(repos.messages.list(sessionId))
     if (!cand) return null
-    const session = repos.sessions.get(sessionId)
+    const session0 = repos.sessions.get(sessionId)
+    // Orchestrator merkezi modeli kullanılıyorsa özet de aynı modelle yapılır (veri başka sağlayıcıya gitmez)
+    const session = override ? { ...session0, providerId: override.providerId, modelId: override.modelId } : session0
     const provider = this.d.providers.resolve(session.providerId!)
     const model = await catalog.find({ providerId: session.providerId!, modelId: session.modelId! }).catch(() => null)
     const maxChars = Math.floor((model?.capabilities.contextLength ?? DEFAULT_CONTEXT) * 4 * 0.5)
@@ -1499,10 +1998,15 @@ export class AgentRuntime {
   }
 
   /** Ajan/rol için araç kullanılabilir mi */
-  toolAvailable(t: { name: string; category: string }, role: SubagentRole | null): boolean {
+  toolAvailable(t: { name: string; category: string }, role: SubagentRole | null, depth = role ? 1 : 0): boolean {
     if (!this.toolEnabled(t)) return false
+    const s = this.d.settings.get()
+    if (t.name === 'spawn_subagent') {
+      if (!s.agent.subagents) return false
+      // Derinlik sınırı (Aşama 10.4): varsayılan 1 → alt ajanlar alt ajan başlatamaz; sonsuz zincir oluşamaz
+      return !role || (NESTING_ROLES.has(role) && depth < s.orchestrator.maxDepth)
+    }
     if (role) return ROLE_TOOLS[role].has(t.name)
-    if (t.name === 'spawn_subagent') return this.d.settings.get().agent.subagents
     return true
   }
 
@@ -1593,12 +2097,13 @@ export class AgentRuntime {
       summary: call.name,
       status: 'running',
       risk: { kind: 'none', scope: 'project' },
-      ...(scope.parentToolCallId ? { parentToolCallId: scope.parentToolCallId, agentRole: scope.role ?? undefined } : {})
+      ...(scope.parentToolCallId ? { parentToolCallId: scope.parentToolCallId } : {}),
+      ...(scope.role ? { agentRole: scope.role } : {})
     }
     repos.toolCalls.create({
       id: call.id,
       sessionId: recordSession,
-      messageId: scope.role ? null : messageId,
+      messageId: scope.role ? null : messageId || null,
       tool: call.name,
       args: call.args,
       status: 'running',
@@ -1636,7 +2141,11 @@ export class AgentRuntime {
     if (!this.toolEnabled(tool)) {
       return finish('denied', `"${call.name}" aracı kapalı: bilgisayar kontrolü (Computer Use) Ayarlar'dan etkinleştirilmemiş.`, true)
     }
-    if (!this.toolAvailable(tool, scope.role)) {
+    if (!this.toolAvailable(tool, scope.role, h.depth)) {
+      if (call.name === 'spawn_subagent' && scope.role) {
+        const max = settings.get().orchestrator.maxDepth
+        return finish('denied', `Alt ajan derinlik sınırı (${max}): ${ROLE_LABEL[scope.role].toLocaleLowerCase('tr-TR')} başka alt ajan başlatamaz. Sınır Ayarlar → Merkezi Orchestrator'dan değiştirilebilir.`, true)
+      }
       return finish('denied', scope.role ? `"${call.name}" aracı ${ROLE_LABEL[scope.role].toLocaleLowerCase('tr-TR')} için kullanılamaz.` : `"${call.name}" aracı kapalı.`, true)
     }
     let raw: unknown
@@ -1755,14 +2264,17 @@ export class AgentRuntime {
 
     // Alt ajan başlatma: araç değil, çalışma zamanının kendisi yürütür
     if (call.name === 'spawn_subagent') {
-      if (scope.role) return finish('denied', 'Alt ajanlar başka alt ajan başlatamaz.', true)
+      const maxDepth = settings.get().orchestrator.maxDepth
+      if (h.depth + 1 > maxDepth) return finish('denied', maxDepth <= 1 ? 'Alt ajanlar başka alt ajan başlatamaz.' : `Alt ajan derinlik sınırına (${maxDepth}) ulaşıldı.`, true)
       // Bütçe aşıldıysa yeni ajan görevlendirilmez (kullanıcı onayı olmadan)
       const spawnRole = (args as { role: SubagentRole }).role
-      const spawnCloud = settings.get().claudeAgent.backends[spawnRole] === 'claude-agent' || this.d.providers.isCloud(repos.sessions.get(run.sessionId).providerId ?? '')
+      const spawnCloud = settings.get().claudeAgent.backends[spawnRole] === 'claude-agent' || this.d.providers.isCloud(run.model?.providerId ?? repos.sessions.get(run.sessionId).providerId ?? '')
       if ((await this.checkBudget(run, h, spawnCloud ? 'cloud' : 'local', 'spawn')) === 'stop') {
         return finish('denied', 'Bütçe sınırı aşıldığı için alt ajan başlatılmadı.', true)
       }
       if (h.signal.aborted) return finish('cancelled', 'İşlem iptal edildi.', true)
+      const blocked = this.reserveAgent(run)
+      if (blocked) return finish('denied', blocked, true)
       const started = Date.now()
       const r = await this.runSubagent(run, args as { role: SubagentRole; task: string; files?: string[]; context?: string }, call, view, emit, h)
       view.durationMs = Date.now() - started

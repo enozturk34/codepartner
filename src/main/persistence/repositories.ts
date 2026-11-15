@@ -23,6 +23,7 @@ import type {
 } from '@shared/types'
 import { transaction, type Db } from './db'
 import { AgentEventRepo, AgentRepo, BudgetRepo, CommandLogRepo, PricingRepo, UsageRepo } from './agent-repos'
+import { OrchestrationRepo } from './orchestration-repo'
 import { ContextCache } from '../agent/context-cache'
 import { ResponseCache } from '../agent/response-cache'
 
@@ -824,6 +825,7 @@ export interface Repos {
   memory: MemoryRepo
   mcpServers: McpServerRepo
   agents: AgentRepo
+  orchestrations: OrchestrationRepo
   agentEvents: AgentEventRepo
   usage: UsageRepo
   pricing: PricingRepo
@@ -848,6 +850,7 @@ export function createRepos(db: Db): Repos {
     memory: new MemoryRepo(db),
     mcpServers: new McpServerRepo(db),
     agents: new AgentRepo(db),
+    orchestrations: new OrchestrationRepo(db),
     agentEvents: new AgentEventRepo(db),
     usage: new UsageRepo(db),
     pricing: new PricingRepo(db),

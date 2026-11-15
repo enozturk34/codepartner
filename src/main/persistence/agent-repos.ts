@@ -148,7 +148,7 @@ export class AgentRepo {
     return r ? toAgent(r) : null
   }
 
-  update(id: string, p: Partial<Pick<AgentRecord, 'status' | 'steps' | 'toolCalls' | 'filesRead' | 'filesChanged' | 'lastAction' | 'currentAction' | 'error' | 'startedAt' | 'finishedAt' | 'category' | 'providerId' | 'modelId'>>): void {
+  update(id: string, p: Partial<Pick<AgentRecord, 'status' | 'steps' | 'toolCalls' | 'filesRead' | 'filesChanged' | 'lastAction' | 'currentAction' | 'error' | 'startedAt' | 'finishedAt' | 'category' | 'providerId' | 'modelId' | 'backend'>>): void {
     const cols: Record<string, unknown> = {
       status: p.status,
       steps: p.steps,
@@ -162,7 +162,8 @@ export class AgentRepo {
       finished_at: p.finishedAt,
       category: p.category,
       provider_id: p.providerId,
-      model_id: p.modelId
+      model_id: p.modelId,
+      backend: p.backend
     }
     const set = Object.entries(cols).filter(([, v]) => v !== undefined)
     if (!set.length) return

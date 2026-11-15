@@ -264,9 +264,11 @@ describe('text_to_speech aracı', () => {
     expect(tool.schema.safeParse({ text: 'x'.repeat(5001), path: 'a.wav' }).success).toBe(false)
   })
 
-  it('alt ajan rollerine açılmaz', async () => {
+  // Aşama 10.4: araştırma/kod/test/inceleme ajanları seslendirme göremez; yalnızca orchestrator'ın yaratıcı içerik ajanı
+  // (ayar açık ve ses kuruluyken — runtime.toolEnabled; bkz. tests/orchestrator.test.ts) kullanabilir.
+  it('alt ajan rollerine açılmaz (yalnızca yaratıcı içerik ajanı)', async () => {
     const { ROLE_TOOLS } = await import('../src/main/agent/subagents')
-    for (const set of Object.values(ROLE_TOOLS)) expect(set.has('text_to_speech')).toBe(false)
+    for (const [role, set] of Object.entries(ROLE_TOOLS)) expect(set.has('text_to_speech')).toBe(role === 'creative')
   })
 })
 

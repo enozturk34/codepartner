@@ -67,7 +67,7 @@ function Screenshot({ id }: { id: string }) {
   )
 }
 
-const ROLE_LABEL: Record<SubagentRole, string> = { research: 'Araştırma ajanı', code: 'Kod ajanı', test: 'Test ajanı', review: 'İnceleme ajanı' }
+const ROLE_LABEL: Record<SubagentRole, string> = { research: 'Araştırma ajanı', code: 'Kod ajanı', test: 'Test ajanı', review: 'İnceleme ajanı', creative: 'Yaratıcı içerik ajanı' }
 
 /** Alt ajanın yaptığı araç çağrıları (onay kartları dahil) ve alt ajan konuşması */
 function SubagentBody({ view }: { view: ToolCallView }) {

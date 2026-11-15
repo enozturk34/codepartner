@@ -340,5 +340,29 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE sessions ADD COLUMN pinned_at INTEGER;
   ALTER TABLE sessions ADD COLUMN archived_at INTEGER;
   CREATE INDEX idx_sessions_forked ON sessions(forked_from_session_id);
+  `,
+  // 11 — Merkezi AI Orchestrator (Aşama 10.4): görev analizi, plan görevleri (JSON) ve durumları
+  `
+  CREATE TABLE orchestrations (
+    id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    main_agent_id TEXT,
+    central_provider_id TEXT NOT NULL,
+    central_model_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('analyzing','planning','awaiting_approval','running','synthesizing','completed','failed','cancelled','rejected')),
+    mode TEXT CHECK (mode IS NULL OR mode IN ('direct','delegate')),
+    approval_mode TEXT NOT NULL CHECK (approval_mode IN ('ask','auto')),
+    analysis TEXT,
+    tasks TEXT NOT NULL DEFAULT '[]',
+    summary TEXT,
+    error TEXT,
+    budget_usd REAL,
+    estimated_cost_usd REAL,
+    created_at INTEGER NOT NULL,
+    finished_at INTEGER
+  );
+  CREATE INDEX idx_orchestrations_session ON orchestrations(session_id, created_at);
+  CREATE INDEX idx_orchestrations_request ON orchestrations(request_id);
   `
 ]

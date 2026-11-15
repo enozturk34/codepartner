@@ -1,7 +1,7 @@
 import { z, type ZodType } from 'zod'
 import { OLLAMA_MODEL_RE } from '../local-ai/ollama-manager'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
-import { agentSettingsSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema } from '../settings'
+import { agentSettingsSchema, orchestratorSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema } from '../settings'
 
 const id = z.string().uuid()
 const apiKeySchema = z
@@ -20,7 +20,7 @@ const usageFilters = z
     to: z.number().int().min(0).optional(),
     providerId: z.string().regex(/^(ollama|lmstudio|openrouter|anthropic|custom:[0-9a-f-]{36})$/).optional(),
     modelId: z.string().min(1).max(300).optional(),
-    role: z.enum(['main', 'research', 'code', 'test', 'review']).optional(),
+    role: z.enum(['main', 'research', 'code', 'test', 'review', 'creative']).optional(),
     status: z.enum(['queued', 'planning', 'running', 'waiting_tool', 'waiting_approval', 'paused', 'completed', 'failed', 'cancelled']).optional()
   })
   .strict()
@@ -32,6 +32,7 @@ const partialSettings = z
     claudeAgent: claudeAgentSchema.pick({ model: true, maxTurns: true }).partial(),
     caching: z.object({ mode: z.enum(['automatic', 'aggressive', 'disabled']), responseCache: z.boolean() }).partial(),
     router: routerSchema.partial(),
+    orchestrator: orchestratorSchema.partial().strict(),
     agent: agentSettingsSchema.partial(),
     // Ana anahtar (enabled) yalnızca 'computer:setEnabled' ile, açık onayla değiştirilir
     computerUse: computerUseSchema.omit({ enabled: true }).partial(),
@@ -246,6 +247,11 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'budgets:remove': z.object({ id }),
   'budgets:pending': none,
   'budgets:decide': z.object({ id, decision: z.enum(['continue', 'stop']) }),
+  'orchestrator:list': z.object({ sessionId: id }),
+  'orchestrator:get': z.object({ id }),
+  'orchestrator:decide': z.object({ id, decision: z.enum(['approve', 'reject']) }),
+  'orchestrator:centralModels': none,
+  'orchestrator:capabilities': none,
   'performance:report': z.object({
     filters: z
       .object({

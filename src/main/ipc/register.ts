@@ -434,6 +434,13 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('budgets:pending', S['budgets:pending'], () => agent.pendingBudgetApprovals())
   router.handle('budgets:decide', S['budgets:decide'], ({ id, decision }) => ({ ok: agent.decideBudget(id, decision) }))
 
+  // ---------- Merkezi AI Orchestrator (Aşama 10.4) ----------
+  router.handle('orchestrator:list', S['orchestrator:list'], ({ sessionId }) => agent.orchestrations(sessionId))
+  router.handle('orchestrator:get', S['orchestrator:get'], ({ id }) => agent.orchestration(id))
+  router.handle('orchestrator:decide', S['orchestrator:decide'], ({ id, decision }) => ({ ok: agent.decidePlan(id, decision) }))
+  router.handle('orchestrator:centralModels', S['orchestrator:centralModels'], () => agent.centralModels())
+  router.handle('orchestrator:capabilities', S['orchestrator:capabilities'], () => agent.capabilities())
+
   // ---------- Model Performansı (Aşama 9.1) ----------
   const bench = new BenchmarkRunner(repos, agent, providers, catalog)
   router.handle('performance:report', S['performance:report'], ({ filters }) => computePerformance(repos, filters, (p) => (providers.isCloud(p) ? 'cloud' : 'local')))

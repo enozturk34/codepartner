@@ -82,7 +82,7 @@ if (mode === 'hang') {
     type: 'result',
     subtype: mode === 'error' ? 'error_during_execution' : 'success',
     is_error: mode === 'error',
-    result: mode === 'error' ? 'Kimlik doğrulama başarısız' : 'Özet: README bir demo projesi.',
+    result: mode === 'error' ? 'Kimlik doğrulama başarısız' : (process.env.FAKE_CLAUDE_RESULT ?? 'Özet: README bir demo projesi.'),
     session_id: 'sess-1',
     total_cost_usd: 0.0123,
     num_turns: 2,
