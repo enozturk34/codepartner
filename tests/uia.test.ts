@@ -16,7 +16,9 @@ interface Found {
   value?: string
 }
 
-describe.runIf(process.platform === 'win32')('UIA host', () => {
+// Her test ayrı bir PowerShell/UIA sürecine birkaç sıralı çağrı yapar; paralel Edge/MCP testleri yanında
+// Vitest'in varsayılan 5 sn bütçesi yetmeyebiliyor (beklentiler değişmedi, yalnızca süre bütçesi açık)
+describe.runIf(process.platform === 'win32')('UIA host', { timeout: 30_000 }, () => {
   const host = new UiaHost()
   let app: TestApp
   let win: Win
