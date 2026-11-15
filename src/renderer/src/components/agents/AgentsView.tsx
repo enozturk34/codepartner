@@ -15,6 +15,7 @@ import { Card, HBarChart, Legend, TimeStackChart } from './charts'
 import { AgentTree } from './AgentTree'
 import { BudgetApprovals } from './BudgetApprovals'
 import { UnifiedCost } from './UnifiedCost'
+import { ModeBadge, ModeUsage } from '../modes/ModeUsage'
 import { AccountUsage } from './AccountUsage'
 
 export const STATUS_LABEL: Record<AgentStatus, string> = {
@@ -339,6 +340,7 @@ function AgentsTabView() {
                       <div className="flex items-center gap-1.5" style={{ paddingLeft: depth * 18 }}>
                         {depth > 0 && <span className="text-subtle">└</span>}
                         <Badge tone={a.role === 'main' ? 'accent' : 'neutral'}>{ROLE_LABEL[a.role]}</Badge>
+                        {a.role === 'main' && <ModeBadge mode={a.operatingMode} />}
                         <span className="truncate" title={a.task}>
                           {a.task.replace(/\s+/g, ' ')}
                         </span>
@@ -516,6 +518,12 @@ function AgentDetailPanel({ now }: { now: number }) {
           <Field label="Model / sağlayıcı">
             {a.modelId ?? '—'} / {a.providerId ?? '—'}
             {a.backend === 'claude-agent' ? ' (Claude Agent)' : ''}
+          </Field>
+          <Field label="Çalışma modu">{a.operatingMode ? <ModeBadge mode={a.operatingMode} /> : '—'}</Field>
+          <Field label="Gerçekten çağrılan modeller">
+            <span data-testid="agent-used-models">
+              {a.usedModels && a.usedModels.length ? a.usedModels.map((m) => `${m.providerId}/${m.modelId} (${m.calls} çağrı)`).join(', ') : 'Henüz model çağrısı kaydı yok'}
+            </span>
           </Field>
           <Field label="Başlama">{a.startedAt ? new Date(a.startedAt).toLocaleString('tr-TR') : '—'}</Field>
           <Field label="Geçen süre">{elapsed(a, now)}</Field>
@@ -726,6 +734,7 @@ function UsageTab() {
           <HBarChart testId="chart-agent-cost" items={s.costByAgent.map((a) => ({ key: a.agentId, label: `${a.name} · ${a.agentId.slice(0, 6)}`, value: a.costUsd }))} format={formatCost} empty="Maliyet oluşturan ajan yok" />
         </Card>
       </div>
+      <ModeUsage />
       <UnifiedCost />
       <AccountUsage />
       <Card title={`Son kullanım kayıtları (${records.length})`} className="mt-3">

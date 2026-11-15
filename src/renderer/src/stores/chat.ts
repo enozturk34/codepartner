@@ -4,6 +4,7 @@ import { ApiError, call, errorMessage, subscribe } from '../lib/api'
 import { toast } from './toast'
 import { useApp } from './app'
 import { useSpeech } from './speech'
+import { useModes } from './modes'
 
 export interface StreamState {
   requestId: string
@@ -232,6 +233,11 @@ export const useChat = create<ChatState>((set, get) => ({
           toast.info(`Model yönlendirici: ${ev.to.modelId} seçildi — ${ev.reason}`)
           void useApp.getState().refreshSessions()
         } else toast.info(`Model önerisi: ${ev.to.modelId}. ${ev.reason}`)
+        break
+      case 'mode':
+        // Aşama 10.6: görevin çalışma modu ve kullandığı model; notlar (Manual: yetenek eksikliği, Free: otomatik seçim) kullanıcıya gösterilir
+        useModes.getState().onRunMode(sid, { requestId: ev.requestId, mode: ev.mode, model: ev.model, notes: ev.notes })
+        for (const n of ev.notes) toast.info(n)
         break
       case 'done':
       case 'error': {

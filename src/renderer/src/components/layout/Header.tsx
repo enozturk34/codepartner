@@ -12,6 +12,7 @@ import { cn, estimateTokens, formatTokens } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Badge } from '../ui/primitives'
 import { ModelPicker } from '../chat/ModelPicker'
+import { ModeSwitcher } from '../modes/ModeSwitcher'
 import type { ModelRef } from '@shared/types'
 
 export function Header() {
@@ -73,6 +74,7 @@ export function Header() {
 
       {project && view === 'chat' && <ContextMeter currentRef={currentRef} />}
 
+      {project && <ModeSwitcher />}
       {toolsEnabled ? (
         project && <ModePicker />
       ) : (
