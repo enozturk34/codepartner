@@ -1,5 +1,6 @@
 // Aşama 9.7 — Kurulum / yükseltme / kaldırma testi (paketlenmiş Windows installer'ları ile).
-//   npm run isolated -- node tests/e2e/upgrade.e2e.mts --old <eski-setup.exe> --new release/CodePartner-Setup-0.2.0.exe
+//   npm run isolated -- node tests/e2e/upgrade.e2e.mts --old <eski-setup.exe> [--new release/CodePartner-Setup-<sürüm>.exe]
+// Beklenen yeni sürüm package.json'dan, beklenen şema sürümü migration sayısından alınır; eski sürüm herhangi biri olabilir.
 // Akış: eski sürüm sessiz kurulur → eski sürümde gerçek veri oluşturulur (proje, oturum, sohbet, ayarlar, şifreli
 // anahtar, hafıza) → yeni sürüm aynı klasöre sessiz kurulur → ilk açılış: SQLite migration, eski ayarların ve verilerin
 // korunması, sağlayıcı bağlantısı, Ajan Yönetim Merkezi, Model Performansı, önbellek ayarları, Claude Agent yapılandırması
@@ -7,12 +8,13 @@
 // (CODEPARTNER_USER_DATA); gerçek %APPDATA%\CodePartner kullanılmaz. Geliştirme ortamından bağımsızdır.
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright'
 import { spawnSync, execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { startMockServer } from '../mock-llm-server.mts'
+import { MIGRATIONS } from '../../src/main/persistence/migrations.ts'
 
 const root = path.resolve(import.meta.dirname, '../..')
 const arg = (n: string): string | undefined => {
@@ -20,7 +22,11 @@ const arg = (n: string): string | undefined => {
   return i >= 0 ? process.argv[i + 1] : undefined
 }
 const OLD = path.resolve(arg('old') ?? '')
-const NEW = path.resolve(arg('new') ?? path.join(root, 'release', 'CodePartner-Setup-0.2.0.exe'))
+const NEW_VERSION = (JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as { version: string }).version
+const NEW = path.resolve(arg('new') ?? path.join(root, 'release', `CodePartner-Setup-${NEW_VERSION}.exe`))
+const SCHEMA = MIGRATIONS.length
+let oldVersion = ''
+let oldSchema = 0
 if (!existsSync(OLD) || !existsSync(NEW)) {
   console.error(`Installer bulunamadı: --old ${OLD} / --new ${NEW}`)
   process.exit(2)
@@ -101,7 +107,8 @@ try {
     const r = await launch()
     app = r.app
     const info = await inv<{ version: string }>(r.page, 'app:info')
-    assert.equal(info.version, '0.1.0')
+    oldVersion = info.version
+    assert.notEqual(oldVersion, NEW_VERSION, 'eski ve yeni installer aynı sürüm')
   })
 
   await step('Eski sürümde gerçek veri: ayarlar, şifreli anahtar, proje, oturum, sohbet, hafıza', async () => {
@@ -124,19 +131,21 @@ try {
     await inv(page, 'memory:add', { projectId: project.id, kind: 'fact', content: 'Eski sürümde eklenen hafıza kaydı' })
     await app!.close()
     app = null
-    assert.equal(dbVersion(), 5, 'eski sürüm şema sürümü 5 olmalı')
+    oldSchema = dbVersion()
+    assert.ok(oldSchema > 0 && oldSchema < SCHEMA, `eski şema ${oldSchema}, yeni ${SCHEMA}`)
   })
 
   await step('Yeni sürüm aynı klasöre sessiz kurulur (yükseltme)', async () => {
     install(NEW)
   })
 
-  await step('İlk açılış: sürüm 0.2.0, SQLite migration 5 → 9, eski ayarlar ve veriler korunur', async () => {
+  await step('İlk açılış: yeni sürüm, SQLite migration eski → güncel, eski ayarlar ve veriler korunur', async () => {
     const r = await launch()
     app = r.app
     const page = r.page
     const info = await inv<{ version: string }>(page, 'app:info')
-    assert.equal(info.version, '0.2.0')
+    assert.equal(info.version, NEW_VERSION)
+    console.log(`    ${oldVersion} (şema ${oldSchema}) → ${info.version} (şema ${SCHEMA})`)
     const st = await inv<{ ui: { fontSize: number }; permissions: { defaultMode: string }; providers: { ollama: { baseUrl: string } }; caching: { mode: string }; claudeAgent: { authMode: string } }>(page, 'settings:get')
     assert.equal(st.ui.fontSize, 16)
     assert.equal(st.permissions.defaultMode, 'auto')
@@ -195,9 +204,16 @@ try {
   await step('Kapatıp yeniden açma: veriler ve ajan kayıtları korunur', async () => {
     await app!.close()
     app = null
-    assert.equal(dbVersion(), 9, 'migration sonrası şema sürümü 9 olmalı')
+    assert.equal(dbVersion(), SCHEMA, `migration sonrası şema sürümü ${SCHEMA} olmalı`)
     const r = await launch()
     app = r.app
+    // 0.2.1: eski sürümde oluşturulan oturum dallandırılır, sabitlenir ve arşivlenir (migration 10 alanları)
+    const fork = await inv<{ session: { id: string; forkedFromSessionId: string | null }; copied: number }>(r.page, 'sessions:fork', { id: sessionId })
+    assert.equal(fork.session.forkedFromSessionId, sessionId)
+    assert.ok(fork.copied >= 4, `kopyalanan mesaj ${fork.copied}`)
+    assert.ok((await inv<{ pinnedAt: number | null }>(r.page, 'sessions:setPinned', { id: fork.session.id, pinned: true })).pinnedAt)
+    assert.ok((await inv<{ archivedAt: number | null }>(r.page, 'sessions:setArchived', { id: fork.session.id, archived: true })).archivedAt)
+    await inv(r.page, 'sessions:delete', { id: fork.session.id })
     const agents = await inv<unknown[]>(r.page, 'agents:list', { filters: { sessionId } })
     assert.ok(agents.length >= 1)
     const msgs = await inv<Array<{ content: string }>>(r.page, 'messages:list', { sessionId })

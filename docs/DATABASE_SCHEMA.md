@@ -197,3 +197,13 @@ CREATE TABLE command_log (id TEXT PRIMARY KEY, agent_id TEXT, session_id TEXT RE
   exit_code INTEGER, timed_out INTEGER, cancelled INTEGER, output TEXT, started_at INTEGER, finished_at INTEGER);
 -- usage_records yeniden kurulur (veri korunur): cost_source CHECK'ine 'subscription' eklenir
 ```
+
+## Migration 10 (0.2.1 — oturum dallandırma, sabitleme, arşiv)
+```sql
+ALTER TABLE sessions ADD COLUMN forked_from_session_id TEXT;  -- dalın kaynağı (FK yok: kaynak silinince dal kalır)
+ALTER TABLE sessions ADD COLUMN forked_from_message_id TEXT;  -- dallandırılan mesaj (NULL → oturumun tamamı)
+ALTER TABLE sessions ADD COLUMN pinned_at INTEGER;            -- sabitlenme zamanı (NULL → sabit değil)
+ALTER TABLE sessions ADD COLUMN archived_at INTEGER;          -- arşivlenme zamanı (arşivlenince pinned_at temizlenir)
+CREATE INDEX idx_sessions_forked ON sessions(forked_from_session_id);
+```
+Dallandırma mesajları (meta dahil, özet `upTo` yeni kimliğe eşlenerek) kopyalar; `usage_records`, `agents`, checkpoint ve `file_changes` kopyalanmaz. Claude abonelik kotası (`claude.rateLimit`) `app_settings` içinde JSON olarak saklanır (token içermez).

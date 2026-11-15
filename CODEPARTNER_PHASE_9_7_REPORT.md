@@ -157,8 +157,8 @@ Not: Sessiz kurulum, kurulum boyunca kullanıcının masaüstüne ve Başlat men
 | Kontrol | Sonuç |
 |---|---|
 | `npm run typecheck` | PASS |
-| Birim/entegrasyon (`npm run isolated -- npx vitest run`) | PASS — 19 dosya, 244/244 (önceki 227 + 17 yeni) |
-| E2E geliştirme yapısı (`tests/e2e/smoke.e2e.mts`) | PASS — 31/31 (önceki 29 + 9.7 güvenlik adımı + hesap kullanımı adımı) |
+| Birim/entegrasyon (`npm run isolated -- npx vitest run`) | PASS — 21 dosya, 257/257 (önceki 227 + 30 yeni; 0.2.1 dahil) |
+| E2E geliştirme yapısı (`tests/e2e/smoke.e2e.mts`) | PASS — 32/32 (önceki 29 + 9.7 güvenlik + hesap kullanımı + 0.2.1 dallandırma adımları) |
 | Yükseltme/kurulum E2E | PASS — 9/9 |
 
 ## 9. Hesap kullanımı paneli (9.7 eki)
@@ -175,6 +175,17 @@ Ajan Yönetim Merkezi → Kullanım ve maliyet → "Hesap kullanımı".
 | Kota çubuklarının dolu hali (görsel) | NOT TESTED görsel olarak; E2E'de kota gözlenmemiş hal doğrulandı |
 
 Not: Claude kotası Claude'un tüm kullanımını kapsar (sohbet, Claude Code, diğer cihazlar) ve yalnızca CodePartner abonelikle görev çalıştırdığında güncellenir; panel son gözlem zamanını gösterir.
+
+## 10. 0.2.1 ekleri ve installer
+| Madde | Sonuç |
+|---|---|
+| Oturum dallandırma (tamamı / yanıttan; araç sonuçları, özet eşlemesi, kayıtlar kopyalanmaz, bypass devredilmez) | PASS (birim 9 test + E2E adımı) |
+| Sabitleme ve arşiv | PASS (birim + E2E) |
+| Dile duyarlı token tahmini: Türkçe önekte ≈2890 (gerçek ≈3000; eski karakter/4 ≈1503) | PASS (birim; ayar tek gerçek ölçüme dayanır, ±%20 sapma beklenir) |
+| `release/CodePartner-Setup-0.2.1.exe` (imzasız, ≈122 MB) | Üretildi |
+| Yükseltme 0.1.0 → 0.2.1 (migration 5 → 10) | PASS — 9/9 |
+| Yükseltme 0.2.0 → 0.2.1 (migration 9 → 10), eski oturum dallandırılır/sabitlenir/arşivlenir | PASS — 9/9 |
+| Kurulu 0.2.1 exe üzerinde tam E2E (`CP_E2E_EXE`; değişkenin geçtiği olmayan yolla ayrıca doğrulandı) | PASS — 32/32; ardından sessiz kaldırma: exe, kayıt girdisi, kısayollar temizlendi |
 
 ## Kullanıcıdan beklenenler
 - **OpenRouter ve prompt önbelleği:** tamamlandı, tüm maddeler PASS (gerçek). Kullanıcıdan beklenen bir şey yok.
