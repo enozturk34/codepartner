@@ -2,7 +2,7 @@
 // Kurallar: API anahtarları YALNIZCA ortam değişkeninden okunur; hiçbir dosyaya, loga veya sonuç JSON'una yazılmaz
 // (sonuç dosyası yazılmadan önce anahtar geçip geçmediği denetlenir). Her ücretli istekten önce en kötü durum maliyeti
 // tahmin edilir; toplam önceden belirlenen bütçeyi aşacaksa istek gönderilmez.
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 export type Verdict = 'PASS' | 'FAIL' | 'NOT TESTED' | 'BLOCKED'
@@ -36,8 +36,18 @@ export class LiveReport {
   }
 
   write(): string {
-    const out = path.resolve(import.meta.dirname, 'results', `${this.suite}.json`)
+    let out = path.resolve(import.meta.dirname, 'results', `${this.suite}.json`)
     mkdirSync(path.dirname(out), { recursive: true })
+    // Anahtarsız (yalnızca NOT TESTED) bir çalıştırma, daha önceki gerçek sonuçların üzerine yazmaz
+    const onlyNotTested = this.checks.length > 0 && this.checks.every((c) => c.verdict === 'NOT TESTED')
+    if (onlyNotTested && existsSync(out)) {
+      try {
+        const prev = JSON.parse(readFileSync(out, 'utf8')) as { checks?: CheckResult[] }
+        if (prev.checks?.some((c) => c.verdict !== 'NOT TESTED')) out = out.replace(/\.json$/, '.not-tested.json')
+      } catch {
+        /* bozuk dosya: üzerine yazılabilir */
+      }
+    }
     const json = JSON.stringify({ suite: this.suite, at: new Date().toISOString(), meta: this.meta, checks: this.checks }, null, 2)
     for (const k of this.secrets) if (k && json.includes(k)) throw new Error('Sonuç dosyasında API anahtarı bulundu; yazılmadı')
     writeFileSync(out, json)
@@ -82,4 +92,29 @@ export function stablePrefix(approxTokens: number): string {
     lines.push(`Madde ${i}: Proje kuralı ${i} — dosya adları küçük harfle yazılır, fonksiyonlar en fazla ${20 + (i % 30)} satırdır, testler tests/ altındadır ve her modül kendi README bölümüne sahiptir.`)
   }
   return lines.join('\n')
+}
+
+/**
+ * OpenRouter `/generation` metadatası. Kayıt yanıttan kısa süre sonra oluşur; birkaç kez denenir.
+ * Alınamazsa son HTTP durumu ve gövdenin başı döner (hata gizlenmez).
+ */
+export async function fetchGeneration(base: string, key: string, id: string, headers: Record<string, string>): Promise<{ data: Record<string, unknown> | null; lastStatus: number | null; lastBody: string; attempts: number }> {
+  let lastStatus: number | null = null
+  let lastBody = ''
+  for (let i = 0; i < 8; i++) {
+    await new Promise((r) => setTimeout(r, 1000 * (i + 1)))
+    try {
+      const res = await fetch(`${base}/generation?id=${encodeURIComponent(id)}`, { headers: { ...headers, Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) })
+      lastStatus = res.status
+      const text = await res.text()
+      lastBody = text.slice(0, 200).split(key).join('***')
+      if (res.ok) {
+        const data = (JSON.parse(text) as { data?: Record<string, unknown> }).data ?? null
+        if (data) return { data, lastStatus, lastBody: '', attempts: i + 1 }
+      }
+    } catch (err) {
+      lastBody = (err instanceof Error ? err.message : String(err)).split(key).join('***')
+    }
+  }
+  return { data: null, lastStatus, lastBody, attempts: 8 }
 }

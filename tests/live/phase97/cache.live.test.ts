@@ -8,7 +8,7 @@ import { streamChat } from '../../../src/main/providers/openai-compatible'
 import { OPENROUTER_HEADERS, fetchOpenRouterCatalog } from '../../../src/main/providers/openrouter'
 import { planCache, minCacheTokens, cacheFamily } from '../../../src/main/providers/prompt-cache'
 import type { ProviderUsage } from '../../../src/main/usage/usage-engine'
-import { LiveReport, SpendGuard, env, num, stablePrefix } from './common'
+import { LiveReport, SpendGuard, env, num, stablePrefix, fetchGeneration } from './common'
 import type { ModelInfo } from '../../../src/shared/types'
 
 const KEY = env('OPENROUTER_API_KEY')
@@ -24,13 +24,11 @@ interface Shot {
   startedAt: number
 }
 
+const metaErrors: string[] = []
 async function generationMeta(id: string): Promise<Record<string, unknown> | null> {
-  for (let i = 0; i < 6; i++) {
-    await new Promise((r) => setTimeout(r, 1500 * (i + 1)))
-    const res = await fetch(`${BASE}/generation?id=${encodeURIComponent(id)}`, { headers: { ...OPENROUTER_HEADERS, Authorization: `Bearer ${KEY}` } })
-    if (res.ok) return ((await res.json()) as { data?: Record<string, unknown> }).data ?? null
-  }
-  return null
+  const g = await fetchGeneration(BASE, KEY!, id, OPENROUTER_HEADERS)
+  if (!g.data) metaErrors.push(`${id}: ${g.attempts} deneme, son HTTP ${g.lastStatus ?? 'yanıt yok'} — ${g.lastBody}`)
+  return g.data
 }
 
 describe.skipIf(!ready)('Gerçek prompt önbelleği (OpenRouter)', () => {
@@ -92,6 +90,7 @@ describe.skipIf(!ready)('Gerçek prompt önbelleği (OpenRouter)', () => {
       verdict: write1 ? 'PASS' : family === 'implicit' ? 'NOT TESTED' : 'FAIL',
       detail: write1 ? `${a.usage!.cacheWriteTokens} token yazıldı` : family === 'implicit' ? 'Bu sağlayıcı ailesi yazmayı ayrıca bildirmiyor (otomatik önbellek; yazma ücretsiz/örtük)' : 'cache_write_tokens bildirilmedi veya 0'
     })
+    report.add({ id: 'metadata', title: 'Sağlayıcı metadatası (/generation: sağlayıcı adı, cache_discount)', verdict: metaErrors.length ? 'FAIL' : 'PASS', detail: metaErrors.length ? metaErrors.join(' | ') : `sağlayıcı ${a.meta?.provider_name} → ${b.meta?.provider_name}, cache_discount ${b.meta?.cache_discount ?? 'yok'}` })
     // Hit olmadıysa neden
     let reason = ''
     if (!read2) {

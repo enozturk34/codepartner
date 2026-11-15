@@ -9,7 +9,7 @@ import { OPENROUTER_HEADERS, fetchOpenRouterCatalog } from '../../../src/main/pr
 import { openDatabase } from '../../../src/main/persistence/db'
 import { createRepos } from '../../../src/main/persistence/repositories'
 import { UsageEngine, type ProviderUsage } from '../../../src/main/usage/usage-engine'
-import { LiveReport, SpendGuard, env, num } from './common'
+import { LiveReport, SpendGuard, env, num, fetchGeneration } from './common'
 import type { ModelInfo } from '../../../src/shared/types'
 
 const KEY = env('OPENROUTER_API_KEY')
@@ -105,20 +105,18 @@ describe.skipIf(!ready)('OpenRouter gerçek API', () => {
       report.add({ id: 'metadata', title: 'Sağlayıcı metadatası (/generation)', verdict: 'FAIL', detail: 'generation id alınamadı' })
       return
     }
-    let data: Record<string, unknown> | null = null
-    for (let i = 0; i < 6 && !data; i++) {
-      await new Promise((r) => setTimeout(r, 1500 * (i + 1)))
-      const res = await fetch(`${BASE}/generation?id=${encodeURIComponent(generationId)}`, { headers: { ...OPENROUTER_HEADERS, Authorization: `Bearer ${KEY}` } })
-      if (res.ok) data = ((await res.json()) as { data?: Record<string, unknown> }).data ?? null
-    }
+    const g = await fetchGeneration(BASE, KEY!, generationId, OPENROUTER_HEADERS)
+    const data = g.data
     report.add({
       id: 'metadata',
       title: 'Sağlayıcı metadatası (/generation: provider, model, native token, maliyet)',
       verdict: data && data.provider_name ? 'PASS' : 'FAIL',
-      detail: data ? `provider=${data.provider_name}, model=${data.model}, native_prompt=${data.native_tokens_prompt}, native_completion=${data.native_tokens_completion}, total_cost=${data.total_cost}` : 'metadata alınamadı',
+      detail: data
+        ? `provider=${data.provider_name}, model=${data.model}, native_prompt=${data.native_tokens_prompt}, native_completion=${data.native_tokens_completion}, total_cost=${data.total_cost} (${g.attempts}. denemede)`
+        : `metadata alınamadı: ${g.attempts} deneme, son HTTP ${g.lastStatus ?? 'yanıt yok'} — ${g.lastBody}`,
       data: data ? { provider_name: data.provider_name, model: data.model, total_cost: data.total_cost, native_tokens_prompt: data.native_tokens_prompt, native_tokens_completion: data.native_tokens_completion } : undefined
     })
-  })
+  }, 120_000)
 
   it('hata durumları: geçersiz model ve geçersiz anahtar (ücretsiz), anahtar mesajda yok', async () => {
     let badModel = ''

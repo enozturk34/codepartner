@@ -56,17 +56,37 @@ Not: API anahtarı modunda `--bare` (resmi, belgelenmiş bayrak) kullanılır; b
 ## 3. OpenRouter gerçek API testi
 Düzenek: `npm run test:real -- openrouter --model <düşük maliyetli model> --max-usd 0.02` (anahtar: `OPENROUTER_API_KEY` ortam değişkeni). Kapsam: gerçek HTTP, gerçek streaming, tool calling, input/output token, gerçek maliyet (`usage.cost`), sağlayıcı metadatası (`/generation`), hata durumları (geçersiz model, geçersiz anahtar), kullanım kaydı, anahtarın loglara/sonuç dosyasına yazılmaması. Her istekten önce en kötü durum maliyeti bütçeyle denetlenir.
 
-| Madde | Sonuç |
-|---|---|
-| Tüm gerçek OpenRouter maddeleri | **NOT TESTED** — `OPENROUTER_API_KEY` ve model seçimi bekleniyor |
-| Düzeneğin anahtarsız çalışması (NOT TESTED raporu, anahtar yok kontrolü) | PASS |
+Kullanıcı tarafından 2026-11-15 17:01'de `meta-llama/llama-3.1-8b-instruct` ile çalıştırıldı (bütçe $0.02, harcanan **$0.000015**).
+
+| Madde | Sonuç | Kanıt (gerçek yanıt) |
+|---|---|---|
+| Gerçek HTTP (/models kataloğu ve fiyat) | **PASS (gerçek)** | 467 model; giriş $0.02/M, çıkış $0.04/M |
+| Gerçek streaming | **PASS (gerçek)** | 15 metin parçası |
+| Input/output token | **PASS (gerçek)** | giriş 31, çıkış 29, toplam 60 |
+| Gerçek maliyet (`usage.cost`) | **PASS (gerçek)** | $0.00000178, generation id döndü |
+| Kullanım kaydı (CodePartner UsageEngine) | **PASS (gerçek)** | kaynak provider/provider, fiyat anlık görüntüsü kaydedildi |
+| Tool calling | **PASS (gerçek)** | `get_weather({"city":"İstanbul"})` |
+| Hata durumları ve anahtarın sızmaması | **PASS (gerçek)** | geçersiz model → HTTP 400 "not a valid model ID"; geçersiz anahtar → HTTP 401 "User not found"; mesajlarda anahtar yok |
+| Sağlayıcı metadatası (`/generation`) | **FAIL** | Alınamadı: bekleme döngüsü test süre sınırını aştı ve sonuç rapora yazılmadı. Düzeltildi (120 sn, son HTTP durumu kaydedilir); yeniden çalıştırma bekleniyor |
+
+İlk denemede (16:58) penceredeki ortam değişkeni anahtar biçiminde olmadığı için istekler 401 ile reddedildi (ücret yok). Çalıştırıcı artık bozuk biçimli değeri, gösterilmeden tanılıyor; temizlenebiliyorsa temizliyor, değilse anahtarı gizli olarak yeniden soruyor. O denemede "geçersiz model" testi de kimlik hatası (401) yüzünden yanlışlıkla PASS sayılmıştı; artık 400/404 bekleniyor.
+
+Not: Bu iki çalıştırmanın sonuç dosyaları, anahtarsız bir kuru çalıştırmayla yanlışlıkla üzerine yazıldı ve aynı oturumda ekrana yazdırılan sonuçlardan yeniden kuruldu (dosyada `reconstructed` alanıyla işaretli). Anahtarsız çalıştırmalar artık gerçek sonuçların üzerine yazmıyor.
 
 ## 4. Prompt caching gerçek testi
 Düzenek: `npm run test:real -- cache --model <model> --max-usd 0.03`. Aynı model/sağlayıcı, sabit önek, aynı `session_id` ile iki ardışık istek; 1. istekte cache write, 2. istekte cache read sağlayıcı yanıtından okunur (cached tokens, cache write tokens, normal input, output, maliyetler, `cache_discount`). Cache hit yoksa neden belirlenir (minimum token, TTL, değişen önek, sağlayıcı değişimi, model desteği, eksik yanıt alanı). Gerçek isabet kanıtlanmadan tasarruf hesaplanmaz.
 
-| Madde | Sonuç |
-|---|---|
-| Gerçek cache write / read / tasarruf | **NOT TESTED** — anahtar bekleniyor |
+Kullanıcı tarafından 2026-11-15 17:03'te `anthropic/claude-haiku-5.5` ile çalıştırıldı (CodePartner planı: Anthropic otomatik önbellek, TTL 5 dk, sabit `session_id`; bütçe $0.02, harcanan **$0.000439**).
+
+| Madde | Sonuç | Kanıt (sağlayıcı yanıtı) |
+|---|---|---|
+| 1. istekte cache write | **PASS (gerçek)** | giriş 3032, `cache_write_tokens` 3028, okuma 0, çıkış 30, maliyet $0.0003939 |
+| 2. istekte gerçek cache read (cache hit) | **PASS (gerçek)** | giriş 3032, `cached_tokens` 3028, yazma 0, çıkış 29, maliyet $0.00004518 |
+| Normal / okuma / yazma maliyeti | **PASS (gerçek)** | okuma $0.000030 (3028 × $0.01/M), yazma $0.000378 (3028 × $0.125/M) |
+| Gerçek tasarruf | **PASS (gerçek)** | 2. istek: sağlayıcının bildirdiği maliyet önbelleksiz eşdeğerine göre ≈7 kat düşük; katalog fiyatıyla okuma tasarrufu $0.000273, 1. istekteki yazma primi $0.000076 → iki istekte net ≈$0.000197 |
+| Sağlayıcı metadatası (`/generation`: sağlayıcı adı, `cache_discount`) | **FAIL** | Alınamadı; o sürüm HTTP durumunu kaydetmiyordu. Düzeltildi, yeniden çalıştırma bekleniyor. Bu nedenle sağlayıcı değişimi denetlenemedi (yine de 2. istekte isabet oluştu) |
+
+Gözlem: CodePartner'ın önek tahmini (karakter/4 ≈ 1503 token) Türkçe metinde gerçek tokenlaşmanın (≈3032) yarısı çıktı. Eşik kararında tahmin düşük kaldığı için risk yalnızca önbellek parametresinin gereksiz yere gönderilmemesi yönünde; ileride tokenizer tabanlı sayım düşünülebilir.
 | İstek gövdesinde yalnızca belgelenmiş alanlar, desteksiz modelde `cache_control` yok, sabit `session_id` | PASS (mock, gerçek HTTP gövdesi; E2E'de sahte OpenRouter'a giden gerçek istek) |
 | Önbellek eşiği (minCacheTokens) doküman değerleriyle | PASS (düzeltildi: Haiku 5.5/Opus 5.5/Sonnet 5.5 → 512; önceki kod Haiku için 4096 kullanıyordu) |
 
@@ -119,13 +139,15 @@ Not: Sessiz kurulum, kurulum boyunca kullanıcının masaüstüne ve Başlat men
 | Yükseltme/kurulum E2E | PASS — 9/9 |
 
 ## Kullanıcıdan beklenenler
-Gerçek sağlayıcı testleri ücretli istek gerektirir ve anahtarlarınız sohbete yazılmamalıdır. Kendi terminalinizde:
-```powershell
-$env:OPENROUTER_API_KEY = "<anahtar>"
-npm run test:real -- openrouter --model <düşük maliyetli model id> --max-usd 0.02
-npm run test:real -- cache --model <önbellek destekli model id> --max-usd 0.03
-$env:ANTHROPIC_API_KEY = "<anahtar>"
-npm run test:real -- anthropic --model claude-haiku-5-5 --max-usd 0.05
-npm run test:real -- claude --max-usd 0.10
-```
-Sonuçlar `tests/live/phase97/results/*.json` dosyalarına yazılır (anahtar içermez); bu rapor o sonuçlarla güncellenecektir. Abonelik yolu için önce `claude auth login` ile kendi aboneliğinize giriş yapmanız ve Ayarlar → Claude Agent'taki beyanları vermeniz gerekir; ticari dağıtım koşulu sizin kararınızdır.
+- **OpenRouter:** gerçek testler tamamlandı; yalnızca sağlayıcı metadatası (`/generation`) için düzeltilmiş testin yeniden çalıştırılması bekleniyor (maliyet ≈ $0.00002):
+  ```powershell
+  npm run test:real -- openrouter --model meta-llama/llama-3.1-8b-instruct --max-usd 0.02
+  ```
+- **Anthropic API ve gerçek Claude Code:** Anthropic API anahtarı bekleniyor. Anahtar sorulduğunda gizli olarak yapıştırılabilir (kaydedilmez):
+  ```powershell
+  npm run test:real -- anthropic --model claude-haiku-5-5 --max-usd 0.05
+  npm run test:real -- claude --max-usd 0.10
+  ```
+- **Abonelik yolu:** önce `claude auth login` ile kendi aboneliğinizle giriş ve Ayarlar → Claude Agent'taki beyanlar gerekir; ticari dağıtım koşulu sizin kararınızdır.
+
+Sonuçlar `tests/live/phase97/results/*.json` dosyalarına yazılır (anahtar içermez).
