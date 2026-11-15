@@ -1,4 +1,4 @@
-// Birleşik maliyet panosu (Aşama 9.6): gerçek/hesaplanan/tahmini API maliyeti, Claude aboneliği (devre dışı),
+// Birleşik maliyet panosu (Aşama 9.6): gerçek/hesaplanan/tahmini API maliyeti, Claude aboneliği (9.7: ayara göre),
 // yerel model kullanımı, token dökümü, önbellek tasarrufu (gerçek/tahmini ayrı), yanıt önbelleği, en ekonomik model
 // ve görev türüne göre en başarılı model. Tüm sayılar kullanım kayıtlarından tek geçişte hesaplanır (çift sayım yok).
 import { useEffect, useState } from 'react'
@@ -46,7 +46,12 @@ export function UnifiedCost() {
           value={formatCost(c.totalUsd)}
           sub={`sağlayıcı bildirimi ${formatCost(c.providerReportedUsd)} · fiyat tablosu ${formatCost(c.pricingUsd)} · tahmini ${formatCost(c.estimatedUsd)}${c.unknownCalls ? ` · ${c.unknownCalls} çağrı bilinmiyor` : ''}`}
         />
-        <Tile testId="uc-subscription" label="Claude aboneliği" value="Kullanılmıyor" sub="Abonelik modu devre dışı; Claude görevleri API anahtarıyla" />
+        <Tile
+          testId="uc-subscription"
+          label="Claude aboneliği"
+          value={r.subscription.enabled ? `${r.subscription.calls} çalıştırma` : r.subscription.calls ? `Kapalı · ${r.subscription.calls} çalıştırma` : 'Kapalı'}
+          sub={r.subscription.enabled ? 'Abonelik kotasından; API maliyeti $0 (kota: Hesap kullanımı)' : 'Claude görevleri API anahtarıyla'}
+        />
         <Tile testId="uc-claude" label="Claude Agent (API)" value={`${r.claudeAgent.calls} çalıştırma`} sub={`CLI tahmini ${formatCost(r.claudeAgent.estimatedUsd)}`} />
         <Tile testId="uc-local" label="Yerel model kullanımı" value={`${r.local.calls} çağrı`} sub={`${formatTokens(r.local.inputTokens + r.local.outputTokens)} token · API $0 (donanım/enerji hariç)${r.local.unknownUsageCalls ? ` · ${r.local.unknownUsageCalls} çağrıda token bildirilmedi` : ''}`} />
         <Tile

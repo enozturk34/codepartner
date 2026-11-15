@@ -18,6 +18,7 @@ import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
+import type { ClaudeRateLimit, ClaudeRateWindow } from '@shared/types'
 
 export const CLAUDE_INSTALL_URL = 'https://code.claude.com/docs/en/setup'
 export const SUBSCRIPTION_DISABLED_REASON =
@@ -261,6 +262,7 @@ export type ClaudeEvent =
   | { type: 'tool_result'; toolUseId: string; isError: boolean; content: string }
   | { type: 'retry'; attempt: number; error: string | null }
   | { type: 'permission_denied'; tool: string | null }
+  | ({ type: 'rate_limit' } & Omit<ClaudeRateLimit, 'observedAt'>)
   | {
       type: 'result'
       subtype: string
@@ -277,6 +279,40 @@ export type ClaudeEvent =
 const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 
 /** Tek bir stream-json satırını olaylara çevirir (bilinmeyen tipler yok sayılır) */
+/** Saniye cinsinden unix zamanını ms'ye çevirir (CLI `resetsAt` değerleri saniyedir) */
+const secToMs = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? (v < 1e12 ? v * 1000 : v) : null)
+const frac = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
+
+/**
+ * Claude Code'un `rate_limit_event` mesajındaki `rate_limit_info` (abonelik kotası; CLI'ın kendi çıktısı, token
+ * içermez). `unifiedWindows` CLI şemasında @internal işaretli olduğundan varsa kullanılır, yoksa yalnızca üst düzey
+ * alanlar (o an sınırlayan pencere) alınır. API anahtarı oturumlarında pencereler gelmez.
+ */
+export function parseRateLimitInfo(raw: unknown): Omit<ClaudeRateLimit, 'observedAt'> | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const status = r.status === 'allowed' || r.status === 'allowed_warning' || r.status === 'rejected' ? r.status : null
+  if (!status) return null
+  const win = (w: unknown): ClaudeRateWindow | null => {
+    if (!w || typeof w !== 'object') return null
+    const o = w as Record<string, unknown>
+    const utilization = frac(o.utilization)
+    return utilization === null ? null : { utilization, resetsAt: secToMs(o.resetsAt) }
+  }
+  const uw = (r.unifiedWindows ?? {}) as Record<string, unknown>
+  const type = typeof r.rateLimitType === 'string' ? r.rateLimitType : null
+  const top = frac(r.utilization)
+  const topWin: ClaudeRateWindow | null = top === null ? null : { utilization: top, resetsAt: secToMs(r.resetsAt) }
+  return {
+    status,
+    rateLimitType: type,
+    utilization: top,
+    resetsAt: secToMs(r.resetsAt),
+    fiveHour: win(uw.five_hour) ?? (type === 'five_hour' ? topWin : null),
+    sevenDay: win(uw.seven_day) ?? (type === 'seven_day' ? topWin : null)
+  }
+}
+
 export function parseClaudeLine(line: string): ClaudeEvent[] {
   let j: Record<string, unknown>
   try {
@@ -290,6 +326,10 @@ export function parseClaudeLine(line: string): ClaudeEvent[] {
     if (j.subtype === 'api_retry') return [{ type: 'retry', attempt: n(j.attempt), error: (j.error as string) ?? null }]
     if (j.subtype === 'permission_denied') return [{ type: 'permission_denied', tool: (j.tool_name as string) ?? null }]
     return []
+  }
+  if (type === 'rate_limit_event') {
+    const rl = parseRateLimitInfo(j.rate_limit_info)
+    return rl ? [{ type: 'rate_limit', ...rl }] : []
   }
   if (type === 'stream_event') {
     const ev = j.event as { delta?: { type?: string; text?: string } } | undefined

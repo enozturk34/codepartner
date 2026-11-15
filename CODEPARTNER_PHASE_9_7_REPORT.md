@@ -157,9 +157,24 @@ Not: Sessiz kurulum, kurulum boyunca kullanıcının masaüstüne ve Başlat men
 | Kontrol | Sonuç |
 |---|---|
 | `npm run typecheck` | PASS |
-| Birim/entegrasyon (`npm run isolated -- npx vitest run`) | PASS — 18 dosya, 236/236 (önceki 227 + 9 yeni) |
-| E2E geliştirme yapısı (`tests/e2e/smoke.e2e.mts`) | PASS — 30/30 (önceki 29 + 9.7 güvenlik adımı) |
+| Birim/entegrasyon (`npm run isolated -- npx vitest run`) | PASS — 19 dosya, 244/244 (önceki 227 + 17 yeni) |
+| E2E geliştirme yapısı (`tests/e2e/smoke.e2e.mts`) | PASS — 31/31 (önceki 29 + 9.7 güvenlik adımı + hesap kullanımı adımı) |
 | Yükseltme/kurulum E2E | PASS — 9/9 |
+
+## 9. Hesap kullanımı paneli (9.7 eki)
+Ajan Yönetim Merkezi → Kullanım ve maliyet → "Hesap kullanımı".
+
+| Madde | Sonuç |
+|---|---|
+| OpenRouter `GET /key`: bugün (UTC), bu hafta, bu ay, toplam, anahtar limiti/kalan, ücretsiz model sayacı; anahtar arayüzde/hata mesajında yok | PASS (mock HTTP, birim + E2E) |
+| OpenRouter hesap bakiyesi | Gösterilmez: `/credits` yönetim anahtarı gerektiriyor (resmi doküman); bağlantı verilir |
+| Claude kotası: CLI'ın `rate_limit_event` mesajı (durum, 5 saatlik ve haftalık oran, sıfırlanma) ayrıştırılır ve saklanır; süresi geçen pencere gösterilmez | PASS (birim; olay şeması kurulu CLI 2.1.291'in kendi şemasından alındı) |
+| Gerçek CLI'ın bu olayı abonelik görevinde yaydığı | **NOT TESTED** — panel eklendikten sonra abonelikle gerçek görev çalıştırılmadı; ilk gerçek görevde doğrulanacak |
+| CodePartner'ın abonelikten payı (son 5 saat/7 gün/toplam; yalnızca `claude-subscription` kayıtları) | PASS (birim, sahte CLI ile entegrasyon) |
+| Birleşik panodaki abonelik kutusu ayara göre | PASS (E2E: kapalıyken "Kapalı · API anahtarıyla") |
+| Kota çubuklarının dolu hali (görsel) | NOT TESTED görsel olarak; E2E'de kota gözlenmemiş hal doğrulandı |
+
+Not: Claude kotası Claude'un tüm kullanımını kapsar (sohbet, Claude Code, diğer cihazlar) ve yalnızca CodePartner abonelikle görev çalıştırdığında güncellenir; panel son gözlem zamanını gösterir.
 
 ## Kullanıcıdan beklenenler
 - **OpenRouter ve prompt önbelleği:** tamamlandı, tüm maddeler PASS (gerçek). Kullanıcıdan beklenen bir şey yok.

@@ -474,6 +474,63 @@ export interface ModelRefLite {
 }
 
 // ---------- Birleşik maliyet panosu (Aşama 9.6) ----------
+/** Claude abonelik kotası penceresi (CLI `rate_limit_event`): kullanım oranı 0–1, sıfırlanma zamanı (ms) */
+export interface ClaudeRateWindow {
+  utilization: number
+  resetsAt: number | null
+}
+
+/** Claude Code'un son bildirdiği abonelik kotası durumu (CodePartner'ın çalıştırdığı görevlerden gözlenir) */
+export interface ClaudeRateLimit {
+  status: 'allowed' | 'allowed_warning' | 'rejected'
+  /** O an sınırlayan pencere (five_hour, seven_day, …) */
+  rateLimitType: string | null
+  utilization: number | null
+  resetsAt: number | null
+  fiveHour: ClaudeRateWindow | null
+  sevenDay: ClaudeRateWindow | null
+  observedAt: number
+}
+
+export interface UsageWindowTotals {
+  runs: number
+  inputTokens: number
+  outputTokens: number
+  cachedTokens: number
+  cacheWriteTokens: number
+}
+
+/** OpenRouter `GET /key` (normal API anahtarıyla erişilebilen hesap/anahtar kullanımı; USD kredi) */
+export interface OpenRouterAccount {
+  label: string | null
+  usage: number | null
+  usageDaily: number | null
+  usageWeekly: number | null
+  usageMonthly: number | null
+  limit: number | null
+  limitRemaining: number | null
+  limitReset: string | null
+  isFreeTier: boolean | null
+  freeModelDaily: { used: number; limit: number; remaining: number } | null
+  fetchedAt: number
+}
+
+export interface AccountUsageReport {
+  openrouter: { status: 'ok'; account: OpenRouterAccount } | { status: 'no_key' } | { status: 'error'; error: string }
+  claude: {
+    authMode: 'api_key' | 'subscription'
+    cliInstalled: boolean
+    loggedIn: boolean
+    authMethod: string | null
+    /** Son gözlenen kota (yoksa null: henüz abonelikle görev çalışmadı) */
+    rateLimit: ClaudeRateLimit | null
+    /** CodePartner'ın abonelik üzerinden yaptığı çalıştırmalar */
+    lastFiveHours: UsageWindowTotals
+    lastSevenDays: UsageWindowTotals
+    total: UsageWindowTotals
+  }
+}
+
 export interface UnifiedCostReport {
   calls: number
   cost: {

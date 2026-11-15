@@ -572,16 +572,40 @@ try {
     await page.evaluate(() => window.codepartner.invoke('settings:update', { router: { mode: 'manual' } }))
   })
 
-  await step('Birleşik maliyet panosu: API maliyeti kaynaklarıyla, abonelik kullanılmıyor, yerel kullanım ve önbellek — Aşama 9.6', async () => {
+  await step('Birleşik maliyet panosu: API maliyeti kaynaklarıyla, abonelik kapalı, yerel kullanım ve önbellek — Aşama 9.6', async () => {
     await page.getByTestId('nav-agents').click()
     await page.getByTestId('agents-tab-usage').click()
     await page.getByTestId('unified-cost').waitFor({ timeout: 10000 })
-    assert.match(await page.getByTestId('uc-subscription').innerText(), /Kullanılmıyor/)
+    assert.match(await page.getByTestId('uc-subscription').innerText(), /Kapalı[\s\S]*API anahtarıyla/)
     assert.match(await page.getByTestId('uc-api').innerText(), /\$0\.\d+[\s\S]*sağlayıcı bildirimi \$0\.\d+/)
     assert.match(await page.getByTestId('uc-local').innerText(), /[1-9]\d* çağrı/)
     await page.getByTestId('uc-tokens').waitFor()
     await page.getByTestId('uc-cheapest').waitFor()
     await page.screenshot({ path: path.join(shots, '24-unified-cost.png') })
+    await page.getByTestId('nav-agents').click()
+  })
+
+  await step('Hesap kullanımı (9.7): OpenRouter GET /key kullanımı ve limiti; Claude aboneliği kapalı, kota gözlenmedi, resmi sayfa bağlantısı', async () => {
+    await page.getByTestId('nav-agents').click()
+    await page.getByTestId('agents-tab-usage').click()
+    const card = page.getByTestId('account-usage')
+    await card.waitFor({ timeout: 10000 })
+    await page.locator('[data-testid="account-openrouter"][data-status="ok"]').waitFor({ timeout: 15000 })
+    assert.match(await page.getByTestId('or-daily').innerText(), /\$0\.0021/)
+    assert.match(await page.getByTestId('or-weekly').innerText(), /\$0\.0045/)
+    assert.match(await page.getByTestId('or-total').innerText(), /\$0\.0123/)
+    assert.match(await page.getByTestId('or-limit').innerText(), /\$10\.00 · kalan \$9\.99/)
+    const keyReq = mock.requests.filter((r) => r.url === '/api/v1/key')
+    assert.ok(keyReq.length > 0, 'GET /key çağrılmadı')
+    assert.equal(await page.getByTestId('account-claude').getAttribute('data-mode'), 'api_key')
+    assert.match(await page.getByTestId('account-claude-mode').innerText(), /Kapalı/)
+    await page.getByTestId('claude-rate-none').waitFor()
+    assert.equal(await card.locator('a[href="https://claude.ai/settings/usage"]').count(), 1)
+    // Anahtar arayüzde görünmez
+    assert.equal((await card.innerText()).includes(OR_KEY), false)
+    await page.getByTestId('account-usage-refresh').click()
+    await page.locator('[data-testid="account-openrouter"][data-status="ok"]').waitFor({ timeout: 15000 })
+    await page.screenshot({ path: path.join(shots, '24b-account-usage.png') })
     await page.getByTestId('nav-agents').click()
   })
 

@@ -71,7 +71,7 @@ export async function startMockServer(opts: MockOptions = {}): Promise<MockServe
       if (req.url === '/api/v1/models') return json(200, { data: OR_MODELS })
       if (req.url === '/api/v1/key') {
         if (auth !== `Bearer ${opts.openRouterKey}`) return json(401, { error: { message: 'No auth credentials found' } })
-        return json(200, { data: { label: 'sk-or-v1-abc...xyz', usage: 0.0123, limit: 10, is_free_tier: false } })
+        return json(200, { data: { label: 'sk-or-v1-abc...xyz', usage: 0.0123, usage_daily: 0.0021, usage_weekly: 0.0045, usage_monthly: 0.0123, limit: 10, limit_remaining: 9.9877, limit_reset: 'monthly', is_free_tier: false } })
       }
       const isOr = req.url === '/api/v1/chat/completions'
       if (isOr && auth !== `Bearer ${opts.openRouterKey}`) return json(401, { error: { message: 'User not found.' } })

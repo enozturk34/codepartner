@@ -137,6 +137,7 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - **Abonelik/API ayrımı:** iki ayrı seçenek; abonelik yalnızca uygunluk kontrolüyle (Anthropic imzalı ikili, kullanıcının resmi girişi, Ticari Koşullar ve bireysel kullanım beyanı); abonelik kullanımı `cost_source = subscription` ($0 API) ile ayrı raporlanır.
 - **Önbellek eşiği düzeltmesi:** `minCacheTokens` model başına doküman değerleri (Haiku 5.5/Opus 5.5/Sonnet 5.5 512; Opus 4.7 2048; Opus 4.6/Haiku 4.5 4096).
 - **Gerçek sağlayıcı test düzeneği:** `npm run test:real -- openrouter|cache|anthropic|claude|all` (bütçe ön kontrolü, anahtar yalnızca ortamdan).
+- **Hesap kullanımı paneli** (Ajan Yönetim Merkezi → Kullanım ve maliyet): OpenRouter `GET /key` ile bugün/hafta/ay/toplam kullanım, anahtar limiti ve kalan (tüm uygulamalar; hesap bakiyesi `/credits` yönetim anahtarı istediği için yok). Claude aboneliği: kota (5 saatlik oturum, haftalık, durum, sıfırlanma) Claude Code'un kendi `rate_limit_event` çıktısından son gözlenen değer (OAuth token okunmaz, ek istek yok; yalnızca CodePartner abonelikle görev çalıştırınca güncellenir) ve CodePartner'ın abonelikten payı (son 5 saat/7 gün/toplam); resmi kullanım sayfası bağlantısı. Birleşik panodaki abonelik kutusu artık ayara göre (önceden her zaman "Kullanılmıyor").
 - **Paketleme:** 0.2.0 installer; `tests/e2e/upgrade.e2e.mts` ile 0.1.0 → 0.2.0 yükseltme, migration, ayar/veri korunması, paneller, yeniden açma ve kaldırma.
 
 ## Bilinen sınırlamalar / sonraki adımlar

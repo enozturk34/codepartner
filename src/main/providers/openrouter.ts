@@ -1,6 +1,6 @@
 // OpenRouter: dinamik model kataloğu, anahtar doğrulama, fiyat/maliyet.
 // Katalog sabit yazılmaz; her zaman API'den (önbellekli) alınır.
-import type { Capability, ModelInfo, ModelPricing, OpenRouterKeyInfo } from '@shared/types'
+import type { Capability, ModelInfo, ModelPricing, OpenRouterAccount, OpenRouterKeyInfo } from '@shared/types'
 import { fetchJson, ProviderHttpError } from './openai-compatible'
 
 export const OPENROUTER_HEADERS = { 'HTTP-Referer': 'https://github.com/codepartner-app', 'X-Title': 'CodePartner' }
@@ -85,6 +85,40 @@ export async function testOpenRouterKey(baseUrl: string, key: string, signal?: A
   } catch (err) {
     if (err instanceof ProviderHttpError && err.status === 401) throw new Error('API anahtarı geçersiz (HTTP 401).')
     // Hata mesajında anahtar geçmesin
+    throw new Error((err instanceof Error ? err.message : String(err)).split(key).join('***'))
+  }
+}
+
+const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
+/**
+ * GET /key — normal API anahtarıyla erişilebilen kullanım ve limit bilgisi (USD kredi): toplam, bugün (UTC), bu hafta
+ * (pazartesi başlangıçlı), bu ay, anahtar limiti/kalan, ücretsiz model günlük istek sayısı. Hesap bakiyesi
+ * (`/credits`) yönetim anahtarı gerektirdiği için alınmaz.
+ */
+export async function fetchOpenRouterAccount(baseUrl: string, key: string, signal?: AbortSignal): Promise<OpenRouterAccount> {
+  try {
+    const r = await fetchJson<{ data?: Record<string, unknown> }>(`${baseUrl}/key`, { signal, timeoutMs: 10_000, headers: { ...OPENROUTER_HEADERS, Authorization: `Bearer ${key}` } })
+    const d = r.data ?? {}
+    const free = d.free_model_daily_requests as Record<string, unknown> | undefined
+    const fu = numOrNull(free?.used)
+    const fl = numOrNull(free?.limit)
+    const fr = numOrNull(free?.remaining)
+    return {
+      label: typeof d.label === 'string' ? d.label : null,
+      usage: numOrNull(d.usage),
+      usageDaily: numOrNull(d.usage_daily),
+      usageWeekly: numOrNull(d.usage_weekly),
+      usageMonthly: numOrNull(d.usage_monthly),
+      limit: numOrNull(d.limit),
+      limitRemaining: numOrNull(d.limit_remaining),
+      limitReset: typeof d.limit_reset === 'string' ? d.limit_reset : null,
+      isFreeTier: typeof d.is_free_tier === 'boolean' ? d.is_free_tier : null,
+      freeModelDaily: fu !== null && fl !== null ? { used: fu, limit: fl, remaining: fr ?? Math.max(0, fl - fu) } : null,
+      fetchedAt: Date.now()
+    }
+  } catch (err) {
+    if (err instanceof ProviderHttpError && err.status === 401) throw new Error('API anahtarı geçersiz (HTTP 401).')
     throw new Error((err instanceof Error ? err.message : String(err)).split(key).join('***'))
   }
 }

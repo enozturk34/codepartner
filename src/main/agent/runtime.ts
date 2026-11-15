@@ -76,6 +76,7 @@ import {
 import { ClaudeToolBridge } from './claude-bridge'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
+import { saveClaudeRateLimit } from '../usage/accounts'
 
 const log = createLogger('agent')
 
@@ -1333,6 +1334,10 @@ export class AgentRuntime {
           this.tracker.event(h.id, 'ToolCallCompleted', { tool: ev.tool ?? '?', status: 'denied', isError: true, external: 'claude-agent', summary: 'Claude CLI izin vermedi (köprü dışı araç)' })
         } else if (ev.type === 'result') {
           result = ev
+        } else if (ev.type === 'rate_limit' && auth === 'subscription') {
+          // Abonelik kotası: CLI'ın kendi bildirimi (token okunmaz); Hesap kullanımı panelinde gösterilir
+          const { type: _t, ...rl } = ev
+          saveClaudeRateLimit(this.d.repos, rl)
         }
       }
     } finally {

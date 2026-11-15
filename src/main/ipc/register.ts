@@ -5,7 +5,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import { revertChange, revertSession } from '../changes/revert'
 import { createCheckpoint, restoreCheckpoint } from '../changes/checkpoints'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
-import type { AppInfo, PermissionMode, ToolCallView, ToolRisk } from '@shared/types'
+import type { AccountUsageReport, AppInfo, PermissionMode, ToolCallView, ToolRisk } from '@shared/types'
 import type { IpcRouter } from './router'
 import { invokeSchemas as S, sendSchemas as T } from './schemas'
 import type { Repos } from '../persistence/repositories'
@@ -24,7 +24,8 @@ import type { SecretStore } from '../security/secrets'
 import type { BrowserManager } from '../computer/browser'
 import type { AttachmentStore } from '../computer/attachments'
 import type { McpManager } from '../mcp/manager'
-import { testOpenRouterKey } from '../providers/openrouter'
+import { fetchOpenRouterAccount, testOpenRouterKey } from '../providers/openrouter'
+import { claudeSubscriptionUsage, lastClaudeRateLimit } from '../usage/accounts'
 import type { CustomProvider, ModelRef, ProviderStatus } from '@shared/types'
 import { agentDetail, buildSummary, listAgents } from '../usage/summary'
 import { computePerformance } from '../usage/performance'
@@ -443,6 +444,34 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('usage:unified', S['usage:unified'], ({ filters }) => {
     const r = unifiedCost(repos, filters, (p) => (providers.isCloud(p) ? 'cloud' : 'local'))
     return { ...r, subscription: { ...r.subscription, enabled: settings.get().claudeAgent.authMode === 'subscription' } }
+  })
+  // Hesap kullanımı: OpenRouter GET /key (60 sn önbellek), Claude aboneliği son gözlenen kota + CodePartner payı
+  let orAccountCache: { at: number; key: string; value: AccountUsageReport['openrouter'] } | null = null
+  router.handle('usage:accounts', S['usage:accounts'], async ({ refresh }): Promise<AccountUsageReport> => {
+    const key = providers.resolve('openrouter').apiKey()
+    let openrouter: AccountUsageReport['openrouter']
+    if (!key) openrouter = { status: 'no_key' }
+    else if (!refresh && orAccountCache && orAccountCache.key === key && Date.now() - orAccountCache.at < 60_000) openrouter = orAccountCache.value
+    else {
+      try {
+        openrouter = { status: 'ok', account: await fetchOpenRouterAccount(settings.get().providers.openrouter.baseUrl, key) }
+      } catch (err) {
+        openrouter = { status: 'error', error: err instanceof Error ? err.message : String(err) }
+      }
+      orAccountCache = { at: Date.now(), key, value: openrouter }
+    }
+    const cli = await ctx.claudeCli(!!refresh)
+    return {
+      openrouter,
+      claude: {
+        authMode: settings.get().claudeAgent.authMode,
+        cliInstalled: cli.installed,
+        loggedIn: !!cli.auth?.loggedIn,
+        authMethod: cli.auth?.authMethod ?? null,
+        rateLimit: lastClaudeRateLimit(repos),
+        ...claudeSubscriptionUsage(repos)
+      }
+    }
   })
   router.handle('router:recommend', S['router:recommend'], ({ sessionId, task }) => agent.recommendModel(sessionId, task))
   router.handle('localCache:clear', S['localCache:clear'], ({ which }) => (which === 'context' ? repos.contextCache.clear() : repos.responseCache.clear()))

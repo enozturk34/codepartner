@@ -12,6 +12,7 @@ import { Card, HBarChart, Legend, TimeStackChart } from './charts'
 import { AgentTree } from './AgentTree'
 import { BudgetApprovals } from './BudgetApprovals'
 import { UnifiedCost } from './UnifiedCost'
+import { AccountUsage } from './AccountUsage'
 
 export const STATUS_LABEL: Record<AgentStatus, string> = {
   queued: 'Sırada',
@@ -666,6 +667,7 @@ function UsageTab() {
         </Card>
       </div>
       <UnifiedCost />
+      <AccountUsage />
       <Card title={`Son kullanım kayıtları (${records.length})`} className="mt-3">
         <UsageTable records={records} />
       </Card>

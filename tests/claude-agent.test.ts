@@ -35,6 +35,7 @@ import {
 import type { ModelCatalog } from '../src/main/providers/catalog'
 import type { ChatStreamEvent, ModelInfo } from '../src/shared/types'
 import type { ProviderChatEvent } from '../src/main/providers/openai-compatible'
+import { claudeSubscriptionUsage, lastClaudeRateLimit } from '../src/main/usage/accounts'
 
 const FAKE = path.resolve(import.meta.dirname, 'fixtures', 'fake-claude.mjs')
 const KEY = 'sk-ant-api03-test-0123456789abcdef'
@@ -496,5 +497,10 @@ describe('Abonelik ve API ayrımı (legal-and-compliance uygunluk kontrolü)', (
     expect(l.args).not.toContain('--bare')
     expect(l.keyHash).toBeNull()
     expect(repos.usage.listByAgent(sub.id)[0]).toMatchObject({ backend: 'claude-subscription', costUsd: 0, costSource: 'subscription' })
+    // Abonelik kotası CLI'ın rate_limit_event olayından kaydedilir (Hesap kullanımı paneli)
+    const rl = lastClaudeRateLimit(repos)
+    expect(rl).toMatchObject({ status: 'allowed', fiveHour: { utilization: 0.36 }, sevenDay: { utilization: 0.33 } })
+    expect(rl!.fiveHour!.resetsAt!).toBeGreaterThan(Date.now())
+    expect(claudeSubscriptionUsage(repos).lastFiveHours).toMatchObject({ runs: 1, inputTokens: 600, outputTokens: 50, cachedTokens: 300, cacheWriteTokens: 200 })
   })
 })

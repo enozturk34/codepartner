@@ -42,8 +42,8 @@ npm 11, yükleme betiklerini yalnızca `package.json → allowScripts` içindeki
 ## Testler
 ```bash
 npm run typecheck          # main/preload, renderer ve e2e için TypeScript
-npm test                   # Vitest birim/entegrasyon testleri (236 test)
-npm run build && npm run test:e2e        # gerçek Electron penceresiyle uçtan uca test (30 adım)
+npm test                   # Vitest birim/entegrasyon testleri (244 test)
+npm run build && npm run test:e2e        # gerçek Electron penceresiyle uçtan uca test (31 adım)
 npm run isolated -- node tests/e2e/upgrade.e2e.mts --old <eski-setup.exe> --new release/CodePartner-Setup-0.2.0.exe   # kurulum/yükseltme/kaldırma (9 adım)
 npm run test:real -- openrouter --model <model> --max-usd 0.02   # gerçek sağlayıcı testleri (anahtar ortam değişkeninden; bkz. 9.7 raporu)
 npm run dist:dir && npm run test:e2e:packaged   # aynı E2E, paketlenmiş CodePartner.exe ile

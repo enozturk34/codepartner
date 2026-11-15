@@ -249,7 +249,8 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'localCache:stats': none,
   'localCache:clear': z.object({ which: z.enum(['context', 'response']) }),
   'router:recommend': z.object({ sessionId: id, task: z.string().max(20_000) }),
-  'usage:unified': z.object({ filters: usageFilters })
+  'usage:unified': z.object({ filters: usageFilters }),
+  'usage:accounts': z.object({ refresh: z.boolean().optional() })
 }
 
 export const sendSchemas: { [C in SendChannel]: ZodType<SendMap[C]> } = {

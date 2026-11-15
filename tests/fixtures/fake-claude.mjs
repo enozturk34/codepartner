@@ -75,6 +75,9 @@ if (mode === 'hang') {
   log({ tools, results })
   out({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'okundu.' } }, parent_tool_use_id: null })
   out({ type: 'assistant', message: { id: 'mz', content: [{ type: 'text', text: 'README okundu.' }] }, parent_tool_use_id: null })
+  // Gerçek CLI şemasındaki abonelik kotası olayı (resetsAt: unix saniye, utilization: 0–1)
+  const nowSec = Math.floor(Date.now() / 1000)
+  out({ type: 'rate_limit_event', uuid: 'rl-1', session_id: 'sess-1', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.36, resetsAt: nowSec + 7200, unifiedWindows: { five_hour: { utilization: 0.36, resetsAt: nowSec + 7200 }, seven_day: { utilization: 0.33, resetsAt: nowSec + 3 * 86400 } } } })
   out({
     type: 'result',
     subtype: mode === 'error' ? 'error_during_execution' : 'success',
