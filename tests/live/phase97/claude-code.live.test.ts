@@ -20,6 +20,7 @@ import { PermissionEngine } from '../../../src/main/permissions/permission-engin
 import { PtyManager } from '../../../src/main/terminal/pty-manager'
 import { BackupStore } from '../../../src/main/changes/revert'
 import { agentDetail } from '../../../src/main/usage/summary'
+import { lastClaudeRateLimit } from '../../../src/main/usage/accounts'
 import { claudeCliStatus, readSignature, subscriptionCompliance, type ClaudeCliStatus } from '../../../src/main/providers/claude-agent'
 import { LiveReport, env, num } from './common'
 import type { ModelCatalog } from '../../../src/main/providers/catalog'
@@ -151,6 +152,20 @@ describe('Gerçek Claude Code CLI', () => {
       await done
       const st2 = sub2 ? repos.agents.get(sub2.id).status : 'yok'
       report.add({ id: 'cancel', title: 'Görev iptali (CLI süreç ağacı sonlandırılır)', verdict: cancelled && st2 === 'cancelled' ? 'PASS' : st2 === 'completed' ? 'NOT TESTED' : 'FAIL', detail: `iptal çağrısı=${cancelled}, durum=${st2}` })
+      // Abonelik kotası: CLI'ın rate_limit_event mesajından runtime'ın kaydettiği son gözlem (token içermez)
+      if (AUTH === 'subscription') {
+        const rl = lastClaudeRateLimit(repos)
+        const pct = (u: number | null | undefined) => (typeof u === 'number' ? `%${Math.round(u * 100)}` : '—')
+        report.add({
+          id: 'quota',
+          title: 'Abonelik kotası gözlemi (CLI rate_limit_event → Hesap kullanımı paneli)',
+          verdict: rl ? 'PASS' : 'NOT TESTED',
+          detail: rl
+            ? `durum=${rl.status}, sınırlayan=${rl.rateLimitType ?? '—'}, oran=${pct(rl.utilization)}, 5 saat=${pct(rl.fiveHour?.utilization)}, 7 gün=${pct(rl.sevenDay?.utilization)}`
+            : 'CLI bu görevlerde rate_limit_event yaymadı; panel "gözlenmedi" durumunda kalır',
+          data: rl ? { ...rl } : undefined
+        })
+      }
       report.meta.spentUsd = repos.usage.totalsForSession(s.id).costUsd
       expect(sub.status).toBe('completed')
     } finally {
