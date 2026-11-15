@@ -42,6 +42,12 @@ export const computerUseSchema = z.object({
 })
 
 const backendSchema = z.enum(['native', 'claude-agent'])
+export const routerSchema = z.object({
+  mode: z.enum(['manual', 'recommend', 'auto']),
+  preferLocal: z.boolean(),
+  maxCostPerTaskUsd: z.number().positive().max(1000).nullable(),
+  preferredModels: z.array(z.object({ providerId: z.string().regex(PROVIDER_ID_RE), modelId: z.string().min(1).max(300) })).max(20)
+})
 export const claudeAgentSchema = z.object({
   backends: z.object({ research: backendSchema, code: backendSchema, test: backendSchema, review: backendSchema }),
   model: z.string().trim().max(100).regex(/^[\w.:@/-]*$/, 'Geçersiz model adı'),
@@ -53,6 +59,7 @@ export const settingsSchema = z.object({
   ui: z.object({ fontSize: z.number().int().min(12).max(20) }),
   claudeAgent: claudeAgentSchema,
   caching: z.object({ mode: z.enum(['automatic', 'aggressive', 'disabled']), responseCache: z.boolean() }),
+  router: routerSchema,
   agent: agentSettingsSchema,
   permissions: z.object({
     defaultMode: permissionModeSchema,
@@ -77,6 +84,7 @@ export const settingsSchema = z.object({
 export const DEFAULT_SETTINGS: AppSettings = {
   ui: { fontSize: 14 },
   caching: { mode: 'automatic', responseCache: false },
+  router: { mode: 'manual', preferLocal: false, maxCostPerTaskUsd: null, preferredModels: [] },
   claudeAgent: { backends: { research: 'native', code: 'native', test: 'native', review: 'native' }, model: '', maxTurns: 30, dataAck: false },
   agent: {
     toolsEnabled: true,

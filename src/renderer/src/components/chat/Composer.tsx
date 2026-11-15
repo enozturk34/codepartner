@@ -4,6 +4,7 @@ import type { ModelRef, PermissionMode } from '@shared/types'
 import { MODE_DESC, MODE_LABEL } from '../../lib/permissions'
 import { Button } from '../ui/button'
 import { ModelPicker } from './ModelPicker'
+import { RouterHint } from './RouterHint'
 
 export function Composer(props: {
   streaming: boolean
@@ -17,6 +18,8 @@ export function Composer(props: {
   onStop(): void
   onPause(): void
   onResume(): void
+  /** Model yönlendirici önerisi için (9.5) */
+  sessionId?: string
 }) {
   const [text, setText] = useState('')
   const ref = useRef<HTMLTextAreaElement>(null)
@@ -45,6 +48,7 @@ export function Composer(props: {
 
   return (
     <div className="mx-auto w-full max-w-3xl px-6 pb-4">
+      {props.sessionId && <RouterHint sessionId={props.sessionId} text={text} streaming={props.streaming} />}
       <div className="rounded-xl border border-border bg-panel shadow-lg focus-within:border-border-strong">
         <textarea
           ref={ref}

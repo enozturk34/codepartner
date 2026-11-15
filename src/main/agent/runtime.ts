@@ -47,6 +47,9 @@ import { PARALLEL_SAFE, ROLE_LABEL, ROLE_TOOLS, subagentPrompt } from './subagen
 import { buildAgentPrompt, CHAT_ONLY_PROMPT, contextForRequest, memorySection } from './prompt'
 import { planCache, type CachePlan } from '../providers/prompt-cache'
 import { freshReplay, projectSnapshot, responseCacheEligible, responseCacheKey } from './response-cache'
+import { routeModel, type RouteCandidate } from './router'
+import { computePerformance } from '../usage/performance'
+import type { RouteDecision } from '@shared/types'
 import { buildTextProtocolPrompt, parseTextToolCalls } from './text-protocol'
 import { MODE_LABEL } from '../permissions/permission-engine'
 import { createCheckpoint } from '../changes/checkpoints'
@@ -685,6 +688,7 @@ export class AgentRuntime {
     this.tracker.start(run.agentId)
     try {
       const lastUser = [...repos.messages.list(sessionId)].reverse().find((m) => m.role === 'user')
+      await this.autoRoute(run, lastUser?.content ?? '')
       const { final } = await this.agentLoop(run, {
         historySessionId: sessionId,
         recordSessionId: sessionId,
@@ -1141,6 +1145,56 @@ export class AgentRuntime {
       this.subCalls.delete(subKey)
       this.handles.delete(h.id)
     }
+  }
+
+  // ---------------- Model yönlendirici (Aşama 9.5) ----------------
+
+  /** Oturum ve görev için model önerisi (gerçek performans verisi + yetenek/maliyet/gizlilik kuralları) */
+  async recommendModel(sessionId: string, task: string): Promise<RouteDecision> {
+    const { repos, settings, catalog, providers } = this.d
+    const session = repos.sessions.get(sessionId)
+    const statuses = await catalog.status(false)
+    const candidates: RouteCandidate[] = []
+    for (const st of statuses) {
+      const available = st.enabled && (st.locality === 'local' ? st.connected : !st.needsKey)
+      for (const m of st.models) candidates.push({ ref: { providerId: st.providerId, modelId: m.id }, info: m, locality: st.locality, available })
+    }
+    const current = session.providerId && session.modelId ? { providerId: session.providerId, modelId: session.modelId } : null
+    const history = repos.messages.list(sessionId).reduce((n, m) => n + m.content.length, 0)
+    return routeModel({
+      category: categorize(task, 'main'),
+      needsTools: settings.get().agent.toolsEnabled,
+      needsVision: false,
+      estimatedTokens: Math.ceil((history + task.length) / 4) + 3000,
+      current,
+      currentLocality: current ? (providers.isCloud(current.providerId) ? 'cloud' : 'local') : null,
+      candidates,
+      perf: computePerformance(repos, {}, (p) => (providers.isCloud(p) ? 'cloud' : 'local')),
+      prefs: settings.get().router
+    })
+  }
+
+  /**
+   * Otomatik mod: öneri aynı gizlilik sınıfındaysa (yerel→yerel veya aynı bulut sağlayıcısı) görevden önce oturum
+   * modeli değiştirilir. Buluta yeni geçiş asla otomatik yapılmaz; yalnızca öneri olarak bildirilir.
+   */
+  private async autoRoute(run: Run, task: string): Promise<void> {
+    if (this.d.settings.get().router.mode !== 'auto' || !task) return
+    let d: RouteDecision
+    try {
+      d = await this.recommendModel(run.sessionId, task)
+    } catch (err) {
+      log.warn(`yönlendirici önerisi alınamadı: ${err instanceof Error ? err.message : String(err)}`)
+      return
+    }
+    const s = this.d.repos.sessions.get(run.sessionId)
+    const from = s.providerId && s.modelId ? { providerId: s.providerId, modelId: s.modelId } : null
+    if (!d.recommended || (from && from.providerId === d.recommended.providerId && from.modelId === d.recommended.modelId)) return
+    if (d.switchAllowed) {
+      this.d.repos.sessions.setModel(run.sessionId, d.recommended.providerId, d.recommended.modelId)
+      this.tracker.update(run.agentId, { providerId: d.recommended.providerId, modelId: d.recommended.modelId })
+    }
+    this.d.emit({ type: 'route', sessionId: run.sessionId, requestId: run.requestId, from, to: d.recommended, applied: d.switchAllowed, reason: d.reason })
   }
 
   // ---------------- Claude Agent arka ucu (Aşama 9.2) ----------------

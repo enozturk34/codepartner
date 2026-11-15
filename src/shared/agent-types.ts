@@ -410,3 +410,19 @@ export interface CacheAnalytics {
   byModel: Array<{ providerId: string; modelId: string; promptTokens: number; cachedRead: number; cacheWrite: number; hitRate: number | null; savingsUsd: number | null }>
 }
 
+
+// ---------- Intelligent Model Router (Aşama 9.5) ----------
+export interface RouteDecision {
+  recommended: ModelRefLite | null
+  scores: Array<{ ref: ModelRefLite; score: number; reasons: string[]; excluded?: string; estimatedCostUsd: number | null; locality: 'local' | 'cloud' }>
+  /** Önerilen model bulutta ve buna geçiş açık veri paylaşımı onayı gerektiriyor */
+  requiresConsent: boolean
+  /** Otomatik modda oturuma onaysız uygulanabilir (aynı gizlilik sınıfı) */
+  switchAllowed: boolean
+  reason: string
+}
+
+export interface ModelRefLite {
+  providerId: string
+  modelId: string
+}

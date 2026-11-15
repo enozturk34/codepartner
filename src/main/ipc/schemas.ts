@@ -1,6 +1,6 @@
 import { z, type ZodType } from 'zod'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
-import { agentSettingsSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema } from '../settings'
+import { agentSettingsSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema } from '../settings'
 
 const id = z.string().uuid()
 const apiKeySchema = z
@@ -29,6 +29,7 @@ const partialSettings = z
     // Arka uç seçimi ve veri paylaşımı onayı yalnızca 'claudeAgent:setBackends' ile değişir
     claudeAgent: claudeAgentSchema.pick({ model: true, maxTurns: true }).partial(),
     caching: z.object({ mode: z.enum(['automatic', 'aggressive', 'disabled']), responseCache: z.boolean() }).partial(),
+    router: routerSchema.partial(),
     agent: agentSettingsSchema.partial(),
     // Ana anahtar (enabled) yalnızca 'computer:setEnabled' ile, açık onayla değiştirilir
     computerUse: computerUseSchema.omit({ enabled: true }).partial(),
@@ -245,7 +246,8 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'claudeAgent:openLogin': none,
   'cache:analytics': z.object({ filters: usageFilters }),
   'localCache:stats': none,
-  'localCache:clear': z.object({ which: z.enum(['context', 'response']) })
+  'localCache:clear': z.object({ which: z.enum(['context', 'response']) }),
+  'router:recommend': z.object({ sessionId: id, task: z.string().max(20_000) })
 }
 
 export const sendSchemas: { [C in SendChannel]: ZodType<SendMap[C]> } = {

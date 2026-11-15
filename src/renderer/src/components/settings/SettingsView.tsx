@@ -17,6 +17,7 @@ import {
   SquareTerminal,
   Sparkles,
   Database,
+  Route,
   Check
 } from 'lucide-react'
 import type { LocalProviderId, ProviderStatus, ShellId } from '@shared/types'
@@ -35,6 +36,7 @@ import { ComputerSection } from './ComputerSection'
 import { McpSection, MemorySection } from './AdvancedSections'
 import { ClaudeAgentSection } from './ClaudeAgentSection'
 import { CachingSection } from './CachingSection'
+import { RouterSection } from './RouterSection'
 
 interface NavItem {
   id: SettingsSection | string
@@ -51,6 +53,7 @@ const NAV: NavItem[] = [
   { id: 'openrouter', label: 'OpenRouter', icon: <Cloud /> },
   { id: 'claude', label: 'Claude Agent', icon: <Sparkles /> },
   { id: 'caching', label: 'Önbellek', icon: <Database /> },
+  { id: 'router', label: 'Model yönlendirici', icon: <Route /> },
   { id: 'agent', label: 'Agent ayarları', icon: <Bot /> },
   { id: 'permissions', label: 'İzinler', icon: <Shield /> },
   { id: 'computer', label: 'Computer Use', icon: <Monitor /> },
@@ -96,6 +99,7 @@ export function SettingsView() {
           {settingsSection === 'openrouter' && <OpenRouterSection />}
           {settingsSection === 'claude' && <ClaudeAgentSection />}
           {settingsSection === 'caching' && <CachingSection />}
+          {settingsSection === 'router' && <RouterSection />}
           {settingsSection === 'computer' && <ComputerSection />}
           {settingsSection === 'mcp' && <McpSection />}
           {settingsSection === 'memory' && <MemorySection />}

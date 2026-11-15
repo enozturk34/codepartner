@@ -226,6 +226,12 @@ export const useChat = create<ChatState>((set, get) => ({
       case 'state':
         patchStream({ state: ev.state, step: ev.step, maxSteps: ev.maxSteps })
         break
+      case 'route':
+        if (ev.applied) {
+          toast.info(`Model yönlendirici: ${ev.to.modelId} seçildi — ${ev.reason}`)
+          void useApp.getState().refreshSessions()
+        } else toast.info(`Model önerisi: ${ev.to.modelId}. ${ev.reason}`)
+        break
       case 'done':
       case 'error': {
         set((s) => {

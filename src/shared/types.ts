@@ -303,6 +303,16 @@ export interface ClaudeAgentSettings {
   dataAck: boolean
 }
 
+/** Model yönlendirici (Aşama 9.5) */
+export interface RouterSettings {
+  mode: 'manual' | 'recommend' | 'auto'
+  /** Gizlilik: yalnızca yerel modeller önerilir */
+  preferLocal: boolean
+  /** Görev başına tahmini maliyet sınırı (USD); null → sınırsız */
+  maxCostPerTaskUsd: number | null
+  preferredModels: ModelRef[]
+}
+
 /** Prompt önbelleği (Aşama 9.3) */
 export interface CachingSettings {
   mode: 'automatic' | 'aggressive' | 'disabled'
@@ -312,6 +322,7 @@ export interface CachingSettings {
 
 export interface AppSettings {
   ui: { fontSize: number }
+  router: RouterSettings
   caching: CachingSettings
   claudeAgent: ClaudeAgentSettings
   agent: AgentSettings
@@ -446,6 +457,8 @@ export type ChatStreamEvent =
   | Ev<'plan', { steps: PlanStep[] }>
   | Ev<'checkpoint', { checkpoint: Checkpoint }>
   | Ev<'state', { state: AgentRunState; step: number; maxSteps: number }>
+  /** Model yönlendirici (9.5): otomatik geçiş yapıldı (applied) veya yalnızca öneri (bulut onayı gerekiyor) */
+  | Ev<'route', { from: ModelRef | null; to: ModelRef; applied: boolean; reason: string }>
   | Ev<'done', { message: Message | null }>
   | Ev<'error', { error: string; message: Message | null }>
 

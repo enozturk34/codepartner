@@ -104,6 +104,7 @@ export function ChatView() {
         onStop={() => session && void chat.cancel(session.id)}
         onPause={() => session && void chat.pause(session.id)}
         onResume={() => session && void chat.resume(session.id)}
+        sessionId={session?.id}
       />
     </div>
   )

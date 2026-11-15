@@ -119,6 +119,12 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - **Yanıt önbelleği (`response_cache`, varsayılan kapalı):** yalnızca güvenli, deterministik, salt okunur çağrılar — sıcaklık 0 iken araştırma/inceleme alt ajanları ve araçsız sohbet. Ana ajan, kod ve test ajanları (dosya/terminal/tarayıcı/bilgisayar araçları) ve Claude Agent asla. Anahtar: sağlayıcı + model + mesajlar (araç kimlikleri normalleştirilmiş) + araç tanımları + sıcaklık + proje anlık görüntüsü (Git HEAD + `git status --porcelain` + değişen dosyaların boyut/mtime'ı; Git yoksa dosya özeti). Yeniden oynatılan araç çağrıları yeni kimlik alır ve araçlar yine gerçekten çalışır. İsabetler `usage_source='cache'`, maliyet $0, token NULL olarak kaydedilir; prompt önbelleği analitiğine girmez, ayrı istatistik (kaçınılan token/maliyet) tutulur. En fazla 500 kayıt, 7 gün.
 - Testler: `tests/local-cache.test.ts` (7), E2E önbellek adımında bağlam önbelleği istatistiği.
 
+## Aşama 9.5'te yapılanlar (Intelligent Model Router)
+- `routeModel`: adayları kullanılabilirlik, tool calling, vision, bağlam penceresi (mevcut geçmiş + görev sığmalı), gizlilik tercihi ve kullanıcının görev başına maliyet sınırıyla (fiyatı bilinmeyen bulut model sınır varken elenir) eler; kalanları gerçek geçmiş başarı (görev türü, yoksa genel; veri yoksa nötr), tool calling başarısı, göreli maliyet, gecikme, tercih/mevcut model sürekliliği ve yetenek uyumuyla puanlar. Her aday için gerekçeler ve tahmini maliyet döner.
+- Modlar: Manuel / Öneri (yazarken önerilen model ve "Uygula"; buluta geçişte mevcut veri paylaşımı onay diyaloğu) / Otomatik (görev başlarken öneri aynı gizlilik sınıfındaysa uygulanır: yerel→yerel veya aynı bulut sağlayıcısı). **Yerelden buluta otomatik geçiş yok** — bulut önerisi `route` olayıyla bildirilir, `cloudAck` akışı korunur.
+- Model değişince geçmiş yeni modelin bağlam penceresine göre kurulur; ajan kaydı ve kullanım kayıtları gerçekten kullanılan modelle yazılır.
+- Testler: `tests/router.test.ts` (7), E2E'ye yönlendirici adımı.
+
 ## Bilinen sınırlamalar / sonraki adımlar
 - **Uygulama içinden model indirme/silme (Aşama 2) yapılmadı:** modeller Ollama/LM Studio'nun kendi arayüzünden indirilir.
 - **Installer imzasız**, otomatik güncelleme yok.

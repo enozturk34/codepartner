@@ -3,6 +3,7 @@
 // Preload yalnızca buradaki listelerde yer alan kanalları açar.
 
 import type {
+  RouteDecision,
   CacheAnalytics,
   ClaudeAgentStatus,
   ClaudeAgentSettings,
@@ -226,6 +227,8 @@ export interface InvokeMap {
     }
   }
   'localCache:clear': { in: { which: 'context' | 'response' }; out: void }
+  // ---------- Model yönlendirici (Aşama 9.5) ----------
+  'router:recommend': { in: { sessionId: string; task: string }; out: RouteDecision }
 }
 
 /** renderer → main, tek yönlü (yüksek frekanslı) mesajlar */
@@ -343,7 +346,8 @@ export const INVOKE_CHANNELS = [
   'claudeAgent:openLogin',
   'cache:analytics',
   'localCache:stats',
-  'localCache:clear'
+  'localCache:clear',
+  'router:recommend'
 ] as const satisfies readonly InvokeChannel[]
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]

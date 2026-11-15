@@ -437,6 +437,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     context: { entries: repos.contextCache.entries(), ...repos.contextCache.stats },
     response: repos.responseCache.stats()
   }))
+  router.handle('router:recommend', S['router:recommend'], ({ sessionId, task }) => agent.recommendModel(sessionId, task))
   router.handle('localCache:clear', S['localCache:clear'], ({ which }) => (which === 'context' ? repos.contextCache.clear() : repos.responseCache.clear()))
 
   // ---------- Claude Agent (Aşama 9.2) ----------

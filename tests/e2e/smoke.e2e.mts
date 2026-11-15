@@ -544,6 +544,34 @@ try {
     await page.getByRole('button', { name: 'Sohbete dön' }).click()
   })
 
+  await step('Model yönlendirici: Öneri modunda görev yazılınca önerilen model ve gerekçe görünür; otomatik bulut geçişi yok — Aşama 9.5', async () => {
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'Model yönlendirici', exact: true }).click()
+    await page.getByTestId('router-mode').getByRole('button', { name: 'Öneri' }).click()
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
+    const before = await page.evaluate(async () => {
+      const p = await window.codepartner.invoke('projects:list')
+      const s = p.ok ? await window.codepartner.invoke('sessions:list', { projectId: p.data[0]!.id }) : null
+      const main = s && s.ok ? s.data.find((x) => !x.title.startsWith('[Benchmark]')) : null
+      return main ? `${main.providerId}/${main.modelId}` : ''
+    })
+    const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
+    await box.fill('README dosyasındaki yazım hatasını düzelt')
+    await page.getByTestId('router-hint').waitFor({ timeout: 10000 })
+    assert.match(await page.getByTestId('router-hint').innerText(), /Önerilen model: /)
+    await page.screenshot({ path: path.join(shots, '23-router.png') })
+    await box.fill('')
+    // Öneri modu modeli kendiliğinden değiştirmez
+    const after = await page.evaluate(async () => {
+      const p = await window.codepartner.invoke('projects:list')
+      const s = p.ok ? await window.codepartner.invoke('sessions:list', { projectId: p.data[0]!.id }) : null
+      const main = s && s.ok ? s.data.find((x) => !x.title.startsWith('[Benchmark]')) : null
+      return main ? `${main.providerId}/${main.modelId}` : ''
+    })
+    assert.equal(after, before)
+    await page.evaluate(() => window.codepartner.invoke('settings:update', { router: { mode: 'manual' } }))
+  })
+
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
     const rows = page.locator('.xterm-rows')
