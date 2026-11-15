@@ -1,0 +1,158 @@
+import { memo, useState } from 'react'
+import ReactMarkdown, { type Components } from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { AlertTriangle, Check, ChevronRight, Copy, Square } from 'lucide-react'
+import type { Message, ToolCallView } from '@shared/types'
+import { cn } from '../../lib/utils'
+import { ToolCallCard } from './ToolCallCard'
+
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <div className="overflow-hidden rounded-md border border-border bg-[#0a0c0f]">
+      <div className="flex items-center justify-between border-b border-border bg-panel-2 px-3 py-1 text-[11px] text-subtle">
+        <span className="font-mono">{lang || 'metin'}</span>
+        <button
+          className="flex items-center gap-1 hover:text-fg"
+          onClick={() => {
+            void navigator.clipboard.writeText(code).then(() => {
+              setCopied(true)
+              setTimeout(() => setCopied(false), 1500)
+            })
+          }}
+        >
+          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+          {copied ? 'Kopyalandı' : 'Kopyala'}
+        </button>
+      </div>
+      <pre className="overflow-x-auto p-3 font-mono text-[12.5px] leading-relaxed">
+        <code>{code}</code>
+      </pre>
+    </div>
+  )
+}
+
+const mdComponents: Components = {
+  // Ham HTML işlenmez (react-markdown varsayılanı); bağlantılar dış tarayıcıda açılır.
+  a: ({ href, children }) => (
+    <a href={href} target="_blank" rel="noreferrer noopener">
+      {children}
+    </a>
+  ),
+  pre: ({ children }) => <>{children}</>,
+  code: ({ className, children }) => {
+    const text = String(children ?? '')
+    const match = /language-([\w+-]+)/.exec(className ?? '')
+    const isBlock = !!match || text.includes('\n')
+    if (!isBlock) return <code>{children}</code>
+    return <CodeBlock lang={match?.[1] ?? ''} code={text.replace(/\n$/, '')} />
+  }
+}
+
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  return (
+    <div className="prose-cp">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
+        {text}
+      </ReactMarkdown>
+    </div>
+  )
+})
+
+function Reasoning({ text, live }: { text: string; live?: boolean }) {
+  const [open, setOpen] = useState(false)
+  if (!text) return null
+  return (
+    <div className="mb-2">
+      <button className="flex items-center gap-1 text-[12px] text-subtle hover:text-muted" onClick={() => setOpen(!open)}>
+        <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
+        {live ? 'Düşünüyor…' : 'Düşünce süreci'}
+      </button>
+      {open && (
+        <div className="selectable mt-1 whitespace-pre-wrap border-l-2 border-border pl-3 text-[12.5px] leading-relaxed text-subtle">{text}</div>
+      )}
+    </div>
+  )
+}
+
+export function UserMessage({ m }: { m: Message }) {
+  return (
+    <div className="mt-4 flex flex-col items-end gap-1 first:mt-0">
+      {m.meta?.interjection && <span className="text-[11px] text-subtle">görev sırasında eklendi</span>}
+      <div className="selectable max-w-[85%] whitespace-pre-wrap rounded-lg border border-border bg-elevated px-3.5 py-2.5 leading-relaxed">
+        {m.content}
+      </div>
+    </div>
+  )
+}
+
+/** Eşleşen araç çağrısı olmayan araç mesajı (ör. metin protokolü ayrıştırma hatası) */
+export function OrphanToolMessage({ m }: { m: Message }) {
+  return (
+    <div className="flex items-start gap-2 rounded-md border border-danger/25 bg-danger/5 px-3 py-2 text-[12px] text-[#fecaca]">
+      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+      <span className="selectable whitespace-pre-wrap">{m.content}</span>
+    </div>
+  )
+}
+
+export function AssistantMessage({ m, tools }: { m: Message; tools?: Record<string, ToolCallView> }) {
+  const meta = m.meta
+  const calls = meta?.toolCalls ?? []
+  return (
+    <div className="group">
+      {m.content ? <Markdown text={m.content} /> : !meta?.error && !meta?.cancelled && !calls.length && <p className="text-subtle">(boş yanıt)</p>}
+      {calls.length > 0 && (
+        <div className={cn('flex flex-col gap-1.5', m.content && 'mt-3')}>
+          {calls.map((c) => (
+            <ToolCallCard key={c.id} callRef={c} view={tools?.[c.id]} />
+          ))}
+        </div>
+      )}
+      {meta?.cancelled && (
+        <div className="mt-2 flex items-center gap-1.5 text-[12px] text-subtle">
+          <Square className="size-3" /> Kullanıcı tarafından durduruldu
+        </div>
+      )}
+      {meta?.error && (
+        <div className="selectable mt-2 flex gap-2 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-[12.5px] text-danger">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <span className="whitespace-pre-wrap break-all font-mono">{meta.error}</span>
+        </div>
+      )}
+      <div className={cn('mt-1.5 gap-3 text-[11px] text-subtle opacity-0 transition-opacity group-hover:opacity-100', m.content ? 'flex' : 'hidden')}>
+        {meta?.modelId && <span>{meta.modelId}</span>}
+        {meta?.usage && (
+          <span>
+            {meta.usage.promptTokens} giriş · {meta.usage.completionTokens} çıkış token
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Metin protokolünde model ```tool_call bloklarını akıtır; bunlar araç kartı olarak gösterileceği için gizlenir. */
+function hideToolBlocks(t: string): string {
+  return t.replace(/```tool_call[\s\S]*?(```|$)/g, '').trim()
+}
+
+export function StreamingMessage({ text: raw, reasoning }: { text: string; reasoning: string }) {
+  const text = hideToolBlocks(raw)
+  return (
+    <div>
+      <Reasoning text={reasoning} live={!text} />
+      {text ? (
+        <Markdown text={text} />
+      ) : (
+        !reasoning && (
+          <div className="flex items-center gap-1.5 py-1">
+            <span className="cp-dot size-1.5 rounded-full bg-accent" />
+            <span className="cp-dot size-1.5 rounded-full bg-accent [animation-delay:150ms]" />
+            <span className="cp-dot size-1.5 rounded-full bg-accent [animation-delay:300ms]" />
+          </div>
+        )
+      )}
+    </div>
+  )
+}

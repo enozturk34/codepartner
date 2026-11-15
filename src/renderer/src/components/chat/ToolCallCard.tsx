@@ -1,0 +1,160 @@
+import { useState } from 'react'
+import {
+  Ban,
+  Check,
+  CheckCheck,
+  ChevronRight,
+  CircleAlert,
+  CircleSlash,
+  Clock,
+  FileCode2,
+  FilePen,
+  FileSearch,
+  GitBranch,
+  ListTodo,
+  Loader2,
+  ShieldAlert,
+  SquareTerminal,
+  Trash2,
+  X
+} from 'lucide-react'
+import type { ToolCallRef, ToolCallView } from '@shared/types'
+import { useChat } from '../../stores/chat'
+import { useEditor } from '../../stores/editor'
+import { cn } from '../../lib/utils'
+import { Button } from '../ui/button'
+import { ChangeDiff } from './DiffView'
+
+function iconFor(name: string) {
+  if (name === 'update_plan') return ListTodo
+  if (name.startsWith('git_')) return GitBranch
+  if (name === 'delete_file') return Trash2
+  if (['run_command', 'start_terminal_session', 'read_terminal_output', 'send_terminal_input', 'stop_process', 'list_processes'].includes(name)) return SquareTerminal
+  if (['create_file', 'write_file', 'edit_file', 'apply_patch', 'rename_file', 'move_file', 'create_directory'].includes(name)) return FilePen
+  if (['search_files', 'search_in_files'].includes(name)) return FileSearch
+  return FileCode2
+}
+
+const STATUS: Record<ToolCallView['status'], { label: string; cls: string }> = {
+  pending_approval: { label: 'Onay bekliyor', cls: 'text-warning' },
+  running: { label: 'Çalışıyor', cls: 'text-accent' },
+  done: { label: 'Tamamlandı', cls: 'text-ok' },
+  error: { label: 'Hata', cls: 'text-danger' },
+  denied: { label: 'Reddedildi', cls: 'text-danger' },
+  cancelled: { label: 'İptal edildi', cls: 'text-subtle' }
+}
+
+function StatusIcon({ status }: { status: ToolCallView['status'] }) {
+  const cls = 'size-3.5'
+  switch (status) {
+    case 'running':
+      return <Loader2 className={cn(cls, 'animate-spin text-accent')} />
+    case 'pending_approval':
+      return <ShieldAlert className={cn(cls, 'text-warning')} />
+    case 'done':
+      return <Check className={cn(cls, 'text-ok')} />
+    case 'error':
+      return <CircleAlert className={cn(cls, 'text-danger')} />
+    case 'denied':
+      return <Ban className={cn(cls, 'text-danger')} />
+    case 'cancelled':
+      return <CircleSlash className={cn(cls, 'text-subtle')} />
+  }
+}
+
+function argsPreview(args: unknown): string {
+  if (typeof args === 'string') return args
+  try {
+    return JSON.stringify(args, null, 2)
+  } catch {
+    return String(args)
+  }
+}
+
+export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: ToolCallView }) {
+  const approve = useChat((s) => s.approve)
+  const openChange = useEditor((s) => s.openChange)
+  const status = view?.status ?? 'cancelled'
+  const pending = status === 'pending_approval'
+  const isFileEdit = !!view?.fileChangeId || !!view?.diff
+  const [open, setOpen] = useState(false)
+  const Icon = iconFor(callRef.name)
+  const st = STATUS[status]
+  const showDetails = open || pending
+  const command = typeof view?.args === 'object' && view.args && 'command' in view.args ? String((view.args as { command: unknown }).command) : null
+
+  return (
+    <div
+      className={cn('overflow-hidden rounded-lg border bg-panel', pending ? 'border-warning/50 shadow-[0_0_0_1px_rgba(251,191,36,0.15)]' : 'border-border')}
+      data-testid="tool-card"
+      data-status={status}
+    >
+      <button className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-hover/50" onClick={() => setOpen(!open)}>
+        <ChevronRight className={cn('size-3.5 shrink-0 text-subtle transition-transform', showDetails && 'rotate-90')} />
+        <Icon className="size-4 shrink-0 text-muted" />
+        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">{view?.summary ?? callRef.name}</span>
+        {view?.durationMs !== undefined && status !== 'pending_approval' && (
+          <span className="flex shrink-0 items-center gap-1 text-[11px] text-subtle">
+            <Clock className="size-3" /> {(view.durationMs / 1000).toFixed(1)} sn
+          </span>
+        )}
+        <span className={cn('flex shrink-0 items-center gap-1 text-[11px] font-medium', st.cls)}>
+          <StatusIcon status={status} /> {st.label}
+        </span>
+      </button>
+
+      {pending && view && (
+        <div className="border-t border-warning/30 bg-warning/5 px-3 py-2.5">
+          <div className="mb-2 text-[12.5px]">
+            <span className="font-medium text-warning">Onayınız gerekiyor:</span> <span className="text-muted">{view.reason}</span>
+          </div>
+          {command && <pre className="selectable mb-2 overflow-x-auto rounded border border-border bg-[#0a0c0f] px-2.5 py-1.5 font-mono text-[12px]">{command}</pre>}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="primary" onClick={() => void approve(view.id, 'allow')}>
+              <Check /> Onayla
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => void approve(view.id, 'allow_session')} title={`Bu oturumda "${view.name}" aracını tekrar sormadan çalıştır (korunan işlemler hariç)`}>
+              <CheckCheck /> Bu oturumda hep izin ver
+            </Button>
+            <Button size="sm" variant="danger" onClick={() => void approve(view.id, 'deny')}>
+              <X /> Reddet
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {showDetails && (
+        <div className="space-y-2 border-t border-border px-3 py-2.5">
+          {!pending && (
+            <details className="text-[12px]">
+              <summary className="cursor-pointer text-subtle hover:text-muted">Parametreler</summary>
+              <pre className="selectable mt-1 max-h-60 overflow-auto rounded border border-border bg-[#0a0c0f] p-2 font-mono text-[11.5px] text-muted">
+                {argsPreview(view?.args ?? callRef.args)}
+              </pre>
+            </details>
+          )}
+          {isFileEdit && status === 'done' && (
+            <>
+              <ChangeDiff diff={view?.diff} fileChangeId={view?.fileChangeId} />
+              {view?.fileChangeId && (
+                <Button size="sm" variant="ghost" onClick={() => void openChange(view.fileChangeId!)}>
+                  <FileCode2 /> Diff'i editörde aç
+                </Button>
+              )}
+            </>
+          )}
+          {view?.output && !(isFileEdit && status === 'done') && (
+            <pre
+              className={cn(
+                'selectable max-h-80 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-[#0a0c0f] p-2 font-mono text-[11.5px] leading-relaxed',
+                view.isError ? 'text-[#fecaca]' : 'text-muted'
+              )}
+            >
+              {view.output}
+            </pre>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

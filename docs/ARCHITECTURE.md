@@ -1,0 +1,95 @@
+# CodePartner — Mimari
+
+## 1. Teknoloji seçimleri (2026-11 itibarıyla kararlı sürümler)
+| Alan | Seçim | Not |
+|------|-------|-----|
+| Kabuk | Electron 45 | Node 24 tabanlı main process |
+| Derleme | electron-vite 6 + Vite 8 | main / preload / renderer tek yapılandırma |
+| UI | React 19, Tailwind CSS 4, shadcn/ui tarzı bileşenler (Radix), Lucide | Bileşenler `src/renderer/src/components/ui` altında kopya-sahiplik modeliyle |
+| State | Zustand 5 | Renderer içi |
+| Doğrulama | Zod 4 | IPC, ayarlar, araç parametreleri |
+| Terminal | node-pty 1.1 (N-API prebuild) + @xterm/xterm 6 | Native rebuild gerektirmez |
+| Veritabanı | `node:sqlite` (Node 24 yerleşik) | Native bağımlılık yok, WAL modu |
+| Editör | Monaco (Aşama 3) | Diff görünümü |
+| Tarayıcı | Playwright (Aşama 6) | Ayrı profil |
+| Test | Vitest 5 | Birim + entegrasyon |
+| Paketleme | electron-builder 26 (NSIS) | Aşama 8 |
+
+> `node:sqlite` seçimi: better-sqlite3 her Electron sürümü için native rebuild gerektirir. Node 24'ün yerleşik SQLite modülü senkron API sunar ve Electron main process'te ek derleme gerektirmez. Repository katmanı soyutlandığı için ileride değiştirilebilir.
+
+## 2. Katmanlar
+```
+┌──────────────────────────── Renderer (React, sandbox) ────────────────────────────┐
+│  Sidebar · Header · Chat · Composer · RightPanel · TerminalPanel · Settings      │
+│  Zustand stores ── window.codepartner (yalnızca preload'un açtığı tipli API)     │
+└───────────────────────────────▲───────────────────────────────────────────────────┘
+                                │ ipcRenderer.invoke / on (kanal beyaz listesi)
+┌───────────────────────────────┴── Preload (contextBridge) ────────────────────────┐
+└───────────────────────────────▲───────────────────────────────────────────────────┘
+                                │ IPC Router: gönderen doğrulama + Zod şeması
+┌───────────────────────────────┴──────── Main Process ─────────────────────────────┐
+│ IPC Handlers                                                                      │
+│   ├─ Agent Runtime (döngü, plan, iptal, context yönetimi)          [Aşama 3]      │
+│   │     ├─ LLM Provider Layer (Ollama, LM Studio, OpenRouter, Custom) [Aşama 2/5] │
+│   │     └─ Tool Execution Engine ── Permission Engine ── Tool Registry [Aşama 3/4]│
+│   │            ├─ File tools · Terminal tools · Git tools                         │
+│   │            ├─ Computer Use Engine (Playwright, UI Automation)  [Aşama 6]      │
+│   │            └─ MCP client                                       [Aşama 7]      │
+│   ├─ Project Context Engine (ignore kuralları, retrieval, hafıza) [Aşama 3/7]     │
+│   ├─ Terminal Manager (node-pty)                                    [Aşama 1]     │
+│   ├─ Secrets (safeStorage)                                          [Aşama 1]     │
+│   └─ Persistence Layer (node:sqlite, migration, repository)         [Aşama 1]     │
+└───────────────────────────────────────────────────────────────────────────────────┘
+```
+
+## 3. Klasör yapısı
+```
+codepartner/
+├─ docs/                       Phase 0 dokümanları
+├─ electron.vite.config.ts
+├─ electron-builder.yml
+├─ src/
+│  ├─ shared/                  main + preload + renderer ortak tipler ve IPC sözleşmesi
+│  │  ├─ ipc-contract.ts       kanal adı → { input şeması, output tipi }
+│  │  └─ types.ts
+│  ├─ main/
+│  │  ├─ index.ts              uygulama başlatma
+│  │  ├─ window.ts             BrowserWindow + güvenlik ayarları + CSP
+│  │  ├─ ipc/                  router.ts (doğrulama), handlers/*
+│  │  ├─ persistence/          db.ts, migrations.ts, repositories/*
+│  │  ├─ security/             paths.ts (realpath/traversal), secrets.ts
+│  │  ├─ terminal/             pty-manager.ts, shells.ts
+│  │  ├─ providers/            [Aşama 2]
+│  │  ├─ agent/                [Aşama 3]
+│  │  ├─ tools/                [Aşama 3]
+│  │  └─ permissions/          [Aşama 4]
+│  ├─ preload/index.ts         contextBridge API
+│  └─ renderer/
+│     ├─ index.html
+│     └─ src/  main.tsx, App.tsx, components/, stores/, lib/
+└─ tests/                      vitest
+```
+
+## 4. IPC tasarımı
+- Tüm kanallar `src/shared/ipc-contract.ts` içinde tanımlıdır. Preload yalnızca bu listedeki kanalları açar.
+- Main tarafında `registerHandler(channel, handler)`:
+  1. `event.senderFrame` URL'si uygulamanın kendi origin'i mi (dev: Vite URL, prod: `file://` uygulama dizini)?
+  2. Gönderen `webContents` ana pencereye mi ait?
+  3. Girdi Zod şemasıyla `parse` edilir; hata → yapılandırılmış hata döner.
+  4. Handler hatası yutulmaz: loglanır (sırlar maskeli) ve `{ ok:false, error }` döner.
+- Olay akışları (terminal verisi, streaming token) main → renderer yönünde `webContents.send` ile, renderer'da preload'un tipli `on*` abonelik fonksiyonlarıyla alınır.
+
+## 5. Agent Runtime akışı (Aşama 3)
+```
+kullanıcı mesajı → context hazırla (proje talimatı, ilgili dosyalar, özet)
+  → LLM (stream) → metin | tool_call[]
+  → her tool_call: Zod parse → PermissionEngine.check → (gerekirse UI onayı) → execute
+  → sonuç (kırpılmış, sırlar maskeli) → LLM'e geri → ... (maxSteps / timeout / iptal)
+  → nihai rapor + değişen dosyalar listesi
+```
+Araç çağrısı üretimi ile çalıştırılması ayrıdır; çalıştırma kararı her zaman Permission Engine'dedir.
+
+## 6. Hata yönetimi
+- Main: tek merkezî logger; API anahtarları ve `Authorization` başlıkları maskeleme filtresinden geçer.
+- Renderer: ErrorBoundary + bildirim (toast).
+- DB: her yazma transaction içinde; açılışta `PRAGMA integrity_check`, başarısızsa dosya yedeklenip yeniden oluşturulur ve kullanıcı bilgilendirilir.

@@ -1,0 +1,483 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import {
+  ArrowLeft,
+  Bot,
+  Brain,
+  Cloud,
+  Cpu,
+  FolderCog,
+  Keyboard,
+  Monitor,
+  Palette,
+  Plug,
+  RefreshCw,
+  Server,
+  Shield,
+  SlidersHorizontal,
+  SquareTerminal,
+  Check
+} from 'lucide-react'
+import type { LocalProviderId, ProviderStatus, ShellId } from '@shared/types'
+import { useApp, type SettingsSection } from '../../stores/app'
+import { useModels } from '../../stores/models'
+import { useTerminals } from '../../stores/terminal'
+import { call, errorMessage } from '../../lib/api'
+import { cn, formatBytes, formatTokens } from '../../lib/utils'
+import { Button } from '../ui/button'
+import { Badge, Input, Switch } from '../ui/primitives'
+import { CapabilityIcons } from '../chat/ModelPicker'
+
+interface NavItem {
+  id: SettingsSection | string
+  label: string
+  icon: ReactNode
+  phase?: number
+}
+
+const NAV: NavItem[] = [
+  { id: 'general', label: 'Genel', icon: <SlidersHorizontal /> },
+  { id: 'appearance', label: 'Görünüm', icon: <Palette /> },
+  { id: 'providers', label: 'LLM sağlayıcıları', icon: <Server /> },
+  { id: 'models', label: 'Yerel modeller', icon: <Cpu /> },
+  { id: 'openrouter', label: 'OpenRouter', icon: <Cloud />, phase: 5 },
+  { id: 'agent', label: 'Agent ayarları', icon: <Bot /> },
+  { id: 'permissions', label: 'İzinler', icon: <Shield />, phase: 4 },
+  { id: 'computer', label: 'Computer Use', icon: <Monitor />, phase: 6 },
+  { id: 'terminal', label: 'Terminal', icon: <SquareTerminal /> },
+  { id: 'project', label: 'Proje ayarları', icon: <FolderCog />, phase: 4 },
+  { id: 'mcp', label: 'MCP', icon: <Plug />, phase: 7 },
+  { id: 'memory', label: 'Hafıza', icon: <Brain />, phase: 7 },
+  { id: 'shortcuts', label: 'Kısayollar', icon: <Keyboard /> }
+]
+
+export function SettingsView() {
+  const { settingsSection, openSettings, closeSettings } = useApp()
+  return (
+    <div className="flex min-h-0 flex-1">
+      <nav className="w-[220px] shrink-0 overflow-y-auto border-r border-border p-2">
+        <Button variant="ghost" size="sm" className="mb-2" onClick={closeSettings}>
+          <ArrowLeft /> Sohbete dön
+        </Button>
+        {NAV.map((n) => (
+          <button
+            key={n.id}
+            disabled={!!n.phase}
+            onClick={() => openSettings(n.id as SettingsSection)}
+            title={n.phase ? `Bu bölüm Aşama ${n.phase}'te eklenecek` : undefined}
+            className={cn(
+              'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] [&_svg]:size-4',
+              settingsSection === n.id ? 'bg-hover text-fg' : 'text-muted hover:bg-hover hover:text-fg',
+              n.phase && 'cursor-not-allowed opacity-50 hover:bg-transparent hover:text-muted'
+            )}
+          >
+            {n.icon}
+            <span className="flex-1">{n.label}</span>
+            {n.phase && <span className="text-[10px] text-subtle">Aşama {n.phase}</span>}
+          </button>
+        ))}
+      </nav>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-2xl px-8 py-8">
+          {settingsSection === 'general' && <GeneralSection />}
+          {settingsSection === 'appearance' && <AppearanceSection />}
+          {settingsSection === 'providers' && <ProvidersSection />}
+          {settingsSection === 'models' && <ModelsSection />}
+          {settingsSection === 'agent' && <AgentSection />}
+          {settingsSection === 'terminal' && <TerminalSection />}
+          {settingsSection === 'shortcuts' && <ShortcutsSection />}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Title({ children, desc }: { children: ReactNode; desc?: string }) {
+  return (
+    <div className="mb-6">
+      <h2 className="text-lg font-semibold">{children}</h2>
+      {desc && <p className="mt-1 text-[13px] text-muted">{desc}</p>}
+    </div>
+  )
+}
+
+function Row({ label, desc, children }: { label: string; desc?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-6 border-b border-border py-3.5 last:border-b-0">
+      <div className="min-w-0">
+        <div className="text-[13px] font-medium">{label}</div>
+        {desc && <div className="mt-0.5 text-[12px] text-muted">{desc}</div>}
+      </div>
+      <div className="shrink-0">{children}</div>
+    </div>
+  )
+}
+
+function Card({ children }: { children: ReactNode }) {
+  return <div className="rounded-lg border border-border bg-panel px-4">{children}</div>
+}
+
+function Segmented<T extends string | number>({ value, options, onChange }: { value: T; options: { value: T; label: string; disabled?: boolean }[]; onChange(v: T): void }) {
+  return (
+    <div className="flex rounded-md border border-border bg-panel-2 p-0.5">
+      {options.map((o) => (
+        <button
+          key={String(o.value)}
+          disabled={o.disabled}
+          onClick={() => onChange(o.value)}
+          className={cn(
+            'rounded px-2.5 py-1 text-[12px] disabled:opacity-40',
+            value === o.value ? 'bg-elevated text-fg shadow' : 'text-muted hover:text-fg'
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+// ---------------- Genel ----------------
+function GeneralSection() {
+  const info = useApp((s) => s.info)
+  return (
+    <>
+      <Title desc="Uygulama bilgileri ve veri konumu.">Genel</Title>
+      <Card>
+        <Row label="Arayüz dili" desc="Teknik çıktılar (log, hata ayrıntısı) orijinal dilinde gösterilir.">
+          <Badge>Türkçe</Badge>
+        </Row>
+        <Row label="Uygulama verisi" desc={<span className="font-mono">{info?.userDataPath}</span>}>
+          <Button size="sm" onClick={() => void call('app:openUserData')}>
+            Klasörü aç
+          </Button>
+        </Row>
+        <Row label="Gizli anahtar şifrelemesi" desc="API anahtarları Windows DPAPI (Electron safeStorage) ile şifrelenir.">
+          {info?.encryptionAvailable ? <Badge tone="ok">Kullanılabilir</Badge> : <Badge tone="danger">Kullanılamıyor</Badge>}
+        </Row>
+        <Row label="Sürüm">
+          <span className="font-mono text-[12px] text-muted">
+            CodePartner {info?.version} · Electron {info?.electron} · Node {info?.node} · SQLite {info?.sqlite}
+          </span>
+        </Row>
+      </Card>
+    </>
+  )
+}
+
+// ---------------- Görünüm ----------------
+function AppearanceSection() {
+  const settings = useApp((s) => s.settings)
+  const update = useApp((s) => s.updateSettings)
+  if (!settings) return null
+  return (
+    <>
+      <Title desc="CodePartner şu anda yalnızca koyu temayı destekler.">Görünüm</Title>
+      <Card>
+        <Row label="Tema">
+          <Badge>Koyu</Badge>
+        </Row>
+        <Row label="Arayüz yazı boyutu">
+          <Segmented
+            value={settings.ui.fontSize}
+            options={[13, 14, 15, 16].map((v) => ({ value: v, label: `${v}px` }))}
+            onChange={(v) => void update({ ui: { fontSize: v } })}
+          />
+        </Row>
+      </Card>
+    </>
+  )
+}
+
+// ---------------- Sağlayıcılar ----------------
+function ProvidersSection() {
+  const settings = useApp((s) => s.settings)
+  const statuses = useModels((s) => s.statuses)
+  if (!settings) return null
+  return (
+    <>
+      <Title desc="Yerel model sunucularının adreslerini yapılandırın. Yerel modeller verinizi bilgisayarınızdan dışarı göndermez.">
+        LLM sağlayıcıları
+      </Title>
+      <div className="flex flex-col gap-4">
+        <ProviderCard id="ollama" title="Ollama" hint="Varsayılan: http://localhost:11434" status={statuses.find((s) => s.providerId === 'ollama')} />
+        <ProviderCard id="lmstudio" title="LM Studio" hint="Varsayılan: http://localhost:1234/v1" status={statuses.find((s) => s.providerId === 'lmstudio')} />
+        <div className="rounded-lg border border-dashed border-border px-4 py-3 text-[12px] text-subtle">
+          OpenRouter ve özel OpenAI uyumlu sağlayıcılar (şifreli API anahtarı ile) Aşama 5'te eklenecek.
+        </div>
+      </div>
+    </>
+  )
+}
+
+function ProviderCard({ id, title, hint, status }: { id: LocalProviderId; title: string; hint: string; status?: ProviderStatus }) {
+  const settings = useApp((s) => s.settings)!
+  const update = useApp((s) => s.updateSettings)
+  const refresh = useModels((s) => s.refresh)
+  const conf = settings.providers[id]
+  const [url, setUrl] = useState(conf.baseUrl)
+  const [testing, setTesting] = useState(false)
+  const [result, setResult] = useState<ProviderStatus | null>(null)
+
+  useEffect(() => setUrl(conf.baseUrl), [conf.baseUrl])
+
+  const test = async (): Promise<void> => {
+    setTesting(true)
+    setResult(null)
+    try {
+      setResult(await call('providers:test', { providerId: id, baseUrl: url.trim() }))
+    } catch (err) {
+      setResult({ providerId: id, name: title, locality: 'local', enabled: true, baseUrl: url, connected: false, error: errorMessage(err), models: [], checkedAt: Date.now() })
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  const save = async (): Promise<void> => {
+    const r = await update({ providers: { [id]: { baseUrl: url.trim() } } })
+    if (r) void refresh(true)
+  }
+
+  const shown = result ?? status
+  const dirty = url.trim().replace(/\/+$/, '') !== conf.baseUrl
+
+  return (
+    <div className="rounded-lg border border-border bg-panel p-4">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="text-[14px] font-semibold">{title}</span>
+          <Badge tone="accent">Yerel</Badge>
+          {shown && conf.enabled && (shown.connected ? <Badge tone="ok">Bağlı{shown.version ? ` · v${shown.version}` : ''}</Badge> : <Badge tone="danger">Bağlı değil</Badge>)}
+        </div>
+        <Switch
+          checked={conf.enabled}
+          onCheckedChange={async (v) => {
+            const r = await update({ providers: { [id]: { enabled: v } } })
+            if (r) void refresh(true)
+          }}
+        />
+      </div>
+      <div className="mt-3 flex gap-2">
+        <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={hint} disabled={!conf.enabled} className="font-mono" />
+        <Button onClick={() => void test()} disabled={testing || !conf.enabled}>
+          <RefreshCw className={cn(testing && 'animate-spin')} /> Test et
+        </Button>
+        <Button variant="primary" onClick={() => void save()} disabled={!dirty || !conf.enabled}>
+          Kaydet
+        </Button>
+      </div>
+      <p className="mt-1.5 text-[11px] text-subtle">{hint}</p>
+      {shown && conf.enabled && (
+        <div className={cn('mt-3 rounded-md px-3 py-2 text-[12px]', shown.connected ? 'bg-ok/10 text-ok' : 'bg-danger/10 text-danger')}>
+          {shown.connected ? `Bağlantı başarılı — ${shown.models.length} sohbet modeli bulundu.` : shown.error}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ---------------- Yerel modeller ----------------
+function capText(v: string): string {
+  return v === 'yes' ? 'Var' : v === 'no' ? 'Yok' : 'Doğrulanmadı'
+}
+
+function ModelsSection() {
+  const { statuses, loading, refresh } = useModels()
+  const settings = useApp((s) => s.settings)
+  const update = useApp((s) => s.updateSettings)
+  const def = settings?.defaultModel
+  return (
+    <>
+      <Title desc="Sağlayıcılardan okunan kurulu modeller. Yetenekler sağlayıcı API'sinden alınır; doğrulanamayanlar öyle işaretlenir.">
+        Yerel modeller
+      </Title>
+      <div className="mb-3 flex justify-end">
+        <Button size="sm" onClick={() => void refresh(true)} disabled={loading}>
+          <RefreshCw className={cn(loading && 'animate-spin')} /> Yenile
+        </Button>
+      </div>
+      {statuses.map((s) => (
+        <div key={s.providerId} className="mb-5">
+          <h3 className="mb-2 flex items-center gap-2 text-[13px] font-semibold">
+            {s.name}
+            <span className="font-normal text-subtle">{s.connected ? `${s.models.length} model` : s.enabled ? 'bağlı değil' : 'devre dışı'}</span>
+          </h3>
+          {s.models.length === 0 ? (
+            <div className="rounded-lg border border-border bg-panel px-4 py-3 text-[12px] text-muted">
+              {s.connected ? 'Kurulu model yok.' : (s.error ?? 'Sağlayıcı devre dışı.')}
+              {s.providerId === 'ollama' && s.connected && (
+                <span className="block pt-1 text-subtle">
+                  Gemma 4 için terminalde örn. <code className="font-mono">ollama pull gemma4:12b</code> çalıştırabilirsiniz. Uygulama içi model indirme Aşama 2'nin sonraki adımında eklenecek.
+                </span>
+              )}
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-lg border border-border">
+              {s.models.map((m, i) => {
+                const isDefault = def?.providerId === m.providerId && def.modelId === m.id
+                return (
+                  <div key={m.id} className={cn('flex items-center gap-3 bg-panel px-4 py-2.5', i > 0 && 'border-t border-border')}>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 text-[13px] font-medium">
+                        <span className="truncate">{m.displayName}</span>
+                        <CapabilityIcons m={m} />
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-subtle">
+                        {[m.family, m.parameterSize, m.quantization, formatBytes(m.sizeBytes), m.capabilities.contextLength ? `${formatTokens(m.capabilities.contextLength)} bağlam` : 'bağlam bilinmiyor']
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-subtle">
+                        Araç çağırma: {capText(m.capabilities.tools)} · Görsel: {capText(m.capabilities.vision)} · Akıl yürütme: {capText(m.capabilities.reasoning)}
+                      </div>
+                    </div>
+                    {isDefault ? (
+                      <Badge tone="accent">
+                        <Check className="size-3" /> Varsayılan
+                      </Badge>
+                    ) : (
+                      <Button size="sm" variant="ghost" onClick={() => void update({ defaultModel: { providerId: m.providerId, modelId: m.id } })}>
+                        Varsayılan yap
+                      </Button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      ))}
+    </>
+  )
+}
+
+// ---------------- Agent ----------------
+function NumberField({ value, min, max, onCommit, suffix }: { value: number; min: number; max: number; onCommit(v: number): void; suffix?: string }) {
+  const [v, setV] = useState(String(value))
+  useEffect(() => setV(String(value)), [value])
+  const commit = (): void => {
+    const n = Number(v)
+    if (Number.isFinite(n) && n >= min && n <= max && n !== value) onCommit(n)
+    else setV(String(value))
+  }
+  return (
+    <div className="flex items-center gap-1.5">
+      <Input
+        type="number"
+        min={min}
+        max={max}
+        value={v}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === 'Enter' && commit()}
+        className="w-24 text-right"
+      />
+      {suffix && <span className="text-[12px] text-subtle">{suffix}</span>}
+    </div>
+  )
+}
+
+function AgentSection() {
+  const settings = useApp((s) => s.settings)
+  const update = useApp((s) => s.updateSettings)
+  if (!settings) return null
+  const a = settings.agent
+  return (
+    <>
+      <Title desc="Ajanın araç kullanımı ve çalışma sınırları. İzin modları (Onay iste / Otomatik / İzinleri atla) Aşama 4'te eklenecek; şu an yazma ve komut işlemleri her zaman onay ister.">
+        Agent ayarları
+      </Title>
+      <Card>
+        <Row label="Araçları kullan" desc="Kapalıyken model yalnızca sohbet eder; dosya ve terminal araçlarına erişemez.">
+          <Switch checked={a.toolsEnabled} onCheckedChange={(v) => void update({ agent: { toolsEnabled: v } })} />
+        </Row>
+        <Row label="Maksimum adım" desc="Bir görevde en fazla kaç model çağrısı yapılabileceği (sonsuz döngü koruması).">
+          <NumberField value={a.maxSteps} min={1} max={200} onCommit={(v) => void update({ agent: { maxSteps: v } })} />
+        </Row>
+        <Row label="Araç zaman aşımı" desc="Tek bir araç çağrısı için üst sınır.">
+          <NumberField value={a.toolTimeoutSec} min={5} max={3600} suffix="sn" onCommit={(v) => void update({ agent: { toolTimeoutSec: v } })} />
+        </Row>
+        <Row label="Komut zaman aşımı" desc="run_command için varsayılan süre; aşılırsa süreç ağacı sonlandırılır.">
+          <NumberField value={a.commandTimeoutSec} min={5} max={3600} suffix="sn" onCommit={(v) => void update({ agent: { commandTimeoutSec: v } })} />
+        </Row>
+        <Row
+          label="Araç çağırma protokolü"
+          desc="Otomatik: model tool calling destekliyorsa onu, desteklemiyorsa doğrulanmış metin protokolünü kullanır."
+        >
+          <Segmented
+            value={a.protocol}
+            options={[
+              { value: 'auto', label: 'Otomatik' },
+              { value: 'native', label: 'Tool calling' },
+              { value: 'text', label: 'Metin protokolü' }
+            ]}
+            onChange={(v) => void update({ agent: { protocol: v } })}
+          />
+        </Row>
+        <Row label="Sıcaklık (temperature)" desc="Düşük değerler daha tutarlı kod üretir.">
+          <Segmented
+            value={a.temperature}
+            options={[0, 0.2, 0.5, 0.8].map((v) => ({ value: v, label: String(v) }))}
+            onChange={(v) => void update({ agent: { temperature: v } })}
+          />
+        </Row>
+      </Card>
+    </>
+  )
+}
+
+// ---------------- Terminal ----------------
+function TerminalSection() {
+  const settings = useApp((s) => s.settings)
+  const update = useApp((s) => s.updateSettings)
+  const shells = useTerminals((s) => s.shells)
+  if (!settings) return null
+  return (
+    <>
+      <Title desc="Alt paneldeki etkileşimli terminal (node-pty / ConPTY).">Terminal</Title>
+      <Card>
+        <Row label="Varsayılan kabuk" desc="Yeni terminal sekmeleri bu kabukla açılır.">
+          <Segmented<ShellId>
+            value={settings.terminal.defaultShell}
+            options={shells.map((s) => ({ value: s.id, label: s.label.replace('Komut İstemi (CMD)', 'CMD'), disabled: !s.available }))}
+            onChange={(v) => void update({ terminal: { defaultShell: v } })}
+          />
+        </Row>
+        <Row label="Yazı boyutu">
+          <Segmented
+            value={settings.terminal.fontSize}
+            options={[12, 13, 14, 15].map((v) => ({ value: v, label: `${v}px` }))}
+            onChange={(v) => void update({ terminal: { fontSize: v } })}
+          />
+        </Row>
+      </Card>
+    </>
+  )
+}
+
+// ---------------- Kısayollar ----------------
+const SHORTCUTS: [string, string][] = [
+  ['Ctrl + N', 'Yeni sohbet'],
+  ['Ctrl + O', 'Proje klasörü aç'],
+  ['Ctrl + `', 'Terminal panelini aç/kapat'],
+  ['Ctrl + ,', 'Ayarlar'],
+  ['Ctrl + B', 'Görev adımları / değişiklikler panelini aç/kapat'],
+  ['Ctrl + S', 'Editördeki dosyayı kaydet'],
+  ['Enter', 'Mesaj gönder'],
+  ['Shift + Enter', 'Yeni satır'],
+  ['Esc', 'Yanıt üretimini durdur (composer odaktayken)']
+]
+
+function ShortcutsSection() {
+  return (
+    <>
+      <Title desc="Kısayolları özelleştirme sonraki sürümlerde eklenecek.">Kısayollar</Title>
+      <Card>
+        {SHORTCUTS.map(([k, d]) => (
+          <Row key={k} label={d}>
+            <kbd className="rounded border border-border bg-panel-2 px-2 py-0.5 font-mono text-[12px] text-muted">{k}</kbd>
+          </Row>
+        ))}
+      </Card>
+    </>
+  )
+}

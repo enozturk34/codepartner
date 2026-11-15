@@ -1,0 +1,98 @@
+import { BrowserWindow, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createLogger } from './logger'
+
+const log = createLogger('window')
+
+export const DEV_URL = process.env.ELECTRON_RENDERER_URL ?? null
+const RENDERER_HTML = path.join(__dirname, '../renderer/index.html')
+const RENDERER_DIR_URL = pathToFileURL(path.dirname(RENDERER_HTML)).href + '/'
+
+let mainWindow: BrowserWindow | null = null
+
+export const getMainWindow = (): BrowserWindow | null => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null)
+
+function isAppUrl(url: string): boolean {
+  if (DEV_URL) return url.startsWith(new URL(DEV_URL).origin + '/')
+  return url.startsWith(RENDERER_DIR_URL)
+}
+
+/** IPC gönderen doğrulaması: yalnızca ana pencerenin ana frame'i ve uygulamanın kendi adresi. */
+export function isTrustedSender(e: IpcMainEvent | IpcMainInvokeEvent): boolean {
+  const win = getMainWindow()
+  if (!win || e.sender !== win.webContents) return false
+  const frame = e.senderFrame
+  if (!frame || frame !== e.sender.mainFrame) return false
+  return isAppUrl(frame.url)
+}
+
+function hardenSession(): void {
+  const ses = session.defaultSession
+  // Kamera, mikrofon, bildirim vb. hiçbir izin verilmez.
+  ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false))
+  ses.setPermissionCheckHandler(() => false)
+  if (DEV_URL) {
+    // Geliştirmede Vite HMR için inline script ve websocket gerekir. Üretim CSP'si index.html'e build sırasında eklenir.
+    ses.webRequest.onHeadersReceived((details, cb) => {
+      cb({
+        responseHeaders: {
+          ...details.responseHeaders,
+          'Content-Security-Policy': [
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://localhost:* http://localhost:*; object-src 'none'; base-uri 'none'; frame-src 'none'"
+          ]
+        }
+      })
+    })
+  }
+}
+
+export function createMainWindow(): BrowserWindow {
+  hardenSession()
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 960,
+    minHeight: 600,
+    show: false,
+    title: 'CodePartner',
+    backgroundColor: '#0d0f12',
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#0d0f12', symbolColor: '#9aa3ae', height: 44 },
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
+      spellcheck: false
+    }
+  })
+  mainWindow = win
+
+  win.once('ready-to-show', () => win.show())
+
+  // Uygulama dışına gezinmeyi engelle; https bağlantıları varsayılan tarayıcıda aç.
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!isAppUrl(url)) {
+      e.preventDefault()
+      log.warn(`gezinme engellendi: ${url}`)
+    }
+  })
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//i.test(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  win.webContents.on('will-attach-webview', (e) => e.preventDefault())
+
+  if (DEV_URL) void win.loadURL(DEV_URL)
+  else void win.loadFile(RENDERER_HTML)
+
+  win.on('closed', () => {
+    mainWindow = null
+  })
+  return win
+}

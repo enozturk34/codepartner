@@ -1,0 +1,21 @@
+# Windows paketleme yapılandırması — Aşama 8'de doğrulanacak (henüz installer üretilip test edilmedi).
+appId: com.codepartner.app
+productName: CodePartner
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+asarUnpack:
+  - node_modules/node-pty/**
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: CodePartner

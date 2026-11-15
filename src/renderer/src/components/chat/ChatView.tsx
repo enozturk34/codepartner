@@ -1,0 +1,132 @@
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { Cpu, MessageSquarePlus, Pause, ShieldAlert } from 'lucide-react'
+import type { ModelRef } from '@shared/types'
+import { selectActiveProject, selectActiveSession, useApp } from '../../stores/app'
+import { useChat } from '../../stores/chat'
+import { useModels } from '../../stores/models'
+import { AssistantMessage, OrphanToolMessage, StreamingMessage, UserMessage } from './MessageItem'
+import { Composer } from './Composer'
+import { Button } from '../ui/button'
+
+export function ChatView() {
+  const app = useApp()
+  const project = useApp(selectActiveProject)
+  const session = useApp(selectActiveSession)
+  const messages = useChat((s) => (session ? s.messages[session.id] : undefined))
+  const stream = useChat((s) => (session ? s.streams[session.id] : undefined))
+  const tools = useChat((s) => (session ? s.tools[session.id] : undefined))
+  const chat = useChat()
+  const statuses = useModels((s) => s.statuses)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const stickRef = useRef(true)
+
+  useEffect(() => {
+    if (session && !messages) void chat.load(session.id)
+  }, [session?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toolCount = tools ? Object.keys(tools).length : 0
+  const toolStatusKey = tools ? Object.values(tools).map((t) => t.status).join() : ''
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (el && stickRef.current) el.scrollTop = el.scrollHeight
+  }, [messages?.length, stream?.text, stream?.reasoning, session?.id, toolCount, toolStatusKey])
+
+  const model: ModelRef | null =
+    session?.providerId && session.modelId
+      ? { providerId: session.providerId as ModelRef['providerId'], modelId: session.modelId }
+      : (app.settings?.defaultModel ?? null)
+
+  const handleSend = async (text: string): Promise<boolean> => {
+    let s = session
+    if (!s) {
+      s = await app.newSession()
+      if (!s) return false
+      await chat.load(s.id)
+    }
+    stickRef.current = true
+    return chat.send(s.id, text)
+  }
+
+  const list = messages ?? []
+  // Asistan mesajlarındaki çağrılara bağlı araç sonuçları kart içinde gösterilir.
+  const linked = useMemo(() => new Set(list.flatMap((m) => m.meta?.toolCalls?.map((c) => c.id) ?? [])), [list])
+  const noModels = statuses.length > 0 && statuses.every((s) => s.models.length === 0)
+
+  return (
+    <div className="flex min-h-0 min-w-[380px] flex-1 flex-col">
+      <div
+        ref={scrollRef}
+        className="min-h-0 flex-1 overflow-y-auto"
+        onScroll={(e) => {
+          const el = e.currentTarget
+          stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+        }}
+      >
+        {list.length === 0 && !stream ? (
+          <EmptyState projectName={project?.name ?? ''} noModels={noModels} hasModel={!!model} />
+        ) : (
+          <div className="mx-auto flex max-w-3xl flex-col gap-2.5 px-6 py-6">
+            {list.map((m) => {
+              if (m.role === 'user') return <UserMessage key={m.id} m={m} />
+              if (m.role === 'assistant') return <AssistantMessage key={m.id} m={m} tools={tools} />
+              if (m.role === 'tool' && !(m.meta?.toolCallId && linked.has(m.meta.toolCallId))) return <OrphanToolMessage key={m.id} m={m} />
+              return null
+            })}
+            {stream && (stream.text || stream.reasoning || stream.state === 'running') && stream.state !== 'awaiting_approval' && (
+              <StreamingMessage text={stream.text} reasoning={stream.reasoning} />
+            )}
+            {stream?.state === 'paused' && (
+              <div className="flex items-center gap-2 text-[12.5px] text-warning">
+                <Pause className="size-4" /> Ajan duraklatıldı. Devam ettirmek için composer'daki ▶ düğmesini kullanın.
+              </div>
+            )}
+            {stream?.state === 'awaiting_approval' && (
+              <div className="flex items-center gap-2 text-[12.5px] text-warning">
+                <ShieldAlert className="size-4" /> Ajan yukarıdaki işlem için onayınızı bekliyor.
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      <Composer
+        streaming={!!stream}
+        paused={stream?.state === 'paused'}
+        step={stream?.step ?? 0}
+        maxSteps={stream?.maxSteps ?? 0}
+        model={model}
+        toolsEnabled={app.settings?.agent.toolsEnabled ?? false}
+        onModel={(r) => void app.setSessionModel(r)}
+        onSend={handleSend}
+        onStop={() => session && void chat.cancel(session.id)}
+        onPause={() => session && void chat.pause(session.id)}
+        onResume={() => session && void chat.resume(session.id)}
+      />
+    </div>
+  )
+}
+
+function EmptyState({ projectName, noModels, hasModel }: { projectName: string; noModels: boolean; hasModel: boolean }) {
+  const openSettings = useApp((s) => s.openSettings)
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+      <MessageSquarePlus className="size-9 text-subtle" />
+      <h2 className="text-lg font-semibold">{projectName}</h2>
+      <p className="max-w-md text-[13px] text-muted">
+        Bu projede yeni bir sohbet başlatın. Ajan proje dosyalarını okuyabilir, düzenleyebilir ve komut çalıştırabilir; yazma ve komut işlemleri için onayınızı ister.
+      </p>
+      {(noModels || !hasModel) && (
+        <div className="mt-2 flex max-w-md flex-col items-center gap-2 rounded-lg border border-border bg-panel px-4 py-3 text-[12.5px] text-muted">
+          <span className="flex items-center gap-1.5">
+            <Cpu className="size-4 text-accent" />
+            {noModels
+              ? 'Kullanılabilir yerel model bulunamadı. Ollama veya LM Studio\'yu başlatıp bir model yükleyin.'
+              : 'Sohbete başlamak için composer\'daki model seçiciden bir model seçin.'}
+          </span>
+          <Button size="sm" variant="secondary" onClick={() => openSettings('providers')}>
+            Sağlayıcı ayarlarını aç
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}

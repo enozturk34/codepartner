@@ -1,0 +1,70 @@
+import { z, type ZodType } from 'zod'
+import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
+import { agentSettingsSchema, localProviderIdSchema, modelRefSchema, shellIdSchema } from '../settings'
+
+const id = z.string().uuid()
+const none = z.undefined()
+
+const partialSettings = z
+  .object({
+    ui: z.object({ fontSize: z.number() }).partial(),
+    agent: agentSettingsSchema.partial(),
+    terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number() }).partial(),
+    providers: z
+      .object({
+        ollama: z.object({ enabled: z.boolean(), baseUrl: z.string().max(500) }).partial(),
+        lmstudio: z.object({ enabled: z.boolean(), baseUrl: z.string().max(500) }).partial()
+      })
+      .partial(),
+    defaultModel: modelRefSchema.nullable()
+  })
+  .partial()
+  .strict()
+
+/** Her invoke kanalı için girdi şeması — eksik kanal derleme hatası verir. */
+export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> } = {
+  'app:info': none,
+  'app:openUserData': none,
+  'settings:get': none,
+  'settings:update': partialSettings,
+  'projects:list': none,
+  'projects:pickAndAdd': none,
+  'projects:open': z.object({ id }),
+  'projects:setPinned': z.object({ id, pinned: z.boolean() }),
+  'projects:remove': z.object({ id }),
+  'projects:reveal': z.object({ id }),
+  'sessions:list': z.object({ projectId: id }),
+  'sessions:create': z.object({ projectId: id, model: modelRefSchema.nullable().optional() }),
+  'sessions:rename': z.object({ id, title: z.string().trim().min(1).max(200) }),
+  'sessions:setModel': z.object({ id, model: modelRefSchema }),
+  'sessions:delete': z.object({ id }),
+  'messages:list': z.object({ sessionId: id }),
+  'providers:status': z.object({ refresh: z.boolean().optional() }),
+  'providers:test': z.object({ providerId: localProviderIdSchema, baseUrl: z.string().url().max(500) }),
+  'chat:send': z.object({ sessionId: id, content: z.string().trim().min(1).max(200_000) }),
+  'chat:cancel': z.object({ requestId: id }),
+  // Araç çağrı kimlikleri sağlayıcıdan gelir (UUID olmayabilir); karakter kümesi sınırlandırılır.
+  'agent:approve': z.object({ toolCallId: z.string().min(1).max(200).regex(/^[\w.:-]+$/), decision: z.enum(['allow', 'allow_session', 'deny']) }),
+  'agent:pause': z.object({ requestId: id }),
+  'agent:resume': z.object({ requestId: id }),
+  'agent:plan': z.object({ sessionId: id }),
+  'tools:list': z.object({ sessionId: id }),
+  'files:changes': z.object({ sessionId: id }),
+  'files:change': z.object({ id }),
+  'files:read': z.object({ projectId: id, path: z.string().min(1).max(1000) }),
+  'files:write': z.object({ projectId: id, path: z.string().min(1).max(1000), content: z.string().max(5_000_000) }),
+  'terminal:shells': none,
+  'terminal:create': z.object({
+    shell: shellIdSchema,
+    projectId: id.nullable(),
+    cols: z.number().int().min(2).max(1000),
+    rows: z.number().int().min(1).max(500)
+  }),
+  'terminal:kill': z.object({ id }),
+  'terminal:list': none
+}
+
+export const sendSchemas: { [C in SendChannel]: ZodType<SendMap[C]> } = {
+  'terminal:write': z.object({ id, data: z.string().max(1_000_000) }),
+  'terminal:resize': z.object({ id, cols: z.number().int().min(2).max(1000), rows: z.number().int().min(1).max(500) })
+}

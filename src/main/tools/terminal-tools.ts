@@ -1,0 +1,259 @@
+// Terminal araçları: tek seferlik komut (run_command) ve etkileşimli oturumlar (node-pty).
+import { spawn, execFile } from 'node:child_process'
+import { existsSync, statSync } from 'node:fs'
+import { z } from 'zod'
+import type { ToolRisk } from '@shared/types'
+import { resolveWithinRoot } from '../security/paths'
+import { classifyCommand } from '../permissions/command-risk'
+import { getShell } from '../terminal/shells'
+import { childEnv, stripAnsi } from '../terminal/pty-manager'
+import { defineTool, ToolError, type ToolDefinition } from './types'
+
+const MAX_OUTPUT = 30_000
+const HEAD = 6_000
+
+function clip(s: string): string {
+  if (s.length <= MAX_OUTPUT) return s
+  return `${s.slice(0, HEAD)}\n… (${s.length - MAX_OUTPUT} karakter atlandı) …\n${s.slice(-(MAX_OUTPUT - HEAD))}`
+}
+
+function execRisk(root: string, command: string, cwd?: string): ToolRisk {
+  if (cwd) resolveWithinRoot(root, cwd)
+  const c = classifyCommand(command)
+  return { kind: 'exec', scope: 'project', protectedReason: c.protectedReason }
+}
+
+/** Süreç ağacını sonlandırır (Windows: taskkill /T /F). */
+export function killTree(pid: number): Promise<void> {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') {
+      try {
+        process.kill(-pid, 'SIGKILL')
+      } catch {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {
+          /* zaten bitti */
+        }
+      }
+      return resolve()
+    }
+    execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve())
+  })
+}
+
+export interface CommandResult {
+  exitCode: number | null
+  output: string
+  timedOut: boolean
+  cancelled: boolean
+  durationMs: number
+}
+
+/**
+ * Komutu PowerShell veya CMD ile çalıştırır. Komut metni tek bir argüman olarak geçirilir;
+ * kabuk komutları string birleştirme ile oluşturulmaz.
+ */
+export function runShellCommand(opts: { command: string; cwd: string; shell: 'powershell' | 'cmd'; timeoutMs: number; signal: AbortSignal }): Promise<CommandResult> {
+  const started = Date.now()
+  return new Promise((resolve, reject) => {
+    let file: string
+    let args: string[]
+    let verbatim = false
+    if (opts.shell === 'cmd') {
+      file = getShell('cmd').file
+      // cmd /s /c "…" : dış tırnaklar cmd tarafından kaldırılır (Node'un shell:true davranışıyla aynı)
+      args = ['/d', '/s', '/c', `"${opts.command}"`]
+      verbatim = true
+    } else {
+      file = getShell('powershell').file
+      const script = [
+        '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+        "$ProgressPreference = 'SilentlyContinue'",
+        opts.command,
+        '$__cpOk = $?',
+        'if (-not $__cpOk) { if ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 } }',
+        'exit 0'
+      ].join('\n')
+      args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script]
+    }
+    const child = spawn(file, args, {
+      cwd: opts.cwd,
+      env: childEnv({ NO_COLOR: '1', FORCE_COLOR: '0', CI: '1' }),
+      windowsHide: true,
+      windowsVerbatimArguments: verbatim,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    let out = ''
+    const onData = (d: Buffer): void => {
+      out += d.toString('utf8')
+      if (out.length > MAX_OUTPUT * 4) out = out.slice(0, HEAD) + out.slice(-(MAX_OUTPUT * 3))
+    }
+    child.stdout.on('data', onData)
+    child.stderr.on('data', onData)
+
+    let timedOut = false
+    let cancelled = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      if (child.pid) void killTree(child.pid)
+    }, opts.timeoutMs)
+    const onAbort = (): void => {
+      cancelled = true
+      if (child.pid) void killTree(child.pid)
+    }
+    opts.signal.addEventListener('abort', onAbort, { once: true })
+
+    child.on('error', (err) => {
+      clearTimeout(timer)
+      opts.signal.removeEventListener('abort', onAbort)
+      reject(err)
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      opts.signal.removeEventListener('abort', onAbort)
+      resolve({ exitCode: code, output: clip(stripAnsi(out).replace(/\r\n/g, '\n')), timedOut, cancelled, durationMs: Date.now() - started })
+    })
+  })
+}
+
+function resolveCwd(root: string, cwd?: string): string {
+  if (!cwd) return root
+  const abs = resolveWithinRoot(root, cwd)
+  if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new ToolError(`Çalışma klasörü bulunamadı: ${cwd}`)
+  return abs
+}
+
+const runCommand = defineTool({
+  name: 'run_command',
+  description:
+    'Proje klasöründe tek seferlik bir kabuk komutu çalıştırır, bitmesini bekler ve çıktı + çıkış kodunu döndürür (varsayılan PowerShell). Sunucu gibi sürekli çalışan işlemler için start_terminal_session kullanın. Etkileşimli girdi bekleyen komutlar çalıştırmayın.',
+  category: 'terminal',
+  schema: z.object({
+    command: z.string().min(1).max(20_000),
+    cwd: z.string().max(1000).optional().describe('Proje köküne göre göreli çalışma klasörü'),
+    shell: z.enum(['powershell', 'cmd']).default('powershell'),
+    timeout_sec: z.number().int().min(1).max(3600).optional()
+  }),
+  risk: (a, c) => execRisk(c.projectRoot, a.command, a.cwd),
+  summarize: (a) => `Komut: ${a.command.length > 120 ? a.command.slice(0, 120) + '…' : a.command}`,
+  async execute(a, ctx) {
+    const cwd = resolveCwd(ctx.projectRoot, a.cwd)
+    const r = await runShellCommand({
+      command: a.command,
+      cwd,
+      shell: a.shell,
+      timeoutMs: (a.timeout_sec ?? ctx.settings.commandTimeoutSec) * 1000,
+      signal: ctx.signal
+    })
+    const status = r.cancelled
+      ? 'iptal edildi'
+      : r.timedOut
+        ? `zaman aşımı (${a.timeout_sec ?? ctx.settings.commandTimeoutSec} sn) — süreç sonlandırıldı`
+        : `çıkış kodu ${r.exitCode}`
+    return {
+      output: `$ ${a.command}\n${r.output.trimEnd() || '(çıktı yok)'}\n[${status}, ${(r.durationMs / 1000).toFixed(1)} sn]`,
+      isError: r.cancelled || r.timedOut || r.exitCode !== 0
+    }
+  }
+})
+
+const startTerminal = defineTool({
+  name: 'start_terminal_session',
+  description:
+    'Uzun süre çalışacak işlemler (geliştirme sunucusu, izleme modu) için kalıcı bir etkileşimli terminal açar. Kullanıcı bu terminali alt panelde görür. Komut göndermek için send_terminal_input, çıktı için read_terminal_output kullanın.',
+  category: 'terminal',
+  schema: z.object({
+    shell: z.enum(['powershell', 'pwsh', 'cmd']).default('powershell'),
+    cwd: z.string().max(1000).optional(),
+    command: z.string().max(20_000).optional().describe('Açılışta çalıştırılacak komut')
+  }),
+  risk: (a, c) => execRisk(c.projectRoot, a.command ?? '', a.cwd),
+  summarize: (a) => `Terminal aç${a.command ? `: ${a.command}` : ''}`,
+  async execute(a, ctx) {
+    const cwd = resolveCwd(ctx.projectRoot, a.cwd)
+    const info = ctx.ptys.create(a.shell, cwd, 120, 30, 'agent')
+    if (a.command) ctx.ptys.write(info.id, `${a.command}\r`)
+    await new Promise((r) => setTimeout(r, 1500))
+    const out = ctx.ptys.read(info.id, 0)
+    return { output: `Terminal açıldı: id=${info.id} (pid ${info.pid})\n--- çıktı ---\n${clip(out.text).trimEnd()}\n[sonraki okuma konumu: ${out.next}]` }
+  }
+})
+
+const readTerminal = defineTool({
+  name: 'read_terminal_output',
+  description: 'Bir terminal oturumunun çıktısını okur. "since" verilirse yalnızca o konumdan sonraki yeni çıktı döner.',
+  category: 'terminal',
+  schema: z.object({
+    id: z.string().uuid(),
+    since: z.number().int().min(0).default(0),
+    wait_ms: z.number().int().min(0).max(30_000).default(0).describe('Okumadan önce bekleme süresi')
+  }),
+  risk: () => ({ kind: 'read', scope: 'project' }),
+  summarize: (a) => `Terminal çıktısını oku (${a.id.slice(0, 8)})`,
+  async execute(a, ctx) {
+    if (!ctx.ptys.has(a.id)) throw new ToolError(`Terminal bulunamadı: ${a.id}`)
+    if (a.wait_ms) await new Promise((r) => setTimeout(r, a.wait_ms))
+    const r = ctx.ptys.read(a.id, a.since)
+    const state = r.exitCode === null ? 'çalışıyor' : `kapandı (çıkış kodu ${r.exitCode})`
+    return { output: `${r.dropped ? `(${r.dropped} karakter tampondan taştı)\n` : ''}${clip(r.text).trimEnd() || '(yeni çıktı yok)'}\n[durum: ${state}; sonraki okuma konumu: ${r.next}]` }
+  }
+})
+
+const sendInput = defineTool({
+  name: 'send_terminal_input',
+  description: 'Etkileşimli terminale girdi gönderir (varsayılan olarak Enter ile). Ctrl+C için input="\\u0003", press_enter=false.',
+  category: 'terminal',
+  schema: z.object({ id: z.string().uuid(), input: z.string().max(20_000), press_enter: z.boolean().default(true) }),
+  risk: (a, c) => execRisk(c.projectRoot, a.input),
+  summarize: (a) => `Terminale gönder: ${a.input === '\u0003' ? 'Ctrl+C' : a.input.slice(0, 100)}`,
+  async execute(a, ctx) {
+    const info = ctx.ptys.info(a.id)
+    if (!info) throw new ToolError(`Terminal bulunamadı: ${a.id}`)
+    if (info.exitCode !== null) throw new ToolError('Terminal kapanmış')
+    const before = ctx.ptys.read(a.id, 0).next
+    ctx.ptys.write(a.id, a.input + (a.press_enter ? '\r' : ''))
+    await new Promise((r) => setTimeout(r, 1000))
+    const r = ctx.ptys.read(a.id, before)
+    return { output: `${clip(r.text).trimEnd() || '(henüz çıktı yok)'}\n[sonraki okuma konumu: ${r.next}]` }
+  }
+})
+
+const stopProcess = defineTool({
+  name: 'stop_process',
+  description: 'Bir terminal oturumunu ve içinde çalışan süreç ağacını sonlandırır.',
+  category: 'terminal',
+  schema: z.object({ id: z.string().uuid() }),
+  risk: () => ({ kind: 'exec', scope: 'project' }),
+  summarize: (a) => `Süreci durdur (${a.id.slice(0, 8)})`,
+  async execute(a, ctx) {
+    const info = ctx.ptys.info(a.id)
+    if (!info) throw new ToolError(`Terminal bulunamadı: ${a.id}`)
+    if (info.exitCode !== null) return { output: `Terminal zaten kapalı (çıkış kodu ${info.exitCode}).` }
+    ctx.ptys.kill(a.id)
+    const start = Date.now()
+    while (ctx.ptys.info(a.id)?.exitCode === null && Date.now() - start < 5000) await new Promise((r) => setTimeout(r, 100))
+    const after = ctx.ptys.info(a.id)
+    return { output: after?.exitCode !== null ? `Durduruldu (çıkış kodu ${after?.exitCode}).` : 'Durdurma sinyali gönderildi.' }
+  }
+})
+
+const listProcesses = defineTool({
+  name: 'list_processes',
+  description: 'CodePartner tarafından yönetilen terminal oturumlarını listeler (kullanıcınınkiler ve ajanınkiler).',
+  category: 'terminal',
+  schema: z.object({}),
+  risk: () => ({ kind: 'read', scope: 'project' }),
+  summarize: () => 'Terminalleri listele',
+  async execute(_a, ctx) {
+    const list = ctx.ptys.list()
+    if (!list.length) return { output: 'Açık terminal yok.' }
+    return {
+      output: list
+        .map((t) => `${t.id}  ${t.owner === 'agent' ? 'ajan' : 'kullanıcı'}  ${t.shell}  pid=${t.pid}  ${t.exitCode === null ? 'çalışıyor' : `kapandı(${t.exitCode})`}  ${t.cwd}`)
+        .join('\n')
+    }
+  }
+})
+
+export const TERMINAL_TOOLS: ToolDefinition[] = [runCommand, startTerminal, readTerminal, sendInput, stopProcess, listProcesses] as ToolDefinition[]

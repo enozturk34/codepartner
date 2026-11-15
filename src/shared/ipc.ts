@@ -1,0 +1,143 @@
+// IPC sözleşmesi: kanal adları ve girdi/çıktı tipleri.
+// Çalışma zamanı doğrulaması main tarafında (src/main/ipc/schemas.ts) Zod ile yapılır.
+// Preload yalnızca buradaki listelerde yer alan kanalları açar.
+
+import type {
+  AppInfo,
+  AppSettings,
+  ApprovalDecision,
+  ChatStreamEvent,
+  FileChange,
+  FileChangeDetail,
+  PlanStep,
+  ToolCallView,
+  LocalProviderId,
+  Message,
+  ModelRef,
+  Project,
+  ProviderStatus,
+  Session,
+  ShellId,
+  ShellInfo,
+  TerminalInfo
+} from './types'
+
+export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string }
+
+export type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] }
+
+/** renderer → main, yanıt bekleyen çağrılar */
+export interface InvokeMap {
+  'app:info': { in: void; out: AppInfo }
+  'app:openUserData': { in: void; out: void }
+
+  'settings:get': { in: void; out: AppSettings }
+  'settings:update': { in: DeepPartial<AppSettings>; out: AppSettings }
+
+  'projects:list': { in: void; out: Project[] }
+  'projects:pickAndAdd': { in: void; out: Project | null }
+  'projects:open': { in: { id: string }; out: Project }
+  'projects:setPinned': { in: { id: string; pinned: boolean }; out: Project }
+  'projects:remove': { in: { id: string }; out: void }
+  'projects:reveal': { in: { id: string }; out: void }
+
+  'sessions:list': { in: { projectId: string }; out: Session[] }
+  'sessions:create': { in: { projectId: string; model?: ModelRef | null }; out: Session }
+  'sessions:rename': { in: { id: string; title: string }; out: Session }
+  'sessions:setModel': { in: { id: string; model: ModelRef }; out: Session }
+  'sessions:delete': { in: { id: string }; out: void }
+  'messages:list': { in: { sessionId: string }; out: Message[] }
+
+  'providers:status': { in: { refresh?: boolean }; out: ProviderStatus[] }
+  'providers:test': { in: { providerId: LocalProviderId; baseUrl: string }; out: ProviderStatus }
+
+  'chat:send': { in: { sessionId: string; content: string }; out: { requestId: string; interjected: boolean } }
+  'chat:cancel': { in: { requestId: string }; out: { cancelled: boolean } }
+
+  'agent:approve': { in: { toolCallId: string; decision: ApprovalDecision }; out: { ok: boolean } }
+  'agent:pause': { in: { requestId: string }; out: { ok: boolean } }
+  'agent:resume': { in: { requestId: string }; out: { ok: boolean } }
+  'agent:plan': { in: { sessionId: string }; out: PlanStep[] }
+  'tools:list': { in: { sessionId: string }; out: ToolCallView[] }
+
+  'files:changes': { in: { sessionId: string }; out: FileChange[] }
+  'files:change': { in: { id: string }; out: FileChangeDetail }
+  'files:read': { in: { projectId: string; path: string }; out: { path: string; content: string } }
+  'files:write': { in: { projectId: string; path: string; content: string }; out: FileChange }
+
+  'terminal:shells': { in: void; out: ShellInfo[] }
+  'terminal:create': {
+    in: { shell: ShellId; projectId: string | null; cols: number; rows: number }
+    out: TerminalInfo
+  }
+  'terminal:kill': { in: { id: string }; out: void }
+  'terminal:list': { in: void; out: TerminalInfo[] }
+}
+
+/** renderer → main, tek yönlü (yüksek frekanslı) mesajlar */
+export interface SendMap {
+  'terminal:write': { id: string; data: string }
+  'terminal:resize': { id: string; cols: number; rows: number }
+}
+
+/** main → renderer olayları */
+export interface EventMap {
+  'terminal:data': { id: string; data: string }
+  'terminal:exit': { id: string; exitCode: number }
+  'terminal:created': TerminalInfo
+  'chat:event': ChatStreamEvent
+}
+
+export type InvokeChannel = keyof InvokeMap
+export type SendChannel = keyof SendMap
+export type EventChannel = keyof EventMap
+
+export const INVOKE_CHANNELS = [
+  'app:info',
+  'app:openUserData',
+  'settings:get',
+  'settings:update',
+  'projects:list',
+  'projects:pickAndAdd',
+  'projects:open',
+  'projects:setPinned',
+  'projects:remove',
+  'projects:reveal',
+  'sessions:list',
+  'sessions:create',
+  'sessions:rename',
+  'sessions:setModel',
+  'sessions:delete',
+  'messages:list',
+  'providers:status',
+  'providers:test',
+  'chat:send',
+  'chat:cancel',
+  'agent:approve',
+  'agent:pause',
+  'agent:resume',
+  'agent:plan',
+  'tools:list',
+  'files:changes',
+  'files:change',
+  'files:read',
+  'files:write',
+  'terminal:shells',
+  'terminal:create',
+  'terminal:kill',
+  'terminal:list'
+] as const satisfies readonly InvokeChannel[]
+
+export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]
+
+export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event'] as const satisfies readonly EventChannel[]
+
+/** Preload'un renderer'a açtığı API */
+export interface CodePartnerBridge {
+  invoke<C extends InvokeChannel>(
+    channel: C,
+    ...args: InvokeMap[C]['in'] extends void ? [] : [InvokeMap[C]['in']]
+  ): Promise<IpcResult<InvokeMap[C]['out']>>
+  send<C extends SendChannel>(channel: C, payload: SendMap[C]): void
+  on<C extends EventChannel>(channel: C, listener: (payload: EventMap[C]) => void): () => void
+}

@@ -1,0 +1,426 @@
+// Dosya araçları. Tüm yollar resolveWithinRoot ile doğrulanır (realpath + junction + hassas dosya).
+import { existsSync, statSync } from 'node:fs'
+import { mkdir, readFile, rename, rm, rmdir, stat, writeFile, readdir } from 'node:fs/promises'
+import path from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { z } from 'zod'
+import { applyPatch, createTwoFilesPatch, parsePatch } from 'diff'
+import { resolveWithinRoot } from '../security/paths'
+import type { ToolRisk } from '@shared/types'
+import { defineTool, ToolError, type ToolContext, type ToolDefinition, type ToolResult } from './types'
+import { isBinaryFile } from './project-files'
+
+const MAX_READ_BYTES = 5 * 1024 * 1024
+const MAX_SEARCH_FILE_BYTES = 1024 * 1024
+const MAX_DIFF_CHARS = 100_000
+
+const relPath = z.string().min(1).max(1000).describe('Proje köküne göre göreli yol (ör. src/index.ts)')
+
+const projectRisk = (kind: ToolRisk['kind']) => (root: string, ...paths: string[]): ToolRisk => {
+  for (const p of paths) resolveWithinRoot(root, p) // proje dışı / hassas yol → hata fırlatır
+  return { kind, scope: 'project' }
+}
+const readRisk = projectRisk('read')
+const writeRisk = projectRisk('write')
+const deleteRisk = projectRisk('delete')
+
+function resolve(ctx: ToolContext, p: string): { abs: string; rel: string } {
+  const abs = resolveWithinRoot(ctx.projectRoot, p)
+  return { abs, rel: ctx.files.toRel(abs) }
+}
+
+async function readText(abs: string): Promise<string> {
+  const s = await stat(abs)
+  if (!s.isFile()) throw new ToolError('Bu bir dosya değil')
+  if (s.size > MAX_READ_BYTES) throw new ToolError(`Dosya çok büyük (${s.size} bayt)`)
+  if (await isBinaryFile(abs)) throw new ToolError('İkili (binary) dosya okunamaz')
+  return readFile(abs, 'utf8')
+}
+
+/** Önce geçici dosyaya yazıp yeniden adlandırır; yarım yazılmış dosya bırakmaz. */
+async function atomicWrite(abs: string, content: string): Promise<void> {
+  await mkdir(path.dirname(abs), { recursive: true })
+  const tmp = `${abs}.cp-${randomBytes(4).toString('hex')}.tmp`
+  await writeFile(tmp, content, 'utf8')
+  try {
+    await rename(tmp, abs)
+  } catch (err) {
+    await rm(tmp, { force: true })
+    throw err
+  }
+}
+
+export function makeDiff(rel: string, before: string | null, after: string | null): string {
+  const d = createTwoFilesPatch(before === null ? '/dev/null' : `a/${rel}`, after === null ? '/dev/null' : `b/${rel}`, before ?? '', after ?? '', '', '', {
+    context: 3
+  })
+  return d.length > MAX_DIFF_CHARS ? `${d.slice(0, MAX_DIFF_CHARS)}\n… (diff kısaltıldı)` : d
+}
+
+function changeResult(ctx: ToolContext, msg: string, rel: string, op: 'create' | 'modify' | 'delete', before: string | null, after: string | null): ToolResult {
+  const change = ctx.recordChange({ path: rel, op, before, after })
+  return { output: msg, diff: makeDiff(rel, before, after), fileChangeId: change.id }
+}
+
+// ---------------- Okuma araçları ----------------
+
+const listFiles = defineTool({
+  name: 'list_files',
+  description: 'Bir klasördeki dosya ve klasörleri ağaç biçiminde listeler (.gitignore kurallarına uyar). Klasörler "/" ile biter.',
+  category: 'file',
+  schema: z.object({
+    path: relPath.default('.'),
+    depth: z.number().int().min(1).max(8).default(2).describe('Alt klasör derinliği'),
+    limit: z.number().int().min(1).max(2000).default(400)
+  }),
+  risk: (a, c) => readRisk(c.projectRoot, a.path),
+  summarize: (a) => `Listele: ${a.path}`,
+  async execute(a, ctx) {
+    const { abs, rel } = resolve(ctx, a.path)
+    if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new ToolError(`Klasör bulunamadı: ${a.path}`)
+    const { entries, truncated } = await ctx.files.walk(abs, { maxDepth: a.depth, limit: a.limit, signal: ctx.signal })
+    const base = rel === '.' ? '' : `${rel}/`
+    const lines = entries.map((e) => {
+      const inner = e.rel.slice(base.length)
+      const depth = inner.split('/').length - 1
+      return `${'  '.repeat(depth)}${path.posix.basename(inner)}${e.isDir ? '/' : ''}`
+    })
+    return {
+      output: `${rel}/\n${lines.join('\n') || '(boş)'}${truncated ? `\n… (${a.limit} öğe sınırına ulaşıldı)` : ''}`
+    }
+  }
+})
+
+const readFileTool = defineTool({
+  name: 'read_file',
+  description: 'Bir metin dosyasını satır numaralarıyla okur. Büyük dosyalarda offset/limit kullanın.',
+  category: 'file',
+  schema: z.object({
+    path: relPath,
+    offset: z.number().int().min(1).optional().describe('Başlangıç satırı (1 tabanlı)'),
+    limit: z.number().int().min(1).max(5000).default(2000).describe('Okunacak satır sayısı')
+  }),
+  risk: (a, c) => readRisk(c.projectRoot, a.path),
+  summarize: (a) => `Oku: ${a.path}${a.offset ? ` (satır ${a.offset}+)` : ''}`,
+  async execute(a, ctx) {
+    const { abs, rel } = resolve(ctx, a.path)
+    if (!existsSync(abs)) throw new ToolError(`Dosya bulunamadı: ${a.path}`)
+    const text = (await readText(abs)).replace(/^﻿/, '')
+    const lines = text.split(/\r?\n/)
+    const start = (a.offset ?? 1) - 1
+    const slice = lines.slice(start, start + a.limit)
+    const width = String(start + slice.length).length
+    const body = slice.map((l, i) => `${String(start + i + 1).padStart(width)}\t${l.length > 2000 ? l.slice(0, 2000) + '…' : l}`).join('\n')
+    const more = start + slice.length < lines.length ? `\n… (${lines.length} satırın ${start + 1}-${start + slice.length} arası gösterildi)` : ''
+    return { output: `${rel} (${lines.length} satır)\n${body}${more}` }
+  }
+})
+
+const inspectFile = defineTool({
+  name: 'inspect_file',
+  description: 'Dosya/klasör hakkında bilgi verir: tür, boyut, satır sayısı, değiştirilme zamanı, ikili olup olmadığı.',
+  category: 'file',
+  schema: z.object({ path: relPath }),
+  risk: (a, c) => readRisk(c.projectRoot, a.path),
+  summarize: (a) => `İncele: ${a.path}`,
+  async execute(a, ctx) {
+    const { abs, rel } = resolve(ctx, a.path)
+    if (!existsSync(abs)) return { output: `${rel}: mevcut değil` }
+    const s = await stat(abs)
+    if (s.isDirectory()) {
+      const n = (await readdir(abs)).length
+      return { output: `${rel}: klasör, ${n} öğe, değiştirilme ${s.mtime.toISOString()}` }
+    }
+    const binary = await isBinaryFile(abs)
+    let lines = ''
+    if (!binary && s.size <= MAX_READ_BYTES) {
+      const t = await readFile(abs, 'utf8')
+      lines = `, ${t.split(/\r?\n/).length} satır, satır sonu ${t.includes('\r\n') ? 'CRLF' : 'LF'}`
+    }
+    return { output: `${rel}: dosya, ${s.size} bayt${lines}, ${binary ? 'ikili' : 'metin'}, değiştirilme ${s.mtime.toISOString()}` }
+  }
+})
+
+const searchFiles = defineTool({
+  name: 'search_files',
+  description: 'Glob desenine uyan dosya yollarını bulur (ör. "src/**/*.ts", "**/package.json").',
+  category: 'file',
+  schema: z.object({
+    pattern: z.string().min(1).max(500),
+    path: relPath.default('.'),
+    limit: z.number().int().min(1).max(2000).default(300)
+  }),
+  risk: (a, c) => readRisk(c.projectRoot, a.path),
+  summarize: (a) => `Dosya ara: ${a.pattern}`,
+  async execute(a, ctx) {
+    const { abs } = resolve(ctx, a.path)
+    const { entries } = await ctx.files.walk(abs, { limit: 50_000, signal: ctx.signal })
+    const hits: string[] = []
+    for (const e of entries) {
+      if (e.isDir) continue
+      if (path.matchesGlob(e.rel, a.pattern) || path.matchesGlob(path.posix.basename(e.rel), a.pattern)) {
+        hits.push(e.rel)
+        if (hits.length >= a.limit) break
+      }
+    }
+    return { output: hits.length ? hits.join('\n') + (hits.length >= a.limit ? `\n… (${a.limit} sonuç sınırı)` : '') : 'Eşleşen dosya yok.' }
+  }
+})
+
+const searchInFiles = defineTool({
+  name: 'search_in_files',
+  description: 'Dosya içeriklerinde metin veya düzenli ifade arar; "yol:satır: içerik" biçiminde döner. Hassas dosyalar (.env, anahtarlar) taranmaz.',
+  category: 'file',
+  schema: z.object({
+    query: z.string().min(1).max(500),
+    regex: z.boolean().default(false),
+    case_sensitive: z.boolean().default(false),
+    path: relPath.default('.'),
+    glob: z.string().max(500).optional().describe('Yalnızca bu glob desenine uyan dosyalar'),
+    limit: z.number().int().min(1).max(1000).default(200)
+  }),
+  risk: (a, c) => readRisk(c.projectRoot, a.path),
+  summarize: (a) => `İçerikte ara: ${a.query}`,
+  async execute(a, ctx) {
+    const { abs } = resolve(ctx, a.path)
+    let re: RegExp
+    try {
+      re = new RegExp(a.regex ? a.query : a.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), a.case_sensitive ? '' : 'i')
+    } catch (err) {
+      throw new ToolError(`Geçersiz düzenli ifade: ${(err as Error).message}`)
+    }
+    const { entries } = await ctx.files.walk(abs, { limit: 50_000, signal: ctx.signal })
+    const hits: string[] = []
+    let scanned = 0
+    for (const e of entries) {
+      if (e.isDir || ctx.files.isSensitive(e.rel)) continue
+      if (a.glob && !path.matchesGlob(e.rel, a.glob)) continue
+      if (ctx.signal.aborted) break
+      try {
+        const s = await stat(e.abs)
+        if (s.size > MAX_SEARCH_FILE_BYTES || (await isBinaryFile(e.abs))) continue
+        scanned++
+        const lines = (await readFile(e.abs, 'utf8')).split(/\r?\n/)
+        for (let i = 0; i < lines.length; i++) {
+          if (re.test(lines[i]!)) {
+            hits.push(`${e.rel}:${i + 1}: ${lines[i]!.trim().slice(0, 300)}`)
+            if (hits.length >= a.limit) break
+          }
+        }
+      } catch {
+        continue
+      }
+      if (hits.length >= a.limit) break
+    }
+    return { output: hits.length ? hits.join('\n') + (hits.length >= a.limit ? `\n… (${a.limit} sonuç sınırı)` : '') : `Eşleşme yok (${scanned} dosya tarandı).` }
+  }
+})
+
+// ---------------- Yazma araçları ----------------
+
+const createFile = defineTool({
+  name: 'create_file',
+  description: 'Yeni bir dosya oluşturur (üst klasörler otomatik oluşturulur). Dosya zaten varsa hata verir; o durumda edit_file veya write_file kullanın.',
+  category: 'file',
+  schema: z.object({ path: relPath, content: z.string().max(5_000_000) }),
+  risk: (a, c) => writeRisk(c.projectRoot, a.path),
+  summarize: (a) => `Oluştur: ${a.path}`,
+  async execute(a, ctx) {
+    const { abs, rel } = resolve(ctx, a.path)
+    if (existsSync(abs)) throw new ToolError(`Dosya zaten var: ${rel}. Düzenlemek için edit_file kullanın.`)
+    await atomicWrite(abs, a.content)
+    return changeResult(ctx, `${rel} oluşturuldu (${a.content.split(/\r?\n/).length} satır).`, rel, 'create', null, a.content)
+  }
+})
+
+const writeFileTool = defineTool({
+  name: 'write_file',
+  description: 'Dosyanın tüm içeriğini yazar (yoksa oluşturur, varsa üzerine yazar). Küçük değişiklikler için edit_file tercih edin.',
+  category: 'file',
+  schema: z.object({ path: relPath, content: z.string().max(5_000_000) }),
+  risk: (a, c) => writeRisk(c.projectRoot, a.path),
+  summarize: (a) => `Yaz: ${a.path}`,
+  async execute(a, ctx) {
+    const { abs, rel } = resolve(ctx, a.path)
+    const before = existsSync(abs) ? await readText(abs) : null
+    await atomicWrite(abs, a.content)
+    return changeResult(ctx, `${rel} ${before === null ? 'oluşturuldu' : 'güncellendi'}.`, rel, before === null ? 'create' : 'modify', before, a.content)
+  }
+})
+
+const editFile = defineTool({
+  name: 'edit_file',
+  description:
+    'Dosyada old_string metnini new_string ile değiştirir. old_string dosyada birebir (boşluklar dahil) ve tek bir kez geçmelidir; birden çok yeri değiştirmek için replace_all=true verin. Önce read_file ile dosyayı okuyun.',
+  category: 'file',
+  schema: z.object({
+    path: relPath,
+    old_string: z.string().min(1),
+    new_string: z.string(),
+    replace_all: z.boolean().default(false)
+  }),
+  risk: (a, c) => writeRisk(c.projectRoot, a.path),
+  summarize: (a) => `Düzenle: ${a.path}`,
+  async execute(a, ctx) {
+    const { abs, rel } = resolve(ctx, a.path)
+    if (!existsSync(abs)) throw new ToolError(`Dosya bulunamadı: ${rel}`)
+    const before = await readText(abs)
+    let oldS = a.old_string
+    let newS = a.new_string
+    // Dosya CRLF kullanıyor ve model LF gönderdiyse satır sonlarını uyarla
+    if (!before.includes(oldS) && before.includes('\r\n') && !oldS.includes('\r\n')) {
+      oldS = oldS.replace(/\n/g, '\r\n')
+      newS = newS.replace(/\r?\n/g, '\r\n')
+    }
+    const count = before.split(oldS).length - 1
+    if (count === 0) throw new ToolError(`old_string ${rel} içinde bulunamadı. Dosyayı read_file ile tekrar okuyup birebir metni kullanın.`)
+    if (count > 1 && !a.replace_all) throw new ToolError(`old_string ${rel} içinde ${count} kez geçiyor. Daha fazla bağlam ekleyin veya replace_all=true kullanın.`)
+    if (oldS === newS) throw new ToolError('old_string ve new_string aynı; değişiklik yok.')
+    const after = a.replace_all ? before.split(oldS).join(newS) : before.replace(oldS, () => newS)
+    await atomicWrite(abs, after)
+    return changeResult(ctx, `${rel} düzenlendi (${a.replace_all ? count : 1} değişiklik).`, rel, 'modify', before, after)
+  }
+})
+
+function stripPrefix(name: string | undefined): string | null {
+  if (!name || name === '/dev/null') return null
+  return name.replace(/^[ab]\//, '').replace(/\t.*$/, '')
+}
+
+const applyPatchTool = defineTool({
+  name: 'apply_patch',
+  description:
+    'Unified diff biçimindeki bir yamayı uygular (birden çok dosya olabilir; "--- a/yol" / "+++ b/yol" başlıkları, yeni dosya için "--- /dev/null"). Yamanın tamamı uygulanamazsa hiçbir dosya değiştirilmez.',
+  category: 'file',
+  schema: z.object({ patch: z.string().min(1).max(5_000_000) }),
+  risk: (a, c) => {
+    const files = parsePatch(a.patch)
+    if (files.length === 0) throw new ToolError('Yamada dosya bulunamadı')
+    const paths = files.flatMap((f) => [stripPrefix(f.oldFileName), stripPrefix(f.newFileName)]).filter((p): p is string => !!p)
+    const deletes = files.some((f) => stripPrefix(f.newFileName) === null)
+    return (deletes ? deleteRisk : writeRisk)(c.projectRoot, ...paths)
+  },
+  summarize: (a) => {
+    const files = parsePatch(a.patch).map((f) => stripPrefix(f.newFileName) ?? stripPrefix(f.oldFileName))
+    return `Yama uygula: ${files.join(', ')}`
+  },
+  async execute(a, ctx) {
+    const files = parsePatch(a.patch)
+    // 1) Tüm sonuçları bellekte hesapla
+    const plan: Array<{ rel: string; abs: string; before: string | null; after: string | null }> = []
+    for (const f of files) {
+      const oldRel = stripPrefix(f.oldFileName)
+      const newRel = stripPrefix(f.newFileName)
+      const target = newRel ?? oldRel
+      if (!target) throw new ToolError('Yama dosya adı içermiyor')
+      const { abs, rel } = resolve(ctx, target)
+      const before = oldRel === null ? null : existsSync(abs) ? await readText(abs) : null
+      if (oldRel !== null && before === null) throw new ToolError(`Yamalanacak dosya bulunamadı: ${rel}`)
+      if (oldRel === null && existsSync(abs)) throw new ToolError(`Yeni dosya zaten var: ${rel}`)
+      if (newRel === null) {
+        plan.push({ rel, abs, before, after: null })
+        continue
+      }
+      const result = applyPatch(before ?? '', f)
+      if (result === false) throw new ToolError(`Yama ${rel} dosyasına uygulanamadı (bağlam satırları eşleşmiyor). Dosyayı yeniden okuyun.`)
+      plan.push({ rel, abs, before, after: result })
+    }
+    // 2) Uygula
+    const diffs: string[] = []
+    let lastChange = ''
+    for (const p of plan) {
+      if (p.after === null) await rm(p.abs)
+      else await atomicWrite(p.abs, p.after)
+      const op = p.before === null ? 'create' : p.after === null ? 'delete' : 'modify'
+      lastChange = ctx.recordChange({ path: p.rel, op, before: p.before, after: p.after }).id
+      diffs.push(makeDiff(p.rel, p.before, p.after))
+    }
+    return { output: `Yama uygulandı: ${plan.map((p) => p.rel).join(', ')}`, diff: diffs.join('\n'), fileChangeId: plan.length === 1 ? lastChange : undefined }
+  }
+})
+
+const deleteFile = defineTool({
+  name: 'delete_file',
+  description: 'Bir dosyayı veya BOŞ bir klasörü siler. Silinen içerik değişiklik günlüğüne kaydedilir.',
+  category: 'file',
+  schema: z.object({ path: relPath }),
+  risk: (a, c) => {
+    if (path.resolve(c.projectRoot, a.path) === path.resolve(c.projectRoot)) throw new ToolError('Proje kökü silinemez')
+    return deleteRisk(c.projectRoot, a.path)
+  },
+  summarize: (a) => `Sil: ${a.path}`,
+  async execute(a, ctx) {
+    const { abs, rel } = resolve(ctx, a.path)
+    if (!existsSync(abs)) throw new ToolError(`Bulunamadı: ${rel}`)
+    const s = await stat(abs)
+    if (s.isDirectory()) {
+      if ((await readdir(abs)).length > 0) throw new ToolError(`Klasör boş değil: ${rel}. Önce içindeki dosyaları silin.`)
+      await rmdir(abs)
+      return { output: `${rel}/ klasörü silindi.` }
+    }
+    const before = (await isBinaryFile(abs)) ? null : await readText(abs)
+    await rm(abs)
+    return changeResult(ctx, `${rel} silindi.`, rel, 'delete', before, null)
+  }
+})
+
+async function moveImpl(ctx: ToolContext, from: string, to: string): Promise<ToolResult> {
+  const src = resolve(ctx, from)
+  const dst = resolve(ctx, to)
+  if (!existsSync(src.abs)) throw new ToolError(`Kaynak bulunamadı: ${src.rel}`)
+  if (existsSync(dst.abs)) throw new ToolError(`Hedef zaten var: ${dst.rel}`)
+  await mkdir(path.dirname(dst.abs), { recursive: true })
+  await rename(src.abs, dst.abs)
+  const change = ctx.recordChange({ path: src.rel, newPath: dst.rel, op: 'rename', before: null, after: null })
+  return { output: `${src.rel} → ${dst.rel}`, fileChangeId: change.id }
+}
+
+const renameFile = defineTool({
+  name: 'rename_file',
+  description: 'Dosya veya klasörü aynı dizin içinde yeniden adlandırır.',
+  category: 'file',
+  schema: z.object({ path: relPath, new_name: z.string().min(1).max(255).regex(/^[^\\/:*?"<>|]+$/, 'Geçersiz dosya adı') }),
+  risk: (a, c) => writeRisk(c.projectRoot, a.path, path.join(path.dirname(a.path), a.new_name)),
+  summarize: (a) => `Yeniden adlandır: ${a.path} → ${a.new_name}`,
+  execute: (a, ctx) => moveImpl(ctx, a.path, path.join(path.dirname(a.path), a.new_name))
+})
+
+const moveFile = defineTool({
+  name: 'move_file',
+  description: 'Dosya veya klasörü proje içinde başka bir konuma taşır.',
+  category: 'file',
+  schema: z.object({ from: relPath, to: relPath }),
+  risk: (a, c) => writeRisk(c.projectRoot, a.from, a.to),
+  summarize: (a) => `Taşı: ${a.from} → ${a.to}`,
+  execute: (a, ctx) => moveImpl(ctx, a.from, a.to)
+})
+
+const createDirectory = defineTool({
+  name: 'create_directory',
+  description: 'Klasör oluşturur (üst klasörlerle birlikte).',
+  category: 'file',
+  schema: z.object({ path: relPath }),
+  risk: (a, c) => writeRisk(c.projectRoot, a.path),
+  summarize: (a) => `Klasör oluştur: ${a.path}`,
+  async execute(a, ctx) {
+    const { abs, rel } = resolve(ctx, a.path)
+    await mkdir(abs, { recursive: true })
+    return { output: `${rel}/ hazır.` }
+  }
+})
+
+export const FILE_TOOLS: ToolDefinition[] = [
+  listFiles,
+  readFileTool,
+  inspectFile,
+  searchFiles,
+  searchInFiles,
+  createFile,
+  writeFileTool,
+  editFile,
+  applyPatchTool,
+  deleteFile,
+  renameFile,
+  moveFile,
+  createDirectory
+] as ToolDefinition[]

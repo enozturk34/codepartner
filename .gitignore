@@ -1,0 +1,12 @@
+node_modules/
+out/
+dist/
+release/
+*.log
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.vite/
+coverage/
+tests/e2e/screenshots/

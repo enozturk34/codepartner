@@ -1,0 +1,96 @@
+import { z } from 'zod'
+import type { AppSettings } from '@shared/types'
+import type { DeepPartial } from '@shared/ipc'
+import type { KeyValueRepo } from './persistence/repositories'
+
+const httpUrl = z
+  .string()
+  .trim()
+  .url()
+  .refine((u) => /^https?:\/\//i.test(u), 'Yalnızca http/https adresleri kabul edilir')
+  .transform((u) => u.replace(/\/+$/, ''))
+
+export const shellIdSchema = z.enum(['powershell', 'pwsh', 'cmd', 'wsl'])
+export const localProviderIdSchema = z.enum(['ollama', 'lmstudio'])
+
+export const modelRefSchema = z.object({
+  providerId: localProviderIdSchema,
+  modelId: z.string().min(1).max(300)
+})
+
+export const agentSettingsSchema = z.object({
+  toolsEnabled: z.boolean(),
+  maxSteps: z.number().int().min(1).max(200),
+  toolTimeoutSec: z.number().int().min(5).max(3600),
+  commandTimeoutSec: z.number().int().min(5).max(3600),
+  protocol: z.enum(['auto', 'native', 'text']),
+  temperature: z.number().min(0).max(2)
+})
+
+export const settingsSchema = z.object({
+  ui: z.object({ fontSize: z.number().int().min(12).max(20) }),
+  agent: agentSettingsSchema,
+  terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number().int().min(10).max(24) }),
+  providers: z.object({
+    ollama: z.object({ enabled: z.boolean(), baseUrl: httpUrl }),
+    lmstudio: z.object({ enabled: z.boolean(), baseUrl: httpUrl })
+  }),
+  defaultModel: modelRefSchema.nullable()
+}) satisfies z.ZodType<AppSettings, unknown>
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  ui: { fontSize: 14 },
+  agent: {
+    toolsEnabled: true,
+    maxSteps: 30,
+    toolTimeoutSec: 300,
+    commandTimeoutSec: 120,
+    protocol: 'auto',
+    temperature: 0.2
+  },
+  terminal: { defaultShell: 'powershell', fontSize: 13 },
+  providers: {
+    ollama: { enabled: true, baseUrl: 'http://localhost:11434' },
+    lmstudio: { enabled: true, baseUrl: 'http://localhost:1234/v1' }
+  },
+  defaultModel: null
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+export function deepMerge<T>(base: T, patch: unknown): T {
+  if (!isPlainObject(base) || !isPlainObject(patch)) return (patch === undefined ? base : patch) as T
+  const out: Record<string, unknown> = { ...base }
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) continue
+    out[k] = isPlainObject(v) && isPlainObject(out[k]) ? deepMerge(out[k], v) : v
+  }
+  return out as T
+}
+
+const KEY = 'settings'
+
+export class SettingsService {
+  private cache: AppSettings
+
+  constructor(private readonly kv: KeyValueRepo) {
+    const stored = kv.get<unknown>(KEY)
+    // Eksik/eski alanlar varsayılanlarla tamamlanır; geçersizse varsayılana dönülür.
+    const merged = deepMerge(DEFAULT_SETTINGS, stored ?? {})
+    const parsed = settingsSchema.safeParse(merged)
+    this.cache = parsed.success ? parsed.data : DEFAULT_SETTINGS
+  }
+
+  get(): AppSettings {
+    return structuredClone(this.cache)
+  }
+
+  update(patch: DeepPartial<AppSettings>): AppSettings {
+    const next = settingsSchema.parse(deepMerge(this.cache, patch))
+    this.kv.set(KEY, next)
+    this.cache = next
+    return this.get()
+  }
+}

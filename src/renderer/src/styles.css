@@ -1,0 +1,164 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-bg: #0d0f12;
+  --color-panel: #121519;
+  --color-panel-2: #171b20;
+  --color-elevated: #1d2229;
+  --color-hover: #222831;
+  --color-border: #242a32;
+  --color-border-strong: #343c47;
+  --color-fg: #e7eaee;
+  --color-muted: #9aa3ae;
+  --color-subtle: #6b7480;
+  --color-accent: #2dd4bf;
+  --color-accent-strong: #14b8a6;
+  --color-accent-fg: #04201c;
+  --color-danger: #f87171;
+  --color-warning: #fbbf24;
+  --color-ok: #34d399;
+
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Code', 'Cascadia Mono', Consolas, 'Courier New', monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  html {
+    color-scheme: dark;
+  }
+  body {
+    margin: 0;
+    background: var(--color-bg);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-size: var(--ui-font-size, 14px);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    user-select: none;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+  textarea,
+  input,
+  .selectable {
+    user-select: text;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border-strong) transparent;
+  }
+}
+
+/* Gizli başlık çubuğu: sürüklenebilir bölgeler */
+.drag {
+  -webkit-app-region: drag;
+}
+.no-drag,
+.drag button,
+.drag input,
+.drag [role='button'],
+.drag a {
+  -webkit-app-region: no-drag;
+}
+
+/* Sohbet içeriği (Markdown) */
+.prose-cp {
+  line-height: 1.65;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.prose-cp > * + * {
+  margin-top: 0.75em;
+}
+.prose-cp h1,
+.prose-cp h2,
+.prose-cp h3 {
+  font-weight: 600;
+  line-height: 1.3;
+  margin-top: 1.2em;
+}
+.prose-cp h1 {
+  font-size: 1.35em;
+}
+.prose-cp h2 {
+  font-size: 1.2em;
+}
+.prose-cp h3 {
+  font-size: 1.05em;
+}
+.prose-cp ul {
+  list-style: disc;
+  padding-left: 1.4em;
+}
+.prose-cp ol {
+  list-style: decimal;
+  padding-left: 1.4em;
+}
+.prose-cp li + li {
+  margin-top: 0.25em;
+}
+.prose-cp a {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.prose-cp :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  background: var(--color-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+}
+.prose-cp blockquote {
+  border-left: 3px solid var(--color-border-strong);
+  padding-left: 0.9em;
+  color: var(--color-muted);
+}
+.prose-cp table {
+  border-collapse: collapse;
+  font-size: 0.92em;
+}
+.prose-cp th,
+.prose-cp td {
+  border: 1px solid var(--color-border);
+  padding: 0.35em 0.7em;
+}
+.prose-cp th {
+  background: var(--color-panel-2);
+}
+.prose-cp hr {
+  border-color: var(--color-border);
+}
+
+/* xterm kapsayıcısı */
+.xterm-host .xterm {
+  height: 100%;
+  padding: 6px 0 0 10px;
+}
+.xterm-host .xterm-viewport {
+  background-color: transparent !important;
+}
+
+@keyframes cp-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.cp-dot {
+  animation: cp-pulse 1.2s ease-in-out infinite;
+}

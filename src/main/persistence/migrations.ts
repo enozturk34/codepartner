@@ -1,0 +1,73 @@
+// Sıralı şema migration'ları. Her biri tek transaction içinde uygulanır,
+// sürüm PRAGMA user_version içinde tutulur. Var olan migration'lar asla değiştirilmez.
+
+export const MIGRATIONS: readonly string[] = [
+  /* 1 */ `
+  CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL UNIQUE,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    last_opened_at INTEGER NOT NULL
+  );
+  CREATE TABLE sessions (
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    provider_id TEXT,
+    model_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_sessions_project ON sessions(project_id, updated_at DESC);
+  CREATE TABLE messages (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('user','assistant','system','tool')),
+    content TEXT NOT NULL,
+    meta TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_messages_session ON messages(session_id, created_at);
+  CREATE TABLE app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE secrets (
+    name TEXT PRIMARY KEY,
+    cipher TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  `,
+  /* 2 — Aşama 3: araç çağrıları ve dosya değişiklik günlüğü */ `
+  CREATE TABLE tool_calls (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
+    tool TEXT NOT NULL,
+    args TEXT NOT NULL,
+    status TEXT NOT NULL,
+    decision TEXT,
+    output TEXT,
+    is_error INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER,
+    created_at INTEGER NOT NULL,
+    finished_at INTEGER
+  );
+  CREATE INDEX idx_tool_calls_session ON tool_calls(session_id, created_at);
+  CREATE TABLE file_changes (
+    id TEXT PRIMARY KEY,
+    session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+    tool_call_id TEXT REFERENCES tool_calls(id) ON DELETE SET NULL,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    new_path TEXT,
+    op TEXT NOT NULL CHECK (op IN ('create','modify','delete','rename')),
+    before_text TEXT,
+    after_text TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_file_changes_session ON file_changes(session_id, created_at);
+  `
+]

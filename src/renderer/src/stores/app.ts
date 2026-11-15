@@ -1,0 +1,250 @@
+import { create } from 'zustand'
+import type { AppInfo, AppSettings, ModelRef, Project, Session } from '@shared/types'
+import type { DeepPartial } from '@shared/ipc'
+import { call, errorMessage } from '../lib/api'
+import { toast } from './toast'
+
+export type SettingsSection =
+  | 'general'
+  | 'appearance'
+  | 'providers'
+  | 'models'
+  | 'agent'
+  | 'terminal'
+  | 'shortcuts'
+
+const LAST_PROJECT_KEY = 'cp.lastProject'
+
+function readLocal(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+function writeLocal(key: string, value: string | null): void {
+  try {
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, value)
+  } catch {
+    /* yoksay */
+  }
+}
+
+interface AppState {
+  ready: boolean
+  info: AppInfo | null
+  settings: AppSettings | null
+  projects: Project[]
+  activeProjectId: string | null
+  sessions: Session[]
+  activeSessionId: string | null
+  view: 'chat' | 'settings'
+  settingsSection: SettingsSection
+  terminalOpen: boolean
+
+  init(): Promise<void>
+  updateSettings(patch: DeepPartial<AppSettings>): Promise<AppSettings | null>
+  pickProject(): Promise<void>
+  openProject(id: string): Promise<void>
+  closeProject(): void
+  setPinned(id: string, pinned: boolean): Promise<void>
+  removeProject(id: string): Promise<void>
+  revealProject(id: string): Promise<void>
+  refreshSessions(): Promise<void>
+  newSession(): Promise<Session | null>
+  selectSession(id: string | null): void
+  renameSession(id: string, title: string): Promise<void>
+  deleteSession(id: string): Promise<void>
+  setSessionModel(ref: ModelRef): Promise<void>
+  patchSession(s: Session): void
+  openSettings(section?: SettingsSection): void
+  closeSettings(): void
+  toggleTerminal(open?: boolean): void
+}
+
+export const useApp = create<AppState>((set, get) => ({
+  ready: false,
+  info: null,
+  settings: null,
+  projects: [],
+  activeProjectId: null,
+  sessions: [],
+  activeSessionId: null,
+  view: 'chat',
+  settingsSection: 'general',
+  terminalOpen: false,
+
+  async init() {
+    try {
+      const [info, settings, projects] = await Promise.all([
+        call('app:info'),
+        call('settings:get'),
+        call('projects:list')
+      ])
+      set({ info, settings, projects })
+      const last = readLocal(LAST_PROJECT_KEY)
+      if (last && projects.some((p) => p.id === last)) await get().openProject(last)
+    } catch (err) {
+      toast.error(`Başlatma hatası: ${errorMessage(err)}`)
+    } finally {
+      set({ ready: true })
+    }
+  },
+
+  async updateSettings(patch) {
+    try {
+      const settings = await call('settings:update', patch)
+      set({ settings })
+      return settings
+    } catch (err) {
+      toast.error(errorMessage(err))
+      return null
+    }
+  },
+
+  async pickProject() {
+    try {
+      const p = await call('projects:pickAndAdd')
+      if (!p) return
+      set({ projects: await call('projects:list') })
+      await get().openProject(p.id)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async openProject(id) {
+    try {
+      const project = await call('projects:open', { id })
+      const sessions = await call('sessions:list', { projectId: id })
+      set((s) => ({
+        projects: s.projects.map((p) => (p.id === id ? project : p)),
+        activeProjectId: id,
+        sessions,
+        activeSessionId: sessions[0]?.id ?? null,
+        view: 'chat'
+      }))
+      writeLocal(LAST_PROJECT_KEY, id)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  closeProject() {
+    set({ activeProjectId: null, sessions: [], activeSessionId: null, view: 'chat' })
+    writeLocal(LAST_PROJECT_KEY, null)
+  },
+
+  async setPinned(id, pinned) {
+    try {
+      await call('projects:setPinned', { id, pinned })
+      set({ projects: await call('projects:list') })
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async removeProject(id) {
+    try {
+      await call('projects:remove', { id })
+      if (get().activeProjectId === id) get().closeProject()
+      set({ projects: await call('projects:list') })
+      toast.info('Proje listeden kaldırıldı (dosyalar silinmedi).')
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async revealProject(id) {
+    try {
+      await call('projects:reveal', { id })
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async refreshSessions() {
+    const projectId = get().activeProjectId
+    if (!projectId) return
+    try {
+      set({ sessions: await call('sessions:list', { projectId }) })
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async newSession() {
+    const projectId = get().activeProjectId
+    if (!projectId) {
+      toast.info('Önce bir proje açın.')
+      return null
+    }
+    try {
+      const s = await call('sessions:create', { projectId })
+      set((st) => ({ sessions: [s, ...st.sessions], activeSessionId: s.id, view: 'chat' }))
+      return s
+    } catch (err) {
+      toast.error(errorMessage(err))
+      return null
+    }
+  },
+
+  selectSession(id) {
+    set({ activeSessionId: id, view: 'chat' })
+  },
+
+  async renameSession(id, title) {
+    try {
+      get().patchSession(await call('sessions:rename', { id, title }))
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async deleteSession(id) {
+    try {
+      await call('sessions:delete', { id })
+      set((st) => {
+        const sessions = st.sessions.filter((s) => s.id !== id)
+        return {
+          sessions,
+          activeSessionId: st.activeSessionId === id ? (sessions[0]?.id ?? null) : st.activeSessionId
+        }
+      })
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async setSessionModel(ref) {
+    // Son seçilen model yeni oturumlar için varsayılan olur.
+    await get().updateSettings({ defaultModel: ref })
+    const id = get().activeSessionId
+    if (!id) return
+    try {
+      get().patchSession(await call('sessions:setModel', { id, model: ref }))
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  patchSession(s) {
+    set((st) => ({ sessions: st.sessions.map((x) => (x.id === s.id ? s : x)) }))
+  },
+
+  openSettings(section) {
+    set((s) => ({ view: 'settings', settingsSection: section ?? s.settingsSection }))
+  },
+  closeSettings() {
+    set({ view: 'chat' })
+  },
+  toggleTerminal(open) {
+    set((s) => ({ terminalOpen: open ?? !s.terminalOpen }))
+  }
+}))
+
+export const selectActiveProject = (s: AppState): Project | null =>
+  s.projects.find((p) => p.id === s.activeProjectId) ?? null
+export const selectActiveSession = (s: AppState): Session | null =>
+  s.sessions.find((x) => x.id === s.activeSessionId) ?? null
