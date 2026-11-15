@@ -186,3 +186,14 @@ CREATE TABLE response_cache (key TEXT PRIMARY KEY /* sha256 */, provider_id TEXT
   project_id TEXT REFERENCES projects(id) ON DELETE CASCADE, snapshot TEXT, events TEXT /* usage hariç */,
   input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL, created_at INTEGER, hits INTEGER, last_hit_at INTEGER);
 ```
+
+## Migration 9 (Aşama 9.7 — denetim günlükleri)
+```sql
+ALTER TABLE file_changes ADD COLUMN agent_id TEXT;      -- değişikliği yapan ajan
+ALTER TABLE file_changes ADD COLUMN before_hash TEXT;   -- önceki içeriğin SHA-256'sı (yoksa NULL)
+ALTER TABLE file_changes ADD COLUMN after_hash TEXT;    -- yeni içeriğin SHA-256'sı (silmede NULL)
+CREATE TABLE command_log (id TEXT PRIMARY KEY, agent_id TEXT, session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+  project_id TEXT REFERENCES projects(id) ON DELETE SET NULL, tool_call_id TEXT, tool TEXT, command TEXT, cwd TEXT,
+  exit_code INTEGER, timed_out INTEGER, cancelled INTEGER, output TEXT, started_at INTEGER, finished_at INTEGER);
+-- usage_records yeniden kurulur (veri korunur): cost_source CHECK'ine 'subscription' eklenir
+```

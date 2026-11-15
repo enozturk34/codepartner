@@ -139,6 +139,7 @@ const runCommand = defineTool({
   summarize: (a) => `Komut: ${a.command.length > 120 ? a.command.slice(0, 120) + '…' : a.command}`,
   async execute(a, ctx) {
     const cwd = resolveCwd(ctx.projectRoot, a.cwd)
+    const startedAt = Date.now()
     const r = await runShellCommand({
       command: a.command,
       cwd,
@@ -146,6 +147,7 @@ const runCommand = defineTool({
       timeoutMs: (a.timeout_sec ?? ctx.settings.commandTimeoutSec) * 1000,
       signal: ctx.signal
     })
+    ctx.recordCommand?.({ tool: 'run_command', command: a.command, cwd, exitCode: r.exitCode ?? null, timedOut: !!r.timedOut, cancelled: !!r.cancelled, output: r.output, startedAt, finishedAt: Date.now() })
     const status = r.cancelled
       ? 'iptal edildi'
       : r.timedOut
@@ -174,6 +176,7 @@ const startTerminal = defineTool({
     const cwd = resolveCwd(ctx.projectRoot, a.cwd)
     const info = ctx.ptys.create(a.shell, cwd, 120, 30, 'agent')
     if (a.command) ctx.ptys.write(info.id, `${a.command}\r`)
+    ctx.recordCommand?.({ tool: 'start_terminal_session', command: a.command ?? `(${a.shell} oturumu)`, cwd, exitCode: null, timedOut: false, cancelled: false, output: null, startedAt: Date.now(), finishedAt: null })
     await new Promise((r) => setTimeout(r, 1500))
     const out = ctx.ptys.read(info.id, 0)
     return { output: `Terminal açıldı: id=${info.id} (pid ${info.pid})\n--- çıktı ---\n${clip(out.text).trimEnd()}\n[sonraki okuma konumu: ${out.next}]` }
@@ -213,6 +216,7 @@ const sendInput = defineTool({
     if (info.exitCode !== null) throw new ToolError('Terminal kapanmış')
     const before = ctx.ptys.read(a.id, 0).next
     ctx.ptys.write(a.id, a.input + (a.press_enter ? '\r' : ''))
+    ctx.recordCommand?.({ tool: 'send_terminal_input', command: a.input === '\u0003' ? 'Ctrl+C' : a.input, cwd: info.cwd, exitCode: null, timedOut: false, cancelled: false, output: null, startedAt: Date.now(), finishedAt: null })
     await new Promise((r) => setTimeout(r, 1000))
     const r = ctx.ptys.read(a.id, before)
     return { output: `${clip(r.text).trimEnd() || '(henüz çıktı yok)'}\n[sonraki okuma konumu: ${r.next}]` }

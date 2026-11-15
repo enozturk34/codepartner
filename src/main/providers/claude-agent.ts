@@ -1,12 +1,18 @@
-// Claude Agent arka ucu (Aşama 9.2) — resmi Claude Code CLI'ını headless modda çalıştırır.
-// Yalnızca güncel resmi dokümanda (code.claude.com/docs/en/headless, /cli-reference, /agent-sdk/cost-tracking)
-// bulunan parametreler kullanılır:
-//   claude --bare -p "<görev>" --output-format stream-json --verbose --include-partial-messages
-//          --no-session-persistence --permission-mode <mod> --tools "<liste>" [--allowedTools ...]
-//          [--max-turns N] [--model <alias|ad>] [--append-system-prompt ...] [--max-budget-usd X] [--permission-prompts none]
-// Kimlik doğrulama: YALNIZCA Anthropic API anahtarı (ANTHROPIC_API_KEY). `--bare` modu OAuth kimlik bilgilerini ve
-// sistem anahtar zincirini hiç okumaz; claude.ai aboneliği/oturumu kullanılmaz (Anthropic, üçüncü taraf ürünlerde
-// claude.ai girişine önceden onay olmadan izin vermez). CodePartner OAuth token'larını okumaz, kopyalamaz, saklamaz.
+// Claude Agent arka ucu (Aşama 9.2, 9.7) — resmi, değiştirilmemiş Claude Code CLI'ını headless modda çalıştırır.
+// Yalnızca güncel resmi dokümanda (code.claude.com/docs/en/headless, /cli-reference, /permissions, /mcp,
+// /legal-and-compliance, /agent-sdk/cost-tracking) bulunan parametreler kullanılır:
+//   claude [--bare] -p "<görev>" --output-format stream-json --verbose --include-partial-messages --no-session-persistence
+//          --setting-sources user --settings '{"disableAllHooks":true}' --strict-mcp-config --mcp-config <dosya>
+//          --tools "" --allowedTools "mcp__codepartner__*" --permission-mode dontAsk [--permission-prompts none]
+//          [--max-turns N] [--model ad] [--append-system-prompt ...] [--max-budget-usd X]
+// 9.7 İzin köprüsü: yerleşik araçlar (Read/Edit/Write/Bash…) `--tools ""` ile kapatılır; Claude yalnızca CodePartner
+// MCP köprüsündeki araçları kullanabilir ve her çağrı CodePartner Permission Engine'den geçer.
+// `--setting-sources user`: projenin .claude/settings.json dosyası (ör. `env` bloğuyla ANTHROPIC_BASE_URL yönlendirmesi)
+// okunmaz. `disableAllHooks`: kanca çalıştırılmaz. `--strict-mcp-config`: yalnızca köprü sunucusu yüklenir.
+// Kimlik doğrulama iki ayrı seçenektir:
+//   - API anahtarı (varsayılan): `--bare` + ANTHROPIC_API_KEY (DPAPI). `--bare` OAuth kimlik bilgilerini okumaz.
+//   - Abonelik: yalnızca uygunluk kontrolü geçerse; kullanıcının resmi `claude auth login` akışıyla yaptığı kendi
+//     girişi CLI tarafından kullanılır. CodePartner OAuth token'larını okumaz, kopyalamaz, saklamaz.
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import os from 'node:os'
@@ -96,12 +102,14 @@ export function openOfficialLogin(cliPath: string, spawner: typeof spawn = spawn
 }
 
 export type ClaudeRole = 'research' | 'code' | 'test' | 'review'
+export type ClaudeAuthMode = 'api_key' | 'subscription'
 
 export interface ClaudeRunOptions {
   prompt: string
-  role: ClaudeRole
-  /** CodePartner izin modu → CLI izin ayarı (aşağıdaki permissionArgs) */
-  mode: 'ask' | 'auto' | 'bypass'
+  /** CodePartner MCP köprüsünün yapılandırma dosyası (`--mcp-config`) */
+  mcpConfigPath: string
+  /** Kimlik doğrulama yolu: API anahtarı (--bare) veya uygunluk kontrolünden geçmiş abonelik */
+  auth: ClaudeAuthMode
   model?: string | null
   maxTurns?: number | null
   appendSystemPrompt?: string | null
@@ -110,23 +118,35 @@ export interface ClaudeRunOptions {
   version?: string | null
 }
 
+/** Köprü sunucusunun MCP araç öneki (izin kuralı `mcp__<sunucu>__*`) */
+export const BRIDGE_ALLOW_RULE = 'mcp__codepartner__*'
+
 /**
- * İzin eşlemesi. Claude CLI araçları CodePartner'ın izin motorundan geçmez; bu nedenle muhafazakâr davranılır:
- * - Bash hiçbir modda verilmez (CodePartner'ın komut risk sınıflandırıcısı ve korunan işlem listesi atlanamaz).
- * - Ask modu ve dosya yazmayan roller: yalnızca okuma araçları (Read, Grep, Glob), onay gerektiren her şey reddedilir (dontAsk).
- * - Auto/Bypass + kod rolü: okuma + Edit/Write, `acceptEdits` (dosya düzenlemeleri çalışma dizininde onaysız).
- * `bypassPermissions` asla kullanılmaz.
+ * Araç ve izin bayrakları. Yerleşik araçların tamamı kapalı (`--tools ""`), yalnızca köprü araçları önceden izinli,
+ * geri kalan her şey reddedilir (`dontAsk`). Ask/Auto/Bypass kararları CodePartner tarafında verilir.
+ * `bypassPermissions` ve `--dangerously-skip-permissions` asla kullanılmaz.
  */
-export function permissionArgs(role: ClaudeRole, mode: 'ask' | 'auto' | 'bypass'): { args: string[]; canWrite: boolean } {
-  const write = role === 'code' && mode !== 'ask'
-  return write
-    ? { args: ['--permission-mode', 'acceptEdits', '--tools', 'Read,Grep,Glob,Edit,Write'], canWrite: true }
-    : { args: ['--permission-mode', 'dontAsk', '--tools', 'Read,Grep,Glob'], canWrite: false }
+export function toolArgs(mcpConfigPath: string): string[] {
+  return ['--strict-mcp-config', '--mcp-config', mcpConfigPath, '--tools', '', '--allowedTools', BRIDGE_ALLOW_RULE, '--permission-mode', 'dontAsk']
 }
 
 export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
-  const args = ['--bare', '-p', o.prompt.slice(0, 30_000), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--no-session-persistence']
-  args.push(...permissionArgs(o.role, o.mode).args)
+  const args = [
+    ...(o.auth === 'api_key' ? ['--bare'] : []),
+    '-p',
+    o.prompt.slice(0, 30_000),
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--include-partial-messages',
+    '--no-session-persistence',
+    // Projenin ayar dosyaları (env bloğu, kancalar, izin kuralları) okunmaz; kancalar kapalı
+    '--setting-sources',
+    'user',
+    '--settings',
+    '{"disableAllHooks":true}',
+    ...toolArgs(o.mcpConfigPath)
+  ]
   if (versionAtLeast(o.version ?? null, '2.1.259')) args.push('--permission-prompts', 'none')
   if (o.maxTurns) args.push('--max-turns', String(o.maxTurns))
   if (o.model) args.push('--model', o.model)
@@ -135,14 +155,100 @@ export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
   return args
 }
 
-/** Alt süreç ortamı: API anahtarı dışında Anthropic kimlik bilgisi taşıyabilecek değişkenler aktarılmaz */
-export function buildClaudeEnv(base: NodeJS.ProcessEnv, apiKey: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+/**
+ * Alt süreç ortamı: CodePartner sürecindeki Anthropic/Claude değişkenleri (OAuth token, auth token, base URL…) aktarılmaz.
+ * API anahtarı modunda yalnızca ANTHROPIC_API_KEY verilir; abonelik modunda hiçbir kimlik bilgisi verilmez — CLI,
+ * kullanıcının resmi akışla yaptığı kendi girişini kendisi kullanır.
+ */
+export function buildClaudeEnv(base: NodeJS.ProcessEnv, apiKey: string | null, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}
   for (const [k, v] of Object.entries(base)) {
     if (/^(ANTHROPIC_|CLAUDE_CODE_|CLAUDE_)/i.test(k)) continue
     env[k] = v
   }
-  return { ...env, ...extra, ANTHROPIC_API_KEY: apiKey }
+  return { ...env, ...extra, ...(apiKey ? { ANTHROPIC_API_KEY: apiKey } : {}) }
+}
+
+/** Köprü için `--mcp-config` içeriği (yalnızca kullanıcı profilindeki geçici dosyaya yazılır; komut satırında belirteç yok) */
+export function bridgeMcpConfig(url: string, token: string): string {
+  // Sunucu başına `timeout` (ms) aynı zamanda boşta kalma süresinin tabanıdır: Ask modunda kullanıcı onayı beklerken çağrı kesilmez
+  return JSON.stringify({ mcpServers: { codepartner: { type: 'http', url, headers: { Authorization: `Bearer ${token}` }, timeout: 86_400_000 } } })
+}
+
+// ---------- Abonelik uygunluk kontrolü (Aşama 9.7) ----------
+/**
+ * code.claude.com/docs/en/legal-and-compliance özeti:
+ * - Claude Code'u bir ürün içinde çalıştırmak Ticari Koşulların kabulünü ve şu koşulları gerektirir: ikili dosya
+ *   değiştirilmemeli; yerleşik kimlik doğrulama yöntemleri kaldırılmamalı/kısıtlanmamalı; Claude kullanımı son kullanıcı
+ *   adına ödenmemeli, satılmamalı veya aracılık edilmemeli (her kullanıcı kendi API anahtarı/abonelik kimliği).
+ * - Üçüncü taraf geliştiriciler claude.ai girişini kendi uygulamalarında sunamaz, Claude.ai kimlik bilgilerini/oturum
+ *   token'larını toplayamaz/saklayamaz; giriş Anthropic'in kendi akışıyla tamamlanmalıdır.
+ * - Bu, son kullanıcının değiştirilmemiş Claude Code ikili dosyasına kendi aboneliğiyle giriş yapmasını engellemez.
+ * Bu nedenle abonelik modu varsayılan olarak KAPALIDIR ve yalnızca aşağıdaki kontrollerin hepsi geçerse etkinleşir.
+ */
+export interface ComplianceCheck {
+  id: 'binary' | 'login' | 'commercial' | 'own_account' | 'no_tokens'
+  label: string
+  pass: boolean
+  detail: string
+}
+
+export interface SubscriptionAttestation {
+  /** CodePartner'ı dağıtan taraf Anthropic Ticari Koşullarını kabul etti ve ürün içinde çalıştırma koşullarına uyuyor */
+  commercialTerms: boolean
+  /** Kullanıcı kendi aboneliğiyle, kendi bilgisayarında kullanıyor; kullanım başkası adına ödenmiyor/satılmıyor */
+  ownAccount: boolean
+}
+
+export interface SignatureInfo {
+  status: string
+  subject: string | null
+}
+
+/** Windows Authenticode imzası (değiştirilmemiş resmi ikili dosya göstergesi) */
+export async function readSignature(path: string, exec: ExecFn = defaultExec): Promise<SignatureInfo> {
+  if (process.platform !== 'win32') return { status: 'Unsupported', subject: null }
+  const ps = `$s = Get-AuthenticodeSignature -LiteralPath '${path.replace(/'/g, "''")}'; [pscustomobject]@{ status = "$($s.Status)"; subject = $s.SignerCertificate.Subject } | ConvertTo-Json -Compress`
+  const r = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeoutMs: 20_000 })
+  try {
+    const j = JSON.parse(r.stdout.trim()) as { status?: string; subject?: string | null }
+    return { status: j.status ?? 'Unknown', subject: j.subject ?? null }
+  } catch {
+    return { status: 'Unknown', subject: null }
+  }
+}
+
+export function subscriptionCompliance(p: { cli: ClaudeCliStatus; signature: SignatureInfo | null; attest: SubscriptionAttestation }): { allowed: boolean; checks: ComplianceCheck[] } {
+  const sigOk = !!p.signature && p.signature.status === 'Valid' && /O="?Anthropic, PBC"?/.test(p.signature.subject ?? '')
+  const loginOk = !!p.cli.auth?.loggedIn && p.cli.auth.authMethod === 'claude.ai'
+  const checks: ComplianceCheck[] = [
+    {
+      id: 'binary',
+      label: "Resmi ve değiştirilmemiş Claude Code ikili dosyası (Anthropic, PBC imzalı)",
+      pass: p.cli.installed && sigOk,
+      detail: !p.cli.installed ? 'CLI kurulu değil' : p.signature ? `İmza: ${p.signature.status}${p.signature.subject ? ` — ${/CN="?([^",]+)/.exec(p.signature.subject)?.[1] ?? ''}` : ''}` : 'İmza okunamadı'
+    },
+    {
+      id: 'login',
+      label: 'Kullanıcı resmi giriş akışıyla kendi Claude aboneliğine giriş yaptı',
+      pass: loginOk,
+      detail: p.cli.auth ? (p.cli.auth.loggedIn ? `authMethod: ${p.cli.auth.authMethod ?? '?'}` : 'Giriş yapılmamış') : 'Giriş durumu okunamadı'
+    },
+    {
+      id: 'commercial',
+      label: "Dağıtıcı Anthropic Ticari Koşullarını kabul etti (Claude Code'u ürün içinde çalıştırma koşulu)",
+      pass: p.attest.commercialTerms,
+      detail: p.attest.commercialTerms ? 'Kullanıcı/dağıtıcı beyanı' : 'Beyan yok — CodePartner bunu kendisi doğrulayamaz'
+    },
+    {
+      id: 'own_account',
+      label: 'Kendi aboneliğinizle bireysel kullanım (kullanım başkası adına ödenmiyor, satılmıyor, aracılık edilmiyor)',
+      pass: p.attest.ownAccount,
+      detail: p.attest.ownAccount ? 'Kullanıcı beyanı' : 'Beyan yok'
+    },
+    { id: 'no_tokens', label: "CodePartner Claude OAuth token'larını okumaz, dışa aktarmaz, saklamaz", pass: true, detail: 'Tasarım gereği (kaynak taraması testiyle doğrulanır)' }
+  ]
+  return { allowed: checks.every((c) => c.pass), checks }
 }
 
 // ---------- stream-json olayları ----------

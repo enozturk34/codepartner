@@ -63,14 +63,19 @@ import { categorize } from './categorize'
 import { UsageEngine, type LlmCallRecord, type ProviderUsage } from '../usage/usage-engine'
 import { BudgetService } from '../usage/budget'
 import {
+  bridgeMcpConfig,
   buildClaudeArgs,
   buildClaudeEnv,
   CLAUDE_INSTALL_URL,
-  permissionArgs,
   startClaudeProcess,
+  subscriptionCompliance,
   type ClaudeCliStatus,
-  type ClaudeEvent
+  type ClaudeEvent,
+  type SignatureInfo
 } from '../providers/claude-agent'
+import { ClaudeToolBridge } from './claude-bridge'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 
 const log = createLogger('agent')
 
@@ -207,6 +212,8 @@ export interface AgentDeps {
     command?: { command: string; prefixArgs: string[] }
     /** Ek ortam değişkenleri (ör. 9.3 önbellek TTL) */
     env?: () => Record<string, string>
+    /** Authenticode imzası (abonelik uygunluk kontrolü, 9.7) */
+    signature?: (path: string) => Promise<SignatureInfo>
   }
 }
 
@@ -239,6 +246,8 @@ export class AgentRuntime {
   readonly tracker: AgentTracker
   readonly usage: UsageEngine
   readonly budgets: BudgetService
+  /** Claude Agent → CodePartner MCP izin köprüsü (9.7) */
+  readonly bridge = new ClaudeToolBridge()
 
   constructor(private readonly d: AgentDeps) {
     this.stream = d.stream ?? streamChat
@@ -791,32 +800,7 @@ export class AgentRuntime {
     const budget = Math.floor((model?.capabilities.contextLength ?? DEFAULT_CONTEXT) * 0.75)
     const imageOpts = { vision, loadImage: (id: string) => this.d.computer?.attachments.read(id)?.toString('base64') ?? null }
 
-    const toolCtx: Omit<ToolContext, 'toolCallId' | 'signal'> = {
-      projectRoot: root,
-      projectId: project.id,
-      sessionId: scope.recordSessionId,
-      settings: agent,
-      allowedDirs: settings.get().permissions.allowedDirs,
-      files,
-      ptys: this.d.ptys,
-      recordChange: () => {
-        throw new Error('bağlam hazırlanmadı')
-      },
-      backupFile: () => {
-        throw new Error('bağlam hazırlanmadı')
-      },
-      computer:
-        computerOn && this.d.computer
-          ? { uia: this.d.computer.uia, browser: this.d.computer.browser, saveImage: (png) => this.d.computer!.attachments.save(png), vision }
-          : undefined,
-      memory: {
-        save: (kind, content) => repos.memory.add({ projectId: project.id, kind, content, source: 'agent', sessionId: scope.recordSessionId })
-      },
-      setPlan: (steps) => {
-        this.plans.set(run.sessionId, steps)
-        this.d.emit({ type: 'plan', sessionId: run.sessionId, requestId, steps })
-      }
-    }
+    const toolCtx = this.toolContextFor(run, scope, project, root, files, { computerOn, vision })
 
     let final: Message | null = null
     let step = 0
@@ -1020,6 +1004,44 @@ export class AgentRuntime {
     return { final, steps: step }
   }
 
+  /** Araç yürütme bağlamı (yerleşik döngü ve Claude köprüsü aynı bağlamı kullanır) */
+  private toolContextFor(
+    run: Run,
+    scope: LoopScope,
+    project: { id: string },
+    root: string,
+    files: ProjectFiles,
+    o: { computerOn: boolean; vision: boolean }
+  ): Omit<ToolContext, 'toolCallId' | 'signal'> {
+    const { repos, settings } = this.d
+    return {
+      projectRoot: root,
+      projectId: project.id,
+      sessionId: scope.recordSessionId,
+      settings: settings.get().agent,
+      allowedDirs: settings.get().permissions.allowedDirs,
+      files,
+      ptys: this.d.ptys,
+      recordChange: () => {
+        throw new Error('bağlam hazırlanmadı')
+      },
+      backupFile: () => {
+        throw new Error('bağlam hazırlanmadı')
+      },
+      computer:
+        o.computerOn && this.d.computer
+          ? { uia: this.d.computer.uia, browser: this.d.computer.browser, saveImage: (png) => this.d.computer!.attachments.save(png), vision: o.vision }
+          : undefined,
+      memory: {
+        save: (kind, content) => repos.memory.add({ projectId: project.id, kind, content, source: 'agent', sessionId: scope.recordSessionId })
+      },
+      setPlan: (steps) => {
+        this.plans.set(run.sessionId, steps)
+        this.d.emit({ type: 'plan', sessionId: run.sessionId, requestId: run.requestId, steps })
+      }
+    }
+  }
+
   // ---------------- Alt ajanlar ----------------
 
   private async runSubagent(
@@ -1103,7 +1125,7 @@ export class AgentRuntime {
       const maxSteps = backend === 'claude-agent' ? settings.get().claudeAgent.maxTurns : settings.get().agent.subagentMaxSteps
       const { final, steps } =
         backend === 'claude-agent'
-          ? await this.claudeLoop(run, h, a, child.id)
+          ? await this.claudeLoop(run, h, a, child.id, { lockOwner: owner, parentToolCallId: o.toolCallId, maxSteps })
           : await this.agentLoop(run, {
               historySessionId: child.id,
               recordSessionId: parent,
@@ -1200,114 +1222,134 @@ export class AgentRuntime {
   // ---------------- Claude Agent arka ucu (Aşama 9.2) ----------------
 
   /**
-   * Alt ajan görevini resmi Claude Code CLI'ı ile (headless, stream-json) yürütür. Yalnızca Anthropic API anahtarı
-   * kullanılır (`--bare` OAuth/abonelik kimlik bilgisi okumaz). CLI'ın kendi araçları CodePartner izin motorundan
-   * geçmez; bu yüzden Bash hiç verilmez, yazma yalnızca Auto/Bypass modunda kod rolünde açılır ve öncesinde Git
-   * checkpoint alınır. CLI'ın iç alt ajanları görünmüyorsa sahte alt ajan kaydı oluşturulmaz.
+   * Alt ajan görevini resmi Claude Code CLI'ı ile (headless, stream-json) yürütür — Aşama 9.7 izin köprüsüyle.
+   * CLI'ın yerleşik araçları kapalıdır (`--tools ""`); Claude yalnızca CodePartner MCP köprüsündeki araçları çağırabilir ve
+   * her çağrı `runTool` üzerinden Zod doğrulaması, Permission Engine (Ask/Auto/Bypass, korunan işlemler), dosya kilidi,
+   * değişiklik günlüğü (SHA-256) ve komut günlüğünden geçer. Kimlik doğrulama: API anahtarı (`--bare`) veya uygunluk
+   * kontrolünden geçmiş abonelik. CLI'ın iç alt ajanları görünmüyorsa sahte alt ajan kaydı oluşturulmaz.
    */
-  private async claudeLoop(run: Run, h: AgentHandle, a: { role: SubagentRole; task: string; instruction: string | null }, childSessionId: string): Promise<{ final: Message | null; steps: number }> {
-    const { repos, settings } = this.d
+  private async claudeLoop(
+    run: Run,
+    h: AgentHandle,
+    a: { role: SubagentRole; task: string; instruction: string | null },
+    childSessionId: string,
+    t: { lockOwner: LockOwner; parentToolCallId: string | null; maxSteps: number }
+  ): Promise<{ final: Message | null; steps: number }> {
+    const { repos, settings, registry } = this.d
     const cfg = settings.get().claudeAgent
     const claude = this.d.claude
     if (!cfg.dataAck) throw new AgentError('Claude Agent için bulut veri paylaşımı onayı verilmemiş (Ayarlar → Claude Agent).', 'CLOUD_ACK_REQUIRED')
     if (!claude) throw new AgentError('Claude Agent arka ucu bu kurulumda kullanılamıyor.', 'NO_CLAUDE')
-    const key = claude.apiKey()
-    if (!key) throw new AgentError('Anthropic API anahtarı ayarlanmamış (Ayarlar → Claude Agent). Claude aboneliği/oturumu kullanılmaz.', 'NO_KEY')
     const st = await claude.status()
     if (!st.installed || !st.path) throw new AgentError(`Claude Code CLI bulunamadı. Resmi kurulum: ${CLAUDE_INSTALL_URL}`, 'NO_CLI')
+    const auth = cfg.authMode
+    let key: string | null = null
+    if (auth === 'api_key') {
+      key = claude.apiKey()
+      if (!key) throw new AgentError('Anthropic API anahtarı ayarlanmamış (Ayarlar → Claude Agent). Abonelik oturumuna otomatik geçilmez.', 'NO_KEY')
+    } else {
+      // Abonelik: her görevde uygunluk yeniden denetlenir (giriş/ikili dosya değişmiş olabilir)
+      const sig = claude.signature ? await claude.signature(st.path) : null
+      const c = subscriptionCompliance({ cli: st, signature: sig, attest: cfg.subscriptionAttest })
+      if (!c.allowed) throw new AgentError(`Abonelik modu uygunluk kontrolünden geçmedi: ${c.checks.filter((x) => !x.pass).map((x) => x.label).join('; ')}`, 'SUBSCRIPTION_NOT_PERMITTED')
+    }
     const session = repos.sessions.get(run.sessionId)
     const project = repos.projects.get(session.projectId!)
     const root = realpathSync.native(project.path)
     if ((await this.checkBudget(run, h, 'cloud', 'model_call')) === 'stop') {
       throw new AgentError('Bütçe sınırı aşıldığı için Claude Agent çalıştırılmadı.', 'BUDGET_EXCEEDED')
     }
-    // Kalan bulut maliyet bütçesi CLI'a kesin sınır olarak verilir (--max-budget-usd)
+    // Kalan bulut maliyet bütçesi CLI'a kesin sınır olarak verilir (--max-budget-usd) — yalnızca API anahtarı modunda anlamlı
     const remaining = this.budgets
       .evaluate({ sessionId: run.sessionId, projectId: session.projectId, agentId: h.id }, 'cloud')
       .filter((e) => e.budget.limitUsd)
       .map((e) => e.budget.limitUsd! - e.spentUsd)
       .filter((x) => x > 0)
-    const mode = this.policy(run.sessionId).mode
-    const perm = permissionArgs(a.role, mode)
-    if (perm.canWrite && !run.checkpointTried) {
-      run.checkpointTried = true
-      await this.autoCheckpoint(run, { projectId: project.id, projectRoot: root } as Omit<ToolContext, 'toolCallId' | 'signal'>)
+
+    // ---- MCP izin köprüsü ----
+    const scope: LoopScope = {
+      historySessionId: childSessionId,
+      recordSessionId: run.sessionId,
+      role: a.role,
+      parentToolCallId: t.parentToolCallId ?? undefined,
+      maxSteps: t.maxSteps,
+      task: a.task,
+      lockOwner: t.lockOwner,
+      agent: h
     }
+    const files = new ProjectFiles(root)
+    const base = this.toolContextFor(run, scope, project, root, files, { computerOn: false, vision: false })
+    const specs = registry.toOpenAI((x) => this.toolAvailable(x, a.role))
+    const reg = await this.bridge.register({
+      tools: specs.map((x) => ({ name: x.function.name, description: x.function.description, inputSchema: x.function.parameters as Record<string, unknown> })),
+      call: async (name, args) => {
+        if (h.signal.aborted) return { output: 'İşlem iptal edildi.', isError: true }
+        const r = await this.runTool(run, { id: `cb_${randomUUID().slice(0, 12)}`, name, args: JSON.stringify(args ?? {}) }, '', base, scope)
+        return { output: clipForModel(r.output), isError: r.isError }
+      }
+    })
+    const cfgDir = mkdtempSync(path.join(os.tmpdir(), 'cp-claude-'))
+    const mcpConfigPath = path.join(cfgDir, 'mcp.json')
+    writeFileSync(mcpConfigPath, bridgeMcpConfig(reg.url, reg.token), { encoding: 'utf8', mode: 0o600 })
+
     const prompt = [a.task, a.instruction].filter(Boolean).join('\n\n')
     const args = buildClaudeArgs({
       prompt,
-      role: a.role,
-      mode,
+      mcpConfigPath,
+      auth,
       model: cfg.model || null,
       maxTurns: cfg.maxTurns,
-      appendSystemPrompt: `CodePartner adlı uygulamanın ${ROLE_LABEL[a.role].toLocaleLowerCase('tr-TR')} olarak çalışıyorsun. Yalnızca verilen görevi yap; bitince ana ajana yönelik kısa bir Türkçe rapor yaz (Özet, Bulgular/Yapılanlar, Kalan sorunlar).`,
-      maxBudgetUsd: remaining.length ? Math.min(...remaining) : null,
+      appendSystemPrompt: `CodePartner adlı uygulamanın ${ROLE_LABEL[a.role].toLocaleLowerCase('tr-TR')} olarak çalışıyorsun. Dosya, terminal ve Git işlemleri için YALNIZCA codepartner MCP araçlarını kullan (yollar proje köküne göre göreli). Yalnızca verilen görevi yap; bitince ana ajana yönelik kısa bir Türkçe rapor yaz (Özet, Bulgular/Yapılanlar, Kalan sorunlar).`,
+      maxBudgetUsd: auth === 'api_key' && remaining.length ? Math.min(...remaining) : null,
       version: st.version
     })
-    const env = buildClaudeEnv(process.env, key, claude.env?.() ?? {})
+    const env = buildClaudeEnv(process.env, auth === 'api_key' ? key : null, claude.env?.() ?? {})
     const requestedAt = Date.now()
-    this.setStatus(h, 'planning', { currentAction: 'Claude Agent çalışıyor' }, 'PlanningStarted', { step: 1, model: cfg.model || 'CLI varsayılanı', backend: 'claude-agent' })
+    this.setStatus(h, 'planning', { currentAction: 'Claude Agent çalışıyor' }, 'PlanningStarted', { step: 1, model: cfg.model || 'CLI varsayılanı', backend: 'claude-agent', auth })
     const proc = startClaudeProcess({ command: claude.command?.command ?? st.path, prefixArgs: claude.command?.prefixArgs, args, cwd: root, env, signal: h.signal })
-    const rel = (p: unknown): string | null => {
-      if (typeof p !== 'string' || !p) return null
-      const abs = path.isAbsolute(p) ? p : path.join(root, p)
-      const r = path.relative(root, abs)
-      return r && !r.startsWith('..') && !path.isAbsolute(r) ? r.split(path.sep).join('/') : p
-    }
-    const tools = new Map<string, { name: string; summary: string }>()
     let text = ''
     let sawPartial = false
     let result: Extract<ClaudeEvent, { type: 'result' }> | null = null
     let model: string | null = cfg.model || null
-    let toolCount = 0
     try {
       for await (const ev of proc.events) {
         if (ev.type === 'init') {
           model = ev.model ?? model
           this.tracker.update(h.id, { modelId: model })
+          // Yerleşik araç sızıntısı denetimi: CLI kendi araçlarını bildiriyorsa olay olarak kaydedilir (raporlanır)
+          const builtin = ev.tools.filter((x) => !x.startsWith('mcp__'))
+          if (builtin.length) this.tracker.event(h.id, 'ToolCallCompleted', { tool: 'claude-init', status: 'warning', isError: true, summary: `CLI yerleşik araç bildirdi: ${builtin.join(', ')}`, external: 'claude-agent' })
         } else if (ev.type === 'text') {
           if (ev.partial) {
             sawPartial = true
             text += ev.delta
           } else if (!sawPartial) text += ev.delta
         } else if (ev.type === 'tool_use') {
-          const target = rel(ev.input.file_path ?? ev.input.path ?? ev.input.notebook_path) ?? (typeof ev.input.pattern === 'string' ? ev.input.pattern : '')
-          const summary = `Claude ${ev.name}${target ? `: ${target}` : ''}`
-          tools.set(ev.id, { name: ev.name, summary })
-          this.setStatus(h, 'waiting_tool', { currentAction: summary }, 'ToolCallStarted', { toolCallId: ev.id, tool: ev.name, summary, external: 'claude-agent', ...(ev.parentToolUseId ? { parentToolUseId: ev.parentToolUseId } : {}) })
-          const file = rel(ev.input.file_path)
-          if (file && ev.name === 'Read') this.tracker.fileRead(h.id, [file])
-          if (file && (ev.name === 'Edit' || ev.name === 'Write' || ev.name === 'MultiEdit')) this.tracker.fileChanged(h.id, file, ev.name === 'Write' ? 'write' : 'modify')
-        } else if (ev.type === 'tool_result') {
-          const t = tools.get(ev.toolUseId)
-          toolCount++
-          this.setStatus(h, 'running', { currentAction: null, lastAction: t?.summary ?? 'Claude aracı', toolCalls: toolCount }, 'ToolCallCompleted', {
-            toolCallId: ev.toolUseId,
-            tool: t?.name ?? '?',
-            summary: t?.summary ?? '',
-            status: ev.isError ? 'error' : 'done',
-            isError: ev.isError,
-            external: 'claude-agent'
-          })
+          // Köprü araçları runTool tarafından kaydedilir; burada yalnızca köprü dışı (beklenmeyen) çağrılar işaretlenir
+          if (!ev.name.startsWith('mcp__codepartner__')) {
+            this.tracker.event(h.id, 'ToolCallStarted', { toolCallId: ev.id, tool: ev.name, summary: `Köprü dışı Claude aracı: ${ev.name}`, external: 'claude-agent', unbridged: true })
+          }
         } else if (ev.type === 'permission_denied') {
-          this.tracker.event(h.id, 'ToolCallCompleted', { tool: ev.tool ?? '?', status: 'denied', isError: true, external: 'claude-agent', summary: 'Claude CLI izin vermedi' })
+          this.tracker.event(h.id, 'ToolCallCompleted', { tool: ev.tool ?? '?', status: 'denied', isError: true, external: 'claude-agent', summary: 'Claude CLI izin vermedi (köprü dışı araç)' })
         } else if (ev.type === 'result') {
           result = ev
         }
       }
     } finally {
       const exit = await proc.exit
+      reg.dispose()
+      rmSync(cfgDir, { recursive: true, force: true })
       const respondedAt = Date.now()
       // Kullanım: sonuç mesajı (CLI çalıştırması başına). Adım başına çıkış tokenı dokümana göre yer tutucu olduğundan
-      // çağrı başına değil, çalıştırma (ve model) başına kaydedilir. Maliyet CLI'ın istemci tarafı tahminidir.
+      // çağrı başına değil, çalıştırma (ve model) başına kaydedilir. API anahtarında maliyet CLI'ın istemci tarafı tahminidir;
+      // abonelikte kullanım plan kotasından düşer, token başına API ücreti yoktur (cost_source=subscription).
       const base = {
         sessionId: run.sessionId,
         agentSessionId: childSessionId,
         projectId: project.id,
         providerId: 'anthropic',
         locality: 'cloud' as const,
-        backend: 'claude-agent' as const,
-        // Claude Code önbelleği kendisi yönetir; API anahtarında varsayılan TTL 5 dk, agresif modda ENABLE_PROMPT_CACHING_1H
+        backend: auth === 'subscription' ? ('claude-subscription' as const) : ('claude-agent' as const),
         cacheStrategy: 'claude-agent',
         cacheTtl: settings.get().caching.mode === 'aggressive' ? '1h' : '5m',
         runId: run.requestId,
@@ -1318,19 +1360,14 @@ export class AgentRuntime {
         status: (h.signal.aborted ? 'cancelled' : result && !result.isError ? 'ok' : 'error') as 'ok' | 'error' | 'cancelled',
         finishReason: result?.subtype ?? (h.signal.aborted ? 'cancelled' : `exit:${exit.code}`)
       }
+      const priced = (costUsd: number | null): Record<string, unknown> =>
+        auth === 'subscription' ? { subscription: true } : costUsd !== null ? { costUsd, costIsEstimate: true } : {}
       if (result?.perModel.length) {
         for (const m of result.perModel) {
           this.recordUsage(h, {
             ...base,
             modelId: m.model,
-            usage: {
-              promptTokens: m.input + m.cacheRead + m.cacheWrite,
-              completionTokens: m.output,
-              cachedTokens: m.cacheRead,
-              cacheWriteTokens: m.cacheWrite,
-              ...(m.costUsd !== null ? { costUsd: m.costUsd, costIsEstimate: true } : {}),
-              ...(result.sessionId ? { generationId: result.sessionId } : {})
-            }
+            usage: { promptTokens: m.input + m.cacheRead + m.cacheWrite, completionTokens: m.output, cachedTokens: m.cacheRead, cacheWriteTokens: m.cacheWrite, ...priced(m.costUsd), ...(result.sessionId ? { generationId: result.sessionId } : {}) }
           })
         }
       } else if (result?.usage) {
@@ -1342,7 +1379,7 @@ export class AgentRuntime {
             completionTokens: result.usage.output,
             cachedTokens: result.usage.cacheRead,
             cacheWriteTokens: result.usage.cacheWrite,
-            ...(result.totalCostUsd !== null ? { costUsd: result.totalCostUsd, costIsEstimate: true } : {}),
+            ...priced(result.totalCostUsd),
             ...(result.sessionId ? { generationId: result.sessionId } : {})
           }
         })
@@ -1350,20 +1387,18 @@ export class AgentRuntime {
         this.recordUsage(h, { ...base, modelId: model ?? 'claude', usage: null })
       }
       if (!result && !h.signal.aborted && exit.code !== 0) {
-        // stderr anahtar içermez; yine de maskelenir
-        const err = exit.stderr.split(key).join('***').trim().slice(-600)
+        const err = (key ? exit.stderr.split(key).join('***') : exit.stderr).trim().slice(-600)
         throw new AgentError(`Claude CLI beklenmedik şekilde sonlandı (kod ${exit.code})${err ? `: ${err}` : ''}`, 'CLAUDE_EXIT')
       }
     }
     const content = (result?.result || text).trim()
-    const steps = result?.numTurns ?? Math.max(1, toolCount)
+    const steps = result?.numTurns ?? 1
     this.tracker.update(h.id, { steps })
     if (h.signal.aborted) {
       return { final: repos.messages.add(childSessionId, 'assistant', content, { providerId: 'anthropic', modelId: model ?? undefined, cancelled: true }), steps }
     }
     if (result?.isError) {
-      const reason = result.subtype === 'error_max_turns' ? 'max_steps' : result.subtype
-      if (reason === 'max_steps') return { final: repos.messages.add(childSessionId, 'assistant', content, { providerId: 'anthropic', modelId: model ?? undefined, finishReason: 'max_steps' }), steps }
+      if (result.subtype === 'error_max_turns') return { final: repos.messages.add(childSessionId, 'assistant', content, { providerId: 'anthropic', modelId: model ?? undefined, finishReason: 'max_steps' }), steps }
       throw new AgentError(result.subtype === 'error_max_budget_usd' ? 'Claude Agent bütçe sınırına ulaştı (--max-budget-usd).' : `Claude Agent hatası (${result.subtype}): ${content.slice(0, 500)}`, 'CLAUDE_ERROR')
     }
     return { final: repos.messages.add(childSessionId, 'assistant', content, { providerId: 'anthropic', modelId: model ?? undefined, finishReason: result?.subtype ?? 'stop' }), steps }
@@ -1716,9 +1751,12 @@ export class AgentRuntime {
         toolCallId: call.id,
         signal,
         recordChange: (c) => {
-          const fc = repos.fileChanges.add({ ...c, sessionId: recordSession, toolCallId: call.id, projectId: base.projectId })
+          const fc = repos.fileChanges.add({ ...c, sessionId: recordSession, toolCallId: call.id, projectId: base.projectId, agentId: h.id })
           this.tracker.fileChanged(h.id, c.path, c.op)
           return fc
+        },
+        recordCommand: (c) => {
+          repos.commands.add({ ...c, agentId: h.id, sessionId: recordSession, projectId: base.projectId, toolCallId: call.id })
         },
         backupFile: (abs) => this.d.backups.save(abs)
       }

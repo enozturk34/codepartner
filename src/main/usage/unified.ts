@@ -39,6 +39,7 @@ export function unifiedCost(repos: Repos, f: UsageFilters, localityOf: (provider
       else if (u.costSource === 'estimated') r.cost.estimatedUsd += u.costUsd
       else if (u.costSource === 'free') r.cost.freeCalls++
     }
+    if (u.backend === 'claude-subscription') r.subscription.calls++
     if (u.backend === 'claude-agent') {
       r.claudeAgent.calls++
       r.claudeAgent.estimatedUsd += u.costUsd ?? 0

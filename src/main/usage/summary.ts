@@ -153,5 +153,16 @@ export function agentDetail(repos: Repos, registry: ToolRegistry, id: string, pl
     ...(rec.error ? [rec.error] : []),
     ...toolCalls.filter((t) => t.status === 'error').map((t) => `${t.summary}: ${(t.output ?? '').slice(0, 300)}`)
   ]
-  return { agent, children, tree: treeViews, events, toolCalls, terminal, errors, usage: repos.usage.listByAgent(id) }
+  return {
+    agent,
+    children,
+    tree: treeViews,
+    events,
+    toolCalls,
+    terminal,
+    errors,
+    usage: repos.usage.listByAgent(id),
+    fileChanges: repos.fileChanges.auditByAgent(id),
+    commands: repos.commands.list({ agentId: id })
+  }
 }

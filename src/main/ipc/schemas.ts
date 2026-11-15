@@ -244,6 +244,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'claudeAgent:clearKey': none,
   'claudeAgent:setBackends': z.object({ backends: claudeAgentSchema.shape.backends, ack: z.boolean().optional() }).strict(),
   'claudeAgent:openLogin': none,
+  'claudeAgent:setAuthMode': z.object({ mode: z.enum(['api_key', 'subscription']), attest: z.object({ commercialTerms: z.boolean(), ownAccount: z.boolean() }).strict().optional() }).strict(),
   'cache:analytics': z.object({ filters: usageFilters }),
   'localCache:stats': none,
   'localCache:clear': z.object({ which: z.enum(['context', 'response']) }),

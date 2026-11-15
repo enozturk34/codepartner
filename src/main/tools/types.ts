@@ -27,6 +27,8 @@ export interface ToolContext {
   }): FileChange
   /** İkili dosyayı silmeden önce yedekler; yedeğin yolunu döndürür */
   backupFile(abs: string): Promise<string>
+  /** Terminal işlemi günlüğü (9.7): komut, çalışma dizini, çıkış kodu, sonuç */
+  recordCommand?(c: { tool: string; command: string; cwd: string; exitCode: number | null; timedOut: boolean; cancelled: boolean; output: string | null; startedAt: number; finishedAt: number | null }): void
   setPlan(steps: PlanStep[]): void
   /** Bilgisayar kontrolü (Aşama 6) — yalnızca özellik açıkken dolu */
   computer?: ComputerContext

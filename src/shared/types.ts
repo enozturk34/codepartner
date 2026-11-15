@@ -301,6 +301,10 @@ export interface ClaudeAgentSettings {
   maxTurns: number
   /** Proje içeriğinin Anthropic'e gönderileceği onaylandı mı (bulut veri paylaşımı) */
   dataAck: boolean
+  /** Kimlik doğrulama: API anahtarı (varsayılan) veya uygunluk kontrolünden geçmiş abonelik (Aşama 9.7) */
+  authMode: 'api_key' | 'subscription'
+  /** Abonelik modu için kullanıcı/dağıtıcı beyanları */
+  subscriptionAttest: { commercialTerms: boolean; ownAccount: boolean; at: number | null }
 }
 
 /** Model yönlendirici (Aşama 9.5) */

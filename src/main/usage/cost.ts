@@ -24,6 +24,8 @@ export interface CostInput {
   free?: boolean
   /** Değişken fiyatlı yönlendirici (OpenRouter -1) */
   variable?: boolean
+  /** Claude aboneliği (9.7): token başına API ücreti yok */
+  subscription?: boolean
 }
 
 export interface CostResult {
@@ -33,6 +35,7 @@ export interface CostResult {
 
 export function computeCost(c: CostInput): CostResult {
   if (c.locality === 'local') return { costUsd: 0, source: 'local' }
+  if (c.subscription) return { costUsd: 0, source: 'subscription' }
   if (typeof c.providerCost === 'number' && Number.isFinite(c.providerCost) && c.providerCost >= 0) {
     return { costUsd: c.providerCost, source: c.providerCostIsEstimate ? 'estimated' : 'provider' }
   }

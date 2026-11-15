@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { diffLines } from 'diff'
 import type {
   Checkpoint,
@@ -21,7 +22,7 @@ import type {
   ToolStatus
 } from '@shared/types'
 import { transaction, type Db } from './db'
-import { AgentEventRepo, AgentRepo, BudgetRepo, PricingRepo, UsageRepo } from './agent-repos'
+import { AgentEventRepo, AgentRepo, BudgetRepo, CommandLogRepo, PricingRepo, UsageRepo } from './agent-repos'
 import { ContextCache } from '../agent/context-cache'
 import { ResponseCache } from '../agent/response-cache'
 
@@ -404,15 +405,43 @@ export class FileChangeRepo {
     after: string | null
     /** İkili dosyalar için yedek dosyanın yolu */
     beforeBlob?: string | null
+    /** Değişikliği yapan ajan (9.7) */
+    agentId?: string | null
   }): FileChange {
     const id = randomUUID()
     const fit = (t: string | null): string | null => (t !== null && t.length > MAX_LOGGED_TEXT ? null : t)
+    // Önceki/yeni içerik özeti: metin için içeriğin, ikili silmede yedek dosyanın SHA-256'sı; yoksa NULL
+    const sha = (t: string | null): string | null => (t === null ? null : createHash('sha256').update(t, 'utf8').digest('hex'))
+    let beforeHash = sha(c.before)
+    if (beforeHash === null && c.beforeBlob) {
+      try {
+        beforeHash = createHash('sha256').update(readFileSync(c.beforeBlob)).digest('hex')
+      } catch {
+        beforeHash = null
+      }
+    }
     this.db
       .prepare(
-        'INSERT INTO file_changes (id, session_id, tool_call_id, project_id, path, new_path, op, before_text, after_text, before_blob, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO file_changes (id, session_id, tool_call_id, project_id, path, new_path, op, before_text, after_text, before_blob, created_at, agent_id, before_hash, after_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       )
-      .run(id, c.sessionId, c.toolCallId, c.projectId, c.path, c.newPath ?? null, c.op, fit(c.before), fit(c.after), c.beforeBlob ?? null, Date.now())
+      .run(id, c.sessionId, c.toolCallId, c.projectId, c.path, c.newPath ?? null, c.op, fit(c.before), fit(c.after), c.beforeBlob ?? null, Date.now(), c.agentId ?? null, beforeHash, sha(c.after))
     return this.get(id)
+  }
+
+  /** Denetim görünümü: ajan, oturum, yol, önceki/yeni özet, zaman, işlem */
+  auditByAgent(agentId: string): Array<{ id: string; sessionId: string | null; agentId: string; path: string; newPath: string | null; op: FileChange['op']; beforeHash: string | null; afterHash: string | null; createdAt: number; toolCallId: string | null }> {
+    return (this.db.prepare('SELECT id, session_id, agent_id, path, new_path, op, before_hash, after_hash, created_at, tool_call_id FROM file_changes WHERE agent_id = ? ORDER BY created_at, rowid').all(agentId) as Row[]).map((r) => ({
+      id: r.id as string,
+      sessionId: (r.session_id as string | null) ?? null,
+      agentId: r.agent_id as string,
+      path: r.path as string,
+      newPath: (r.new_path as string | null) ?? null,
+      op: r.op as FileChange['op'],
+      beforeHash: (r.before_hash as string | null) ?? null,
+      afterHash: (r.after_hash as string | null) ?? null,
+      createdAt: r.created_at as number,
+      toolCallId: (r.tool_call_id as string | null) ?? null
+    }))
   }
 
   /** Geri alma için ham kayıt (yedek yolu dahil) */
@@ -743,6 +772,7 @@ export interface Repos {
   budgets: BudgetRepo
   contextCache: ContextCache
   responseCache: ResponseCache
+  commands: CommandLogRepo
   history(limit: number): PermissionHistoryItem[]
 }
 
@@ -766,6 +796,7 @@ export function createRepos(db: Db): Repos {
     budgets: new BudgetRepo(db),
     contextCache: new ContextCache(db),
     responseCache: new ResponseCache(db),
+    commands: new CommandLogRepo(db),
     history: (limit) => permissionHistory(db, limit)
   }
 }

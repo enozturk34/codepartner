@@ -1,8 +1,11 @@
-// Testler için sahte Claude Code CLI: resmi stream-json çıktı biçimini (headless dokümanı) taklit eder.
-// FAKE_CLAUDE_LOG: argümanların/ortamın kaydedileceği dosya. FAKE_CLAUDE_MODE: ok | hang | error
-import { writeFileSync } from 'node:fs'
+// Testler için sahte Claude Code CLI: resmi stream-json çıktı biçimini (headless dokümanı) taklit eder ve
+// `--mcp-config` ile verilen CodePartner MCP köprüsünü GERÇEK MCP istemcisiyle (Streamable HTTP) çağırır.
+// FAKE_CLAUDE_LOG: argümanların/ortamın kaydedileceği dosya.
+// FAKE_CLAUDE_MODE: ok (read_file) | write (create_file + run_command) | forbidden (role kapalı araç) | hang | error
+import { readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import path from 'node:path'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 const args = process.argv.slice(2)
 const mode = process.env.FAKE_CLAUDE_MODE ?? 'ok'
@@ -15,7 +18,10 @@ if (args[0] === 'auth' && args[1] === 'status') {
   process.exit(1)
 }
 const key = process.env.ANTHROPIC_API_KEY ?? ''
-if (process.env.FAKE_CLAUDE_LOG) {
+const cfgPath = args[args.indexOf('--mcp-config') + 1]
+const cfg = cfgPath ? JSON.parse(readFileSync(cfgPath, 'utf8')) : null
+const log = (extra = {}) => {
+  if (!process.env.FAKE_CLAUDE_LOG) return
   writeFileSync(
     process.env.FAKE_CLAUDE_LOG,
     JSON.stringify({
@@ -24,20 +30,51 @@ if (process.env.FAKE_CLAUDE_LOG) {
       keyHash: key ? createHash('sha256').update(key).digest('hex') : null,
       hasOauthEnv: !!process.env.CLAUDE_CODE_OAUTH_TOKEN,
       hasAuthToken: !!process.env.ANTHROPIC_AUTH_TOKEN,
-      cache1h: process.env.ENABLE_PROMPT_CACHING_1H ?? null
+      cache1h: process.env.ENABLE_PROMPT_CACHING_1H ?? null,
+      mcpConfig: cfg,
+      ...extra
     })
   )
 }
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
-out({ type: 'system', subtype: 'init', session_id: 'sess-1', model: 'claude-sonnet-x', tools: ['Read', 'Grep', 'Glob'] })
+
+let client = null
+let tools = []
+if (cfg?.mcpServers?.codepartner) {
+  const s = cfg.mcpServers.codepartner
+  client = new Client({ name: 'fake-claude', version: '0.0.0' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(s.url), { requestInit: { headers: s.headers } }))
+  tools = (await client.listTools()).tools.map((t) => t.name)
+}
+log({ tools })
+out({ type: 'system', subtype: 'init', session_id: 'sess-1', model: 'claude-sonnet-x', tools: tools.map((t) => `mcp__codepartner__${t}`) })
+
+let n = 0
+async function useTool(name, input) {
+  const id = `tu${++n}`
+  out({ type: 'assistant', message: { id: `m${n}`, content: [{ type: 'tool_use', id, name: `mcp__codepartner__${name}`, input }] }, parent_tool_use_id: null })
+  const r = await client.callTool({ name, arguments: input })
+  const text = (r.content ?? []).map((c) => c.text ?? '').join('')
+  out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: text, is_error: r.isError === true }] }, parent_tool_use_id: null })
+  return { text, isError: r.isError === true }
+}
+
 if (mode === 'hang') {
   setInterval(() => {}, 1000)
 } else {
+  const results = []
   out({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'README ' } }, parent_tool_use_id: null })
-  out({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 'tu1', name: 'Read', input: { file_path: path.join(process.cwd(), 'README.md') } }], usage: { input_tokens: 10, output_tokens: 1 } }, parent_tool_use_id: null })
-  out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: '# demo', is_error: false }] }, parent_tool_use_id: null })
+  if (client) {
+    results.push(await useTool('read_file', { path: 'README.md' }))
+    if (mode === 'write') {
+      results.push(await useTool('create_file', { path: 'NOTES.md', content: 'Claude köprü notu\n' }))
+      results.push(await useTool('run_command', { command: 'node -e "console.log(4242)"' }))
+    }
+    if (mode === 'forbidden') results.push(await useTool('delete_file', { path: 'README.md' }))
+  }
+  log({ tools, results })
   out({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'okundu.' } }, parent_tool_use_id: null })
-  out({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'README okundu.' }] }, parent_tool_use_id: null })
+  out({ type: 'assistant', message: { id: 'mz', content: [{ type: 'text', text: 'README okundu.' }] }, parent_tool_use_id: null })
   out({
     type: 'result',
     subtype: mode === 'error' ? 'error_during_execution' : 'success',
@@ -50,4 +87,5 @@ if (mode === 'hang') {
     modelUsage: { 'claude-sonnet-x': { inputTokens: 100, outputTokens: 50, cacheReadInputTokens: 300, cacheCreationInputTokens: 200, costUSD: 0.0123 } },
     permission_denials: []
   })
+  await client?.close()
 }

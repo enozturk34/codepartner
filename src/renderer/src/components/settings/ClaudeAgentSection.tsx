@@ -10,6 +10,71 @@ import { Button } from '../ui/button'
 import { Badge, ConfirmDialog, Input } from '../ui/primitives'
 import { Card, Row, Segmented, Title } from './parts'
 
+function AuthModePanel({ st, onChange }: { st: ClaudeAgentStatus | null; onChange(): void }) {
+  const [commercial, setCommercial] = useState(false)
+  const [own, setOwn] = useState(false)
+  const setSettings = useApp((s) => s.setSettings)
+  if (!st) return null
+  const sub = st.subscription
+  const set = async (mode: 'api_key' | 'subscription'): Promise<void> => {
+    try {
+      setSettings(await call('claudeAgent:setAuthMode', mode === 'subscription' ? { mode, attest: { commercialTerms: commercial, ownAccount: own } } : { mode }))
+      toast.success(mode === 'subscription' ? 'Abonelik modu etkin.' : 'API anahtarı modu etkin.')
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+    onChange()
+  }
+  return (
+    <div className="mb-4 space-y-2">
+      <div data-testid="claude-auth-mode" className="flex items-center gap-2 text-[12.5px]">
+        <span className="font-medium">Kimlik doğrulama:</span>
+        <Segmented
+          value={st.authMode}
+          options={[
+            { value: 'api_key', label: 'API anahtarı (Claude Console)' },
+            { value: 'subscription', label: 'Claude aboneliği' }
+          ]}
+          onChange={(v) => void set(v)}
+        />
+      </div>
+      <div data-testid="claude-subscription" className="flex gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-[12.5px] text-warning">
+        <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+        <div className="space-y-1.5">
+          <div>
+            <b>{sub.enabled ? 'Abonelik modu etkin.' : 'Abonelik modu devre dışı.'}</b> Anthropic, üçüncü taraf uygulamaların claude.ai girişini sunmasına, Claude kimlik bilgilerini/oturum token'larını toplamasına
+            ve abonelik kullanımına aracılık etmesine izin vermez; son kullanıcının değiştirilmemiş Claude Code ikili dosyasına kendi aboneliğiyle, Anthropic'in kendi akışıyla giriş yapması ise
+            engellenmez. Claude Code'u bir ürün içinde çalıştırmak Ticari Koşulların kabulünü gerektirir. Aşağıdaki koşulların hepsi sağlanmadıkça abonelik kullanılmaz; emin değilseniz API anahtarı
+            modunu kullanın.
+          </div>
+          <ul data-testid="claude-compliance" className="space-y-0.5 text-fg">
+            {sub.checks.map((c) => (
+              <li key={c.id} data-testid="compliance-check" data-pass={c.pass} className="flex gap-1.5">
+                <span className={c.pass ? 'text-ok' : 'text-danger'}>{c.pass ? '✓' : '✗'}</span>
+                <span>
+                  {c.label} <span className="text-subtle">— {c.detail}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          {st.authMode !== 'subscription' && (
+            <div className="space-y-1 text-fg">
+              <label className="flex items-start gap-1.5">
+                <input type="checkbox" checked={commercial} onChange={(e) => setCommercial(e.target.checked)} className="mt-0.5" />
+                CodePartner'ı dağıtan taraf olarak Anthropic Ticari Koşullarını kabul ettiğimi ve "Claude Code'u ürün içinde çalıştırma" koşullarına uyduğumu beyan ederim.
+              </label>
+              <label className="flex items-start gap-1.5">
+                <input type="checkbox" checked={own} onChange={(e) => setOwn(e.target.checked)} className="mt-0.5" />
+                Kendi aboneliğimle, kendi bilgisayarımda kullanıyorum; kullanım başkası adına ödenmiyor, satılmıyor veya aracılık edilmiyor.
+              </label>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 const ROLES: Array<[SubagentRole, string]> = [
   ['research', 'Araştırma ajanı'],
   ['code', 'Kod ajanı'],
@@ -58,12 +123,7 @@ export function ClaudeAgentSection() {
   return (
     <>
       <Title desc="Seçtiğiniz alt ajan rollerini resmi Claude Code CLI'ı ile çalıştırır (Powered by Claude). Görevler yalnızca Anthropic API anahtarınızla yürütülür.">Claude Agent</Title>
-      <div data-testid="claude-subscription" className="mb-4 flex gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-[12.5px] text-warning">
-        <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-        <div>
-          <b>Abonelik modu devre dışı.</b> {st?.subscription.reason ?? ''}
-        </div>
-      </div>
+      <AuthModePanel st={st} onChange={() => void load(true)} />
       <Card>
         <Row
           label="Claude Code CLI"
@@ -127,9 +187,10 @@ export function ClaudeAgentSection() {
       </Card>
       <h3 className="mb-2 mt-6 text-[13px] font-semibold">Alt ajan arka uçları</h3>
       <p className="mb-2 text-[12px] text-muted">
-        Örnek: kod ajanı Claude Agent, araştırma ajanı yerel Gemma. Claude Agent'ın araçları CLI içinde çalışır ve CodePartner'ın izin motorundan geçmez; bu yüzden terminal (Bash) hiç
-        verilmez, Ask modunda yalnızca okuma yapabilir, Auto/Bypass modunda kod ajanı dosya düzenleyebilir (öncesinde Git checkpoint alınır; bu değişiklikler CodePartner'ın değişiklik
-        günlüğünde görünmez, Git checkpoint ile geri alınır). CLI'ın iç alt ajanları raporlanmadıkça ayrı ajan olarak gösterilmez.
+        Örnek: kod ajanı Claude Agent, araştırma ajanı yerel Gemma. İzin köprüsü: Claude Code'un yerleşik araçları (Read, Edit, Write, Bash…) kapalıdır; Claude dosya, terminal ve Git
+        işlemlerini yalnızca CodePartner MCP araçlarıyla yapabilir. Her çağrı CodePartner izin motorundan (Onay iste / Otomatik / İzinleri atla, korunan işlemler) geçer; değişiklikler
+        ajan kimliği ve SHA-256 özetleriyle değişiklik günlüğüne, komutlar çalışma dizini ve çıkış koduyla komut günlüğüne yazılır ve geri alınabilir. Projenin .claude ayar dosyaları ve
+        kancalar yüklenmez. CLI'ın iç alt ajanları raporlanmadıkça ayrı ajan olarak gösterilmez.
       </p>
       <Card>
         {ROLES.map(([role, label]) => (

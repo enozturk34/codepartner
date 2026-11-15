@@ -52,7 +52,9 @@ export const claudeAgentSchema = z.object({
   backends: z.object({ research: backendSchema, code: backendSchema, test: backendSchema, review: backendSchema }),
   model: z.string().trim().max(100).regex(/^[\w.:@/-]*$/, 'Geçersiz model adı'),
   maxTurns: z.number().int().min(1).max(200),
-  dataAck: z.boolean()
+  dataAck: z.boolean(),
+  authMode: z.enum(['api_key', 'subscription']),
+  subscriptionAttest: z.object({ commercialTerms: z.boolean(), ownAccount: z.boolean(), at: z.number().nullable() })
 })
 
 export const settingsSchema = z.object({
@@ -85,7 +87,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ui: { fontSize: 14 },
   caching: { mode: 'automatic', responseCache: false },
   router: { mode: 'manual', preferLocal: false, maxCostPerTaskUsd: null, preferredModels: [] },
-  claudeAgent: { backends: { research: 'native', code: 'native', test: 'native', review: 'native' }, model: '', maxTurns: 30, dataAck: false },
+  claudeAgent: { backends: { research: 'native', code: 'native', test: 'native', review: 'native' }, model: '', maxTurns: 30, dataAck: false, authMode: 'api_key', subscriptionAttest: { commercialTerms: false, ownAccount: false, at: null } },
   agent: {
     toolsEnabled: true,
     maxSteps: 30,

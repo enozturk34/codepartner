@@ -539,7 +539,31 @@ function AgentDetailPanel({ now }: { now: number }) {
             </ul>
           )}
         </Card>
-        {detail.terminal.length > 0 && (
+        {detail.fileChanges.length > 0 && (
+          <Card title={`Değişiklik günlüğü (${detail.fileChanges.length})`} testId="agent-file-audit">
+            <ul className="selectable space-y-0.5 font-mono text-[11px]">
+              {detail.fileChanges.map((f) => (
+                <li key={f.id} title={`önceki: ${f.beforeHash ?? '—'}\nyeni: ${f.afterHash ?? '—'}`}>
+                  {new Date(f.createdAt).toLocaleTimeString('tr-TR')} {f.op} {f.path}
+                  {f.newPath ? ` → ${f.newPath}` : ''} <span className="text-subtle">{(f.beforeHash ?? '∅').slice(0, 8)} → {(f.afterHash ?? '∅').slice(0, 8)}</span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+        {detail.commands.length > 0 && (
+          <Card title={`Komut günlüğü (${detail.commands.length})`} testId="agent-command-log">
+            {detail.commands.map((c) => (
+              <div key={c.id} className="mb-2">
+                <div className="font-mono text-[11px] text-accent">
+                  &gt; {c.command} <span className="text-subtle">({c.cwd} · {c.exitCode === null ? (c.tool === 'run_command' ? 'çıkış kodu yok' : 'etkileşimli') : `çıkış ${c.exitCode}`}{c.timedOut ? ' · zaman aşımı' : ''}{c.cancelled ? ' · iptal' : ''})</span>
+                </div>
+                {c.output && <pre className="selectable max-h-32 overflow-auto whitespace-pre-wrap rounded bg-bg p-1.5 font-mono text-[11px] text-muted">{c.output.slice(-3000)}</pre>}
+              </div>
+            ))}
+          </Card>
+        )}
+        {detail.terminal.length > 0 && detail.commands.length === 0 && (
           <Card title="Terminal çıktısı">
             {detail.terminal.map((t) => (
               <div key={t.toolCallId} className="mb-2">

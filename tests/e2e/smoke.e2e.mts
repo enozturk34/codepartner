@@ -585,6 +585,33 @@ try {
     await page.getByTestId('nav-agents').click()
   })
 
+  await step('Güvenlik (9.7): değişiklik günlüğü SHA-256 ve ajan kimliğiyle, komut günlüğü çalışma dizini ve çıkış koduyla; abonelik modu uygunluk kontrolsüz açılmaz', async () => {
+    await page.getByTestId('nav-agents').click()
+    await page.getByTestId('agents-tab-agents').click()
+    await page.locator('[data-testid="agent-row"]').filter({ hasText: 'notlar/hello.txt' }).first().click()
+    await page.getByTestId('agent-file-audit').waitFor({ timeout: 10000 })
+    assert.match(await page.getByTestId('agent-file-audit').innerText(), /create notlar\/hello\.txt ∅ → [0-9a-f]{8}/)
+    assert.match(await page.getByTestId('agent-file-audit').innerText(), /modify notlar\/hello\.txt [0-9a-f]{8} → [0-9a-f]{8}/)
+    await page.getByTestId('agent-command-log').waitFor()
+    assert.match(await page.getByTestId('agent-command-log').innerText(), /cp-agent-ok[\s\S]*|çıkış 0/)
+    assert.match(await page.getByTestId('agent-command-log').innerText(), /çıkış 0/)
+    await page.screenshot({ path: path.join(shots, '25-audit.png') })
+    await page.getByTestId('nav-agents').click()
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'Claude Agent', exact: true }).click()
+    await page.getByTestId('claude-compliance').waitFor({ timeout: 20000 })
+    assert.equal(await page.locator('[data-testid="compliance-check"][data-pass="false"]').count() > 0, true)
+    await page.getByTestId('claude-auth-mode').getByRole('button', { name: 'Claude aboneliği' }).click()
+    await page.getByText(/Abonelik modu etkinleştirilemedi/).first().waitFor({ timeout: 20000 })
+    const mode = await page.evaluate(async () => {
+      const r = await window.codepartner.invoke('settings:get')
+      return r.ok ? r.data.claudeAgent.authMode : null
+    })
+    assert.equal(mode, 'api_key')
+    await page.screenshot({ path: path.join(shots, '26-claude-auth.png') })
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
+  })
+
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
     const rows = page.locator('.xterm-rows')

@@ -31,7 +31,7 @@ import { computePerformance } from '../usage/performance'
 import { cacheAnalytics } from '../usage/cache-analytics'
 import { unifiedCost } from '../usage/unified'
 import { BENCHMARK_TASKS, BenchmarkRunner } from '../usage/benchmark'
-import { CLAUDE_INSTALL_URL, SUBSCRIPTION_DISABLED_REASON, openOfficialLogin, type ClaudeCliStatus } from '../providers/claude-agent'
+import { CLAUDE_INSTALL_URL, SUBSCRIPTION_DISABLED_REASON, openOfficialLogin, subscriptionCompliance, type ClaudeCliStatus, type SignatureInfo } from '../providers/claude-agent'
 
 export interface MainContext {
   repos: Repos
@@ -45,6 +45,8 @@ export interface MainContext {
   computer: { browser: BrowserManager; attachments: AttachmentStore; stopShortcut: () => string | null }
   /** Claude Agent (9.2): CLI durumu (önbellekli) */
   claudeCli: (refresh?: boolean) => Promise<ClaudeCliStatus>
+  /** Claude Code ikili dosyasının Authenticode imzası (9.7, önbellekli) */
+  claudeSignature: (path: string) => Promise<SignatureInfo>
   mcp: McpManager
   getWindow: () => BrowserWindow | null
   appInfo: () => AppInfo
@@ -438,18 +440,42 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     context: { entries: repos.contextCache.entries(), ...repos.contextCache.stats },
     response: repos.responseCache.stats()
   }))
-  router.handle('usage:unified', S['usage:unified'], ({ filters }) => unifiedCost(repos, filters, (p) => (providers.isCloud(p) ? 'cloud' : 'local')))
+  router.handle('usage:unified', S['usage:unified'], ({ filters }) => {
+    const r = unifiedCost(repos, filters, (p) => (providers.isCloud(p) ? 'cloud' : 'local'))
+    return { ...r, subscription: { ...r.subscription, enabled: settings.get().claudeAgent.authMode === 'subscription' } }
+  })
   router.handle('router:recommend', S['router:recommend'], ({ sessionId, task }) => agent.recommendModel(sessionId, task))
   router.handle('localCache:clear', S['localCache:clear'], ({ which }) => (which === 'context' ? repos.contextCache.clear() : repos.responseCache.clear()))
 
   // ---------- Claude Agent (Aşama 9.2) ----------
-  router.handle('claudeAgent:status', S['claudeAgent:status'], async ({ refresh }) => ({
-    cli: await ctx.claudeCli(!!refresh),
-    installUrl: CLAUDE_INSTALL_URL,
-    hasKey: secrets.has(secretNameFor('anthropic')),
-    subscription: { enabled: false as const, reason: SUBSCRIPTION_DISABLED_REASON },
-    encryptionAvailable: secrets.available
-  }))
+  const compliance = async (refresh: boolean) => {
+    const cli = await ctx.claudeCli(refresh)
+    const signature = cli.installed && cli.path ? await ctx.claudeSignature(cli.path) : null
+    return { cli, ...subscriptionCompliance({ cli, signature, attest: settings.get().claudeAgent.subscriptionAttest }) }
+  }
+  router.handle('claudeAgent:status', S['claudeAgent:status'], async ({ refresh }) => {
+    const c = await compliance(!!refresh)
+    const cfg = settings.get().claudeAgent
+    return {
+      cli: c.cli,
+      installUrl: CLAUDE_INSTALL_URL,
+      hasKey: secrets.has(secretNameFor('anthropic')),
+      authMode: cfg.authMode,
+      subscription: { enabled: cfg.authMode === 'subscription' && c.allowed, allowed: c.allowed, reason: SUBSCRIPTION_DISABLED_REASON, checks: c.checks },
+      encryptionAvailable: secrets.available
+    }
+  })
+  router.handle('claudeAgent:setAuthMode', S['claudeAgent:setAuthMode'], async ({ mode, attest }) => {
+    if (mode === 'api_key') return settings.update({ claudeAgent: { authMode: 'api_key' } })
+    // Abonelik: beyanlar kaydedilir, ardından tüm uygunluk kontrolleri geçmelidir; geçmezse mod değişmez
+    const next = attest ? { ...attest, at: Date.now() } : settings.get().claudeAgent.subscriptionAttest
+    settings.update({ claudeAgent: { subscriptionAttest: next } })
+    const c = await compliance(true)
+    if (!c.allowed) {
+      throw Object.assign(new Error(`Abonelik modu etkinleştirilemedi: ${c.checks.filter((x) => !x.pass).map((x) => x.label).join('; ')}`), { code: 'SUBSCRIPTION_NOT_PERMITTED' })
+    }
+    return settings.update({ claudeAgent: { authMode: 'subscription' } })
+  })
   router.handle('claudeAgent:setKey', S['claudeAgent:setKey'], ({ key }) => {
     if (!secrets.available) throw Object.assign(new Error('İşletim sistemi şifrelemesi kullanılamıyor; anahtar kaydedilmedi.'), { code: 'ENCRYPTION_UNAVAILABLE' })
     secrets.set(secretNameFor('anthropic'), key)

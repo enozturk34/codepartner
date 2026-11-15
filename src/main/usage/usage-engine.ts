@@ -16,6 +16,8 @@ export interface ProviderUsage {
   costUsd?: number
   /** costUsd sağlayıcının faturası değil, istemci tarafı tahmin mi (Claude Agent SDK) */
   costIsEstimate?: boolean
+  /** Claude aboneliğiyle çalıştı: token başına API ücreti yok, kullanım plan kotasından düşer (9.7) */
+  subscription?: boolean
   generationId?: string
 }
 
@@ -113,6 +115,7 @@ export class UsageEngine {
       locality: c.locality,
       providerCost: c.usage?.costUsd,
       providerCostIsEstimate: c.usage?.costIsEstimate,
+      subscription: c.usage?.subscription,
       usage: numbers,
       pricing: snap?.pricing ?? null,
       free: snap?.free ?? c.model?.free ?? false,

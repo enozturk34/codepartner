@@ -54,7 +54,7 @@ export type TaskCategory =
   | 'computer'
 
 /** Ajanın model çağrılarını yürüten arka uç */
-export type AgentBackend = 'native' | 'claude-agent'
+export type AgentBackend = 'native' | 'claude-agent' | 'claude-subscription'
 
 /** Bir ajanın (veya alt ağacının) token/maliyet toplamı. Bilinmeyen değerler toplamlara katılmaz, sayıları ayrıca verilir. */
 export interface TokenTotals {
@@ -152,7 +152,39 @@ export interface AgentEventRecord {
 }
 
 export type UsageSource = 'provider' | 'estimated' | 'unavailable' | 'cache'
-export type CostSource = 'provider' | 'pricing' | 'estimated' | 'free' | 'local' | 'cache' | 'unavailable'
+export type CostSource = 'provider' | 'pricing' | 'estimated' | 'free' | 'local' | 'cache' | 'subscription' | 'unavailable'
+
+/** Komut günlüğü kaydı (Aşama 9.7) */
+export interface CommandLogEntry {
+  id: string
+  agentId: string | null
+  sessionId: string | null
+  projectId: string | null
+  toolCallId: string | null
+  tool: string
+  command: string
+  cwd: string
+  exitCode: number | null
+  timedOut: boolean
+  cancelled: boolean
+  output: string | null
+  startedAt: number
+  finishedAt: number | null
+}
+
+/** Değişiklik günlüğü denetim kaydı (Aşama 9.7) */
+export interface FileChangeAudit {
+  id: string
+  sessionId: string | null
+  agentId: string
+  path: string
+  newPath: string | null
+  op: 'create' | 'modify' | 'delete' | 'rename'
+  beforeHash: string | null
+  afterHash: string | null
+  createdAt: number
+  toolCallId: string | null
+}
 export type UsagePurpose = 'agent' | 'compaction' | 'benchmark'
 
 export interface UsageRecordView {
@@ -200,6 +232,9 @@ export interface AgentDetail {
   terminal: Array<{ toolCallId: string; command: string; output: string; isError: boolean; status: ToolStatus }>
   errors: string[]
   usage: UsageRecordView[]
+  /** 9.7: ajanın dosya değişiklikleri (SHA-256 özetleriyle) ve komutları (çalışma dizini, çıkış kodu) */
+  fileChanges: FileChangeAudit[]
+  commands: CommandLogEntry[]
 }
 
 export interface UsageFilters {
@@ -304,8 +339,15 @@ export interface ClaudeAgentStatus {
   }
   installUrl: string
   hasKey: boolean
-  /** Abonelik (claude.ai girişi) modu her zaman kapalı; nedeni arayüzde gösterilir */
-  subscription: { enabled: false; reason: string }
+  /** Seçili kimlik doğrulama yolu (API anahtarı varsayılan) */
+  authMode: 'api_key' | 'subscription'
+  /** Abonelik modu: uygunluk kontrolü (legal-and-compliance) — hepsi geçmedikçe etkinleştirilemez */
+  subscription: {
+    enabled: boolean
+    allowed: boolean
+    reason: string
+    checks: Array<{ id: string; label: string; pass: boolean; detail: string }>
+  }
   encryptionAvailable: boolean
 }
 
@@ -446,7 +488,7 @@ export interface UnifiedCostReport {
     freeCalls: number
   }
   /** Claude aboneliği: her zaman devre dışı (claude.ai girişi kullanılmaz) */
-  subscription: { enabled: false; reason: string; calls: number }
+  subscription: { enabled: boolean; reason: string; calls: number }
   claudeAgent: { calls: number; estimatedUsd: number }
   local: { calls: number; inputTokens: number; outputTokens: number; unknownUsageCalls: number }
   tokens: { input: number; uncached: number; cachedRead: number; cacheWrite: number; output: number; reasoning: number }

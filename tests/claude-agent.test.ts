@@ -1,6 +1,6 @@
-// Aşama 9.2: Claude Agent arka ucu (resmi Claude Code CLI, yalnızca Anthropic API anahtarı).
-// Sahte CLI (tests/fixtures/fake-claude.mjs) resmi stream-json biçimini taklit eder. Gerçek CLI yalnızca
-// algılama/sürüm/giriş durumu için çağrılır; gerçek görev API anahtarı gerektirir (bu makinede NOT TESTED).
+// Aşama 9.2 + 9.7: Claude Agent arka ucu — resmi Claude Code CLI, CodePartner MCP izin köprüsü, abonelik/API ayrımı.
+// Sahte CLI (tests/fixtures/fake-claude.mjs) resmi stream-json biçimini taklit eder ve köprüyü gerçek MCP istemcisiyle
+// çağırır. Gerçek CLI yalnızca algılama/sürüm/giriş durumu/imza için çağrılır; gerçek görev API anahtarı gerektirir.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, realpathSync, readdirSync, statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -16,24 +16,30 @@ import { createDefaultRegistry } from '../src/main/tools/registry'
 import { PermissionEngine } from '../src/main/permissions/permission-engine'
 import { PtyManager } from '../src/main/terminal/pty-manager'
 import { BackupStore } from '../src/main/changes/revert'
+import { ClaudeToolBridge } from '../src/main/agent/claude-bridge'
+import { agentDetail } from '../src/main/usage/summary'
 import {
+  bridgeMcpConfig,
   buildClaudeArgs,
   buildClaudeEnv,
   claudeCliStatus,
   findClaudeCli,
   openOfficialLogin,
   parseClaudeLine,
-  permissionArgs,
+  readSignature,
+  subscriptionCompliance,
   SUBSCRIPTION_DISABLED_REASON,
+  type ClaudeCliStatus,
   type ExecFn
 } from '../src/main/providers/claude-agent'
 import type { ModelCatalog } from '../src/main/providers/catalog'
+import type { ChatStreamEvent, ModelInfo } from '../src/shared/types'
 import type { ProviderChatEvent } from '../src/main/providers/openai-compatible'
-import type { ModelInfo } from '../src/shared/types'
 
 const FAKE = path.resolve(import.meta.dirname, 'fixtures', 'fake-claude.mjs')
 const KEY = 'sk-ant-api03-test-0123456789abcdef'
 const cipher: Cipher = { isEncryptionAvailable: () => true, encryptString: (s) => Buffer.from(s).reverse(), decryptString: (b) => Buffer.from(b).reverse().toString() }
+const sha = (t: string): string => createHash('sha256').update(t, 'utf8').digest('hex')
 
 let base: string
 let ptys: PtyManager
@@ -48,7 +54,7 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true })
 })
 
-describe('CLI algılama ve giriş durumu', () => {
+describe('CLI algılama, giriş durumu ve imza', () => {
   it('sürüm ve giriş durumu ayrıştırılır; auth çıktısındaki token benzeri alanlar alınmaz', async () => {
     const exec: ExecFn = async (file, args) => {
       if (file === 'where.exe') return { stdout: `${process.execPath}\r\n`, stderr: '', code: 0 }
@@ -62,11 +68,14 @@ describe('CLI algılama ve giriş durumu', () => {
     if (process.platform === 'win32' && !existsSync(path.join(os.homedir(), '.local', 'bin', 'claude.exe'))) expect(await findClaudeCli(none)).toBeNull()
   })
 
-  it.skipIf(process.platform !== 'win32')('gerçek CLI (kuruluysa): kurulum, sürüm ve giriş durumu okunur', async () => {
+  it.skipIf(process.platform !== 'win32')('gerçek CLI (kuruluysa): kurulum, sürüm, giriş durumu ve Anthropic imzası okunur', async () => {
     const st = await claudeCliStatus()
     if (!st.installed) return
     expect(st.version).toMatch(/^\d+\.\d+\.\d+$/)
     expect(typeof st.auth?.loggedIn).toBe('boolean')
+    const sig = await readSignature(st.path!)
+    expect(sig.status).toBe('Valid')
+    expect(sig.subject).toMatch(/Anthropic, PBC/)
   })
 
   it('resmi giriş akışı ayrı konsolda `claude auth login --console` ile açılır (CodePartner çıktıyı okumaz)', () => {
@@ -83,33 +92,40 @@ describe('CLI algılama ve giriş durumu', () => {
 })
 
 describe('Komut satırı ve ortam (yalnızca resmi dokümandaki bayraklar)', () => {
-  it('headless stream-json bayrakları, izin eşlemesi; Bash ve bypass asla yok', () => {
-    const a = buildClaudeArgs({ prompt: 'görev', role: 'code', mode: 'auto', model: 'sonnet', maxTurns: 5, maxBudgetUsd: 0.5, version: '2.1.291' })
+  it('yerleşik araçlar kapalı, yalnızca köprü araçları izinli; proje ayarları ve kancalar devre dışı; bypass asla', () => {
+    const a = buildClaudeArgs({ prompt: 'görev', mcpConfigPath: 'C:\\t\\mcp.json', auth: 'api_key', model: 'sonnet', maxTurns: 5, maxBudgetUsd: 0.5, version: '2.1.291' })
     expect(a.slice(0, 3)).toEqual(['--bare', '-p', 'görev'])
-    for (const f of ['--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--no-session-persistence', '--permission-prompts', '--max-turns', '--model', '--max-budget-usd']) expect(a).toContain(f)
-    expect(a[a.indexOf('--permission-mode') + 1]).toBe('acceptEdits')
-    expect(a[a.indexOf('--tools') + 1]).toBe('Read,Grep,Glob,Edit,Write')
-    for (const role of ['research', 'code', 'test', 'review'] as const) {
-      for (const mode of ['ask', 'auto', 'bypass'] as const) {
-        const p = permissionArgs(role, mode).args.join(' ')
-        expect(p).not.toMatch(/Bash|bypassPermissions|dangerously/)
-        if (mode === 'ask' || role !== 'code') expect(p).toBe('--permission-mode dontAsk --tools Read,Grep,Glob')
-      }
-    }
-    // Eski CLI sürümünde --permission-prompts verilmez
-    expect(buildClaudeArgs({ prompt: 'x', role: 'research', mode: 'ask', version: '2.1.100' })).not.toContain('--permission-prompts')
+    for (const f of ['--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--no-session-persistence', '--permission-prompts', '--max-turns', '--model', '--max-budget-usd', '--strict-mcp-config']) expect(a).toContain(f)
+    expect(a[a.indexOf('--tools') + 1]).toBe('')
+    expect(a[a.indexOf('--allowedTools') + 1]).toBe('mcp__codepartner__*')
+    expect(a[a.indexOf('--permission-mode') + 1]).toBe('dontAsk')
+    expect(a[a.indexOf('--setting-sources') + 1]).toBe('user')
+    expect(JSON.parse(a[a.indexOf('--settings') + 1]!)).toEqual({ disableAllHooks: true })
+    expect(a[a.indexOf('--mcp-config') + 1]).toBe('C:\\t\\mcp.json')
+    expect(a.join(' ')).not.toMatch(/Bash|Edit|Write|bypassPermissions|dangerously|acceptEdits/)
+    // Abonelik modunda --bare yok (bare OAuth girişini okumaz); diğer kısıtlar aynı
+    const s = buildClaudeArgs({ prompt: 'g', mcpConfigPath: 'x', auth: 'subscription', version: '2.1.291' })
+    expect(s).not.toContain('--bare')
+    expect(s[s.indexOf('--tools') + 1]).toBe('')
+    expect(s).toContain('--strict-mcp-config')
+    expect(buildClaudeArgs({ prompt: 'x', mcpConfigPath: 'x', auth: 'api_key', version: '2.1.100' })).not.toContain('--permission-prompts')
   })
 
-  it('ortamda yalnızca API anahtarı aktarılır; OAuth/abonelik değişkenleri temizlenir', () => {
-    const env = buildClaudeEnv({ PATH: 'p', CLAUDE_CODE_OAUTH_TOKEN: 'oauth', ANTHROPIC_AUTH_TOKEN: 'tok', ANTHROPIC_BASE_URL: 'http://evil', CLAUDE_CONFIG_DIR: 'x' }, KEY)
-    expect(env).toEqual({ PATH: 'p', ANTHROPIC_API_KEY: KEY })
+  it('köprü yapılandırması: yalnızca 127.0.0.1, belirteç başlıkta, uzun zaman aşımı (Ask onayı için)', () => {
+    const c = JSON.parse(bridgeMcpConfig('http://127.0.0.1:5000/mcp', 'tok'))
+    expect(c).toEqual({ mcpServers: { codepartner: { type: 'http', url: 'http://127.0.0.1:5000/mcp', headers: { Authorization: 'Bearer tok' }, timeout: 86_400_000 } } })
+  })
+
+  it('ortam: API modunda yalnızca anahtar; abonelikte hiçbir kimlik bilgisi; OAuth/base URL değişkenleri temizlenir', () => {
+    const parent = { PATH: 'p', CLAUDE_CODE_OAUTH_TOKEN: 'oauth', ANTHROPIC_AUTH_TOKEN: 'tok', ANTHROPIC_BASE_URL: 'http://evil', CLAUDE_CONFIG_DIR: 'x' }
+    expect(buildClaudeEnv(parent, KEY)).toEqual({ PATH: 'p', ANTHROPIC_API_KEY: KEY })
+    expect(buildClaudeEnv(parent, null)).toEqual({ PATH: 'p' })
     expect(SUBSCRIPTION_DISABLED_REASON).toContain('API anahtarı')
   })
 
-  it('stream-json satırları ayrıştırılır (init, metin, araç, sonuç ve kullanım)', () => {
-    expect(parseClaudeLine('{"type":"system","subtype":"init","session_id":"s","model":"m","tools":["Read"]}')).toEqual([{ type: 'init', sessionId: 's', model: 'm', tools: ['Read'] }])
+  it('stream-json satırları ayrıştırılır', () => {
+    expect(parseClaudeLine('{"type":"system","subtype":"init","session_id":"s","model":"m","tools":["mcp__codepartner__read_file"]}')).toEqual([{ type: 'init', sessionId: 's', model: 'm', tools: ['mcp__codepartner__read_file'] }])
     expect(parseClaudeLine('{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"a"}}}')).toEqual([{ type: 'text', delta: 'a', partial: true }])
-    // Alt ajan mesajları (parent_tool_use_id) metin olarak ana çıktıya karışmaz; araç olayları ebeveyn kimliğiyle gelir
     const sub = parseClaudeLine('{"type":"assistant","parent_tool_use_id":"tu9","message":{"content":[{"type":"text","text":"x"},{"type":"tool_use","id":"t2","name":"Read","input":{}}]}}')
     expect(sub).toEqual([{ type: 'tool_use', id: 't2', name: 'Read', input: {}, parentToolUseId: 'tu9' }])
     const r = parseClaudeLine(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok', total_cost_usd: 0.1, usage: { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 3, cache_creation_input_tokens: 4 } }))[0]
@@ -127,15 +143,33 @@ describe('Komut satırı ve ortam (yalnızca resmi dokümandaki bayraklar)', () 
       }
     }
     walk(path.resolve(import.meta.dirname, '..', 'src'))
-    for (const f of files) {
-      const t = readFileSync(f, 'utf8')
-      expect(t, f).not.toMatch(/\.credentials\.json|oauthAccessToken|claudeAiOauth|CLAUDE_CODE_OAUTH_TOKEN\s*[:=]/)
+    for (const f of files) expect(readFileSync(f, 'utf8'), f).not.toMatch(/\.credentials\.json|oauthAccessToken|claudeAiOauth|CLAUDE_CODE_OAUTH_TOKEN\s*[:=]/)
+  })
+})
+
+describe('MCP köprüsünün kendi güvenliği', () => {
+  it('belirteçsiz, yanlış belirteçli, tarayıcı (Origin) ve yabancı Host istekleri reddedilir', async () => {
+    const bridge = new ClaudeToolBridge()
+    const reg = await bridge.register({ tools: [], call: async () => ({ output: '', isError: false }) })
+    try {
+      const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })
+      const post = (h: Record<string, string>): Promise<Response> => fetch(reg.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...h }, body })
+      expect((await post({})).status).toBe(401)
+      expect((await post({ authorization: 'Bearer yanlis' })).status).toBe(401)
+      expect((await post({ authorization: `Bearer ${reg.token}`, origin: 'http://evil.example' })).status).toBe(403)
+      expect(reg.url.startsWith('http://127.0.0.1:')).toBe(true)
+      const ok = await post({ authorization: `Bearer ${reg.token}` })
+      expect(ok.status).toBe(200)
+      reg.dispose()
+      expect((await post({ authorization: `Bearer ${reg.token}` })).status).toBe(401)
+    } finally {
+      await bridge.stop()
     }
   })
 })
 
-describe('Alt ajan arka ucu olarak Claude Agent (sahte CLI)', () => {
-  function setup(o: { key?: string | null; ack?: boolean; mode?: 'ask' | 'auto' | 'bypass'; role?: 'code' | 'research' } = {}) {
+describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CLI)', () => {
+  function setup(o: { key?: string | null; ack?: boolean; mode?: 'ask' | 'auto' | 'bypass'; role?: 'code' | 'research'; auth?: 'api_key' | 'subscription'; cli?: Partial<ClaudeCliStatus>; sig?: { status: string; subject: string | null }; attest?: boolean; decide?: 'allow' | 'deny' } = {}) {
     const root = path.join(base, 'proj')
     mkdirSync(root, { recursive: true })
     writeFileSync(path.join(root, 'README.md'), '# demo\n')
@@ -143,17 +177,28 @@ describe('Alt ajan arka ucu olarak Claude Agent (sahte CLI)', () => {
     const repos: Repos = createRepos(db)
     const settings = new SettingsService(repos.kv)
     const role = o.role ?? 'code'
-    settings.update({ permissions: { defaultMode: o.mode ?? 'auto' }, claudeAgent: { backends: { research: 'native', code: 'native', test: 'native', review: 'native', [role]: 'claude-agent' }, dataAck: o.ack ?? true, model: 'sonnet' } })
+    settings.update({
+      permissions: { defaultMode: o.mode ?? 'auto' },
+      claudeAgent: {
+        backends: { research: 'native', code: 'native', test: 'native', review: 'native', [role]: 'claude-agent' },
+        dataAck: o.ack ?? true,
+        model: 'sonnet',
+        authMode: o.auth ?? 'api_key',
+        subscriptionAttest: { commercialTerms: !!o.attest, ownAccount: !!o.attest, at: o.attest ? Date.now() : null }
+      }
+    })
     let n = 0
     const stream: StreamFn = async function* () {
       n++
       const evs: ProviderChatEvent[] =
         n === 1
-          ? [{ type: 'tool_call', id: 'sp1', name: 'spawn_subagent', args: JSON.stringify({ role, task: 'README dosyasını incele ve özetle' }) }, { type: 'done', finishReason: 'tool_calls' }]
+          ? [{ type: 'tool_call', id: 'sp1', name: 'spawn_subagent', args: JSON.stringify({ role, task: 'README dosyasını incele ve not oluştur' }) }, { type: 'done', finishReason: 'tool_calls' }]
           : [{ type: 'text', delta: 'Ana ajan bitti.' }, { type: 'done', finishReason: 'stop' }]
       for (const e of evs) yield e
     }
     const model: ModelInfo = { providerId: 'ollama', id: 'gemma', displayName: 'gemma', capabilities: { text: true, tools: 'yes', streaming: 'yes', vision: 'no', reasoning: 'no', contextLength: 8000 } }
+    const chat: ChatStreamEvent[] = []
+    const holder: { agent?: AgentRuntime } = {}
     const agent = new AgentRuntime({
       repos,
       settings,
@@ -164,52 +209,111 @@ describe('Alt ajan arka ucu olarak Claude Agent (sahte CLI)', () => {
       backups: new BackupStore(path.join(base, 'b')),
       providers: new ProviderRegistry(settings, new SecretStore(db, cipher), repos.customProviders),
       stream,
-      emit: () => {},
+      emit: (e) => {
+        chat.push(e)
+        if (o.decide && e.type === 'tool' && e.toolCall.status === 'pending_approval') setTimeout(() => holder.agent!.approve(e.toolCall.id, o.decide!), 5)
+      },
       claude: {
-        status: async () => ({ installed: true, path: process.execPath, version: '2.1.291', auth: null }),
+        status: async () => ({ installed: true, path: process.execPath, version: '2.1.291', auth: null, ...o.cli }),
         apiKey: () => (o.key === undefined ? KEY : o.key),
-        command: { command: process.execPath, prefixArgs: [FAKE] }
+        command: { command: process.execPath, prefixArgs: [FAKE] },
+        signature: async () => o.sig ?? { status: 'Valid', subject: 'CN="Anthropic, PBC", O="Anthropic, PBC"' }
       }
     })
+    holder.agent = agent
     const p = repos.projects.upsert('proj', root)
     const s = repos.sessions.create(p.id, 's', 'ollama', 'gemma')
     const log = path.join(base, 'fake.json')
     process.env.FAKE_CLAUDE_LOG = log
-    return { repos, agent, sessionId: s.id, root, log }
+    const readLog = () => JSON.parse(readFileSync(log, 'utf8')) as { args: string[]; cwd: string; keyHash: string | null; hasOauthEnv: boolean; hasAuthToken: boolean; tools: string[]; results?: Array<{ text: string; isError: boolean }>; mcpConfig: { mcpServers: Record<string, { url: string }> } }
+    return { repos, agent, sessionId: s.id, root, log, readLog, chat }
   }
 
-  it('görev gönderilir, olaylar izlenir, sonuç ana ajana aktarılır; kullanım ayrıştırılır (API, tahmini maliyet)', async () => {
+  it('okuma köprüden geçer: olaylar, sonuç aktarımı, kullanım (API, tahmini maliyet); CLI yerleşik araç görmez', async () => {
     process.env.CLAUDE_CODE_OAUTH_TOKEN = 'ebeveyn-oauth'
     try {
       const e = setup({ mode: 'ask' })
       await e.agent.send(e.sessionId, 'README hakkında kod ajanı çalıştır').done
       const list = e.repos.agents.list({ rootSessionId: e.sessionId })
       const sub = list.find((a) => a.role === 'code')!
-      expect(sub).toMatchObject({ backend: 'claude-agent', providerId: 'anthropic', modelId: 'claude-sonnet-x', status: 'completed', name: 'Kod ajanı (Claude Agent)', filesRead: ['README.md'], steps: 2, toolCalls: 1 })
+      expect(sub).toMatchObject({ backend: 'claude-agent', providerId: 'anthropic', modelId: 'claude-sonnet-x', status: 'completed', name: 'Kod ajanı (Claude Agent)', filesRead: ['README.md'], toolCalls: 1 })
       expect(list.find((a) => a.role === 'main')!.status).toBe('completed')
+      // Köprü araçları rolün araç kümesi (kod ajanı: okuma + yazma + run_command); bilgisayar kontrolü/alt ajan yok
+      const log = e.readLog()
+      expect(log.tools).toEqual(expect.arrayContaining(['read_file', 'edit_file', 'create_file', 'run_command']))
+      expect(log.tools).not.toContain('spawn_subagent')
+      expect(log.results![0]).toMatchObject({ isError: false })
+      expect(log.results![0]!.text).toContain('# demo')
+      // Araç çağrısı CodePartner denetim kaydında (izin motoru yolu) alt ajana bağlı
+      const tc = e.repos.toolCalls.listByAgent(sub.id)
+      expect(tc.map((t) => [t.tool, t.status])).toEqual([['read_file', 'done']])
       const types = e.repos.agentEvents.list(sub.id).map((x) => x.type)
       for (const t of ['AgentStarted', 'PlanningStarted', 'ToolCallStarted', 'FileRead', 'ToolCallCompleted', 'UsageRecorded', 'AgentCompleted']) expect(types).toContain(t)
-      // Sonuç ana ajana araç çıktısı olarak döner
-      const toolOut = e.repos.toolCalls.listBySession(e.sessionId).find((t) => t.tool === 'spawn_subagent')!.output!
-      expect(toolOut).toContain('Özet: README bir demo projesi.')
-      // Kullanım: Anthropic usage → toplam giriş = input + cache read + cache write; maliyet CLI tahmini
+      expect(e.repos.toolCalls.listBySession(e.sessionId).find((t) => t.tool === 'spawn_subagent')!.output!).toContain('Özet: README bir demo projesi.')
       const [u] = e.repos.usage.listByAgent(sub.id)
-      expect(u).toMatchObject({ providerId: 'anthropic', modelId: 'claude-sonnet-x', backend: 'claude-agent', locality: 'cloud', inputTokens: 600, outputTokens: 50, cachedTokens: 300, cacheWriteTokens: 200, costUsd: 0.0123, costSource: 'estimated', usageSource: 'provider', providerRequestId: 'sess-1' })
-      // CLI'a giden: yalnızca API anahtarı (hash eşleşir), OAuth değişkenleri aktarılmaz, Ask modunda salt okunur araçlar
-      const log = JSON.parse(readFileSync(e.log, 'utf8')) as { args: string[]; cwd: string; keyHash: string; hasOauthEnv: boolean; hasAuthToken: boolean }
+      expect(u).toMatchObject({ providerId: 'anthropic', backend: 'claude-agent', inputTokens: 600, outputTokens: 50, cachedTokens: 300, cacheWriteTokens: 200, costUsd: 0.0123, costSource: 'estimated' })
+      // CLI'a giden: yalnızca API anahtarı; OAuth değişkenleri yok; yerleşik araçlar kapalı; köprü yalnızca yerel
       expect(log.keyHash).toBe(createHash('sha256').update(KEY).digest('hex'))
       expect(log.hasOauthEnv).toBe(false)
       expect(log.hasAuthToken).toBe(false)
       expect(realpathSync.native(log.cwd)).toBe(e.root)
-      expect(log.args[log.args.indexOf('--tools') + 1]).toBe('Read,Grep,Glob')
-      expect(log.args).toContain('--bare')
-      expect(log.args[log.args.indexOf('--model') + 1]).toBe('sonnet')
-      // Komut satırında anahtar yok
+      expect(log.args[log.args.indexOf('--tools') + 1]).toBe('')
+      expect(log.mcpConfig.mcpServers.codepartner!.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/)
       expect(log.args.join(' ')).not.toContain(KEY)
+      // Geçici --mcp-config dosyası görev bitince silinir; köprü oturumu kapanır
+      expect(existsSync(log.args[log.args.indexOf('--mcp-config') + 1]!)).toBe(false)
+      expect(e.agent.bridge.activeSessions).toBe(0)
     } finally {
       delete process.env.CLAUDE_CODE_OAUTH_TOKEN
+      await new Promise((r) => setTimeout(r, 10))
     }
   })
+
+  it('Ask modu: Claude dosya yazmak/komut çalıştırmak isterse CodePartner onayı istenir; onayla yapılır ve günlüğe yazılır', async () => {
+    process.env.FAKE_CLAUDE_MODE = 'write'
+    const e = setup({ mode: 'ask', decide: 'allow' })
+    await e.agent.send(e.sessionId, 'not oluştur').done
+    const sub = e.repos.agents.list({ rootSessionId: e.sessionId, role: 'code' })[0]!
+    expect(e.chat.filter((x) => x.type === 'tool' && x.toolCall.status === 'pending_approval').map((x) => (x as Extract<ChatStreamEvent, { type: 'tool' }>).toolCall.name)).toEqual(['create_file', 'run_command'])
+    expect(readFileSync(path.join(e.root, 'NOTES.md'), 'utf8')).toBe('Claude köprü notu\n')
+    // Değişiklik günlüğü: ajan, oturum, yol, önceki/yeni özet, zaman, işlem
+    const d = agentDetail(e.repos, createDefaultRegistry(), sub.id, () => [], () => false)
+    expect(d.fileChanges).toEqual([expect.objectContaining({ agentId: sub.id, sessionId: e.sessionId, path: 'NOTES.md', op: 'create', beforeHash: null, afterHash: sha('Claude köprü notu\n') })])
+    expect(d.fileChanges[0]!.createdAt).toBeGreaterThan(0)
+    // Komut günlüğü: komut, çalışma dizini, çıkış kodu, sonuç
+    expect(d.commands).toEqual([expect.objectContaining({ agentId: sub.id, tool: 'run_command', command: 'node -e "console.log(4242)"', exitCode: 0, timedOut: false, cancelled: false })])
+    expect(realpathSync.native(d.commands[0]!.cwd)).toBe(e.root)
+    expect(d.commands[0]!.output).toContain('4242')
+    expect(sub.filesChanged).toEqual(['NOTES.md'])
+  })
+
+  it('Ask modu: kullanıcı reddederse dosya yazılmaz; Claude reddi araç sonucu olarak alır', async () => {
+    process.env.FAKE_CLAUDE_MODE = 'write'
+    const e = setup({ mode: 'ask', decide: 'deny' })
+    await e.agent.send(e.sessionId, 'not oluştur').done
+    expect(existsSync(path.join(e.root, 'NOTES.md'))).toBe(false)
+    const r = e.readLog().results!
+    expect(r[1]).toMatchObject({ isError: true })
+    expect(r[1]!.text).toMatch(/reddetti/)
+    expect(e.repos.commands.list({ sessionId: e.sessionId })).toHaveLength(0)
+  })
+
+  it('Auto modu: proje içi yazma onaysız; korunan işlemler ve role kapalı araçlar backend tarafında engellenir', async () => {
+    process.env.FAKE_CLAUDE_MODE = 'write'
+    const e = setup({ mode: 'auto', decide: 'allow' })
+    await e.agent.send(e.sessionId, 'not oluştur').done
+    expect(existsSync(path.join(e.root, 'NOTES.md'))).toBe(true)
+    // Auto: proje içi dosya oluşturma onaysız; güvenli listede olmayan komut yine CodePartner onayı ister
+    expect(e.chat.filter((x) => x.type === 'tool' && x.toolCall.status === 'pending_approval').map((x) => (x as Extract<ChatStreamEvent, { type: 'tool' }>).toolCall.name)).toEqual(['run_command'])
+    // Araştırma ajanı (salt okunur rol) silme aracını çağıramaz — köprü listesinde yok, çağrılırsa reddedilir
+    process.env.FAKE_CLAUDE_MODE = 'forbidden'
+    const r = setup({ mode: 'bypass', role: 'research' })
+    await r.agent.send(r.sessionId, 'sil').done
+    const log = r.readLog()
+    expect(log.tools).not.toContain('delete_file')
+    expect(log.results!.at(-1)).toMatchObject({ isError: true })
+    expect(existsSync(path.join(r.root, 'README.md'))).toBe(true)
+  }, 30_000)
 
   it('API anahtarı yoksa CLI başlatılmaz (abonelik oturumuna düşülmez)', async () => {
     const e = setup({ key: null })
@@ -220,7 +324,7 @@ describe('Alt ajan arka ucu olarak Claude Agent (sahte CLI)', () => {
     expect(existsSync(e.log)).toBe(false)
   })
 
-  it('bulut veri paylaşımı onayı yoksa çalıştırılmaz (yerel oturumdan buluta izinsiz geçiş yok)', async () => {
+  it('bulut veri paylaşımı onayı yoksa çalıştırılmaz', async () => {
     const e = setup({ ack: false })
     await e.agent.send(e.sessionId, 'onaysız deneme').done
     const sub = e.repos.agents.list({ rootSessionId: e.sessionId }).find((a) => a.role === 'code')!
@@ -244,6 +348,7 @@ describe('Alt ajan arka ucu olarak Claude Agent (sahte CLI)', () => {
     expect(list.find((a) => a.role === 'research')!.status).toBe('cancelled')
     expect(list.find((a) => a.role === 'main')!.status).toBe('completed')
     expect(e.repos.usage.listByAgent(sub!.id)[0]).toMatchObject({ status: 'cancelled', usageSource: 'unavailable', costSource: 'unavailable' })
+    expect(e.agent.bridge.activeSessions).toBe(0)
   })
 
   it('CLI hata sonucu: alt ajan Failed, hata mesajı saklanır', async () => {
@@ -253,5 +358,117 @@ describe('Alt ajan arka ucu olarak Claude Agent (sahte CLI)', () => {
     const sub = e.repos.agents.list({ rootSessionId: e.sessionId, role: 'research' })[0]!
     expect(sub.status).toBe('failed')
     expect(sub.error).toContain('Kimlik doğrulama başarısız')
+  })
+})
+
+describe('Abonelik ve API ayrımı (legal-and-compliance uygunluk kontrolü)', () => {
+  const cli = (auth: ClaudeCliStatus['auth']): ClaudeCliStatus => ({ installed: true, path: 'C:\\c.exe', version: '2.1.291', auth })
+  const anthropic = { status: 'Valid', subject: 'CN="Anthropic, PBC", O="Anthropic, PBC", C=US' }
+
+  it('tüm koşullar (imzalı resmi ikili, kullanıcının kendi resmi girişi, Ticari Koşullar ve bireysel kullanım beyanı) gerekir', () => {
+    const ok = subscriptionCompliance({ cli: cli({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty' }), signature: anthropic, attest: { commercialTerms: true, ownAccount: true } })
+    expect(ok.allowed).toBe(true)
+    const noLogin = subscriptionCompliance({ cli: cli({ loggedIn: false, authMethod: 'none', apiProvider: null }), signature: anthropic, attest: { commercialTerms: true, ownAccount: true } })
+    expect(noLogin.allowed).toBe(false)
+    expect(noLogin.checks.find((c) => c.id === 'login')!.pass).toBe(false)
+    // API anahtarıyla girilmiş CLI abonelik sayılmaz
+    expect(subscriptionCompliance({ cli: cli({ loggedIn: true, authMethod: 'api_key', apiProvider: null }), signature: anthropic, attest: { commercialTerms: true, ownAccount: true } }).allowed).toBe(false)
+    const unsigned = subscriptionCompliance({ cli: cli({ loggedIn: true, authMethod: 'claude.ai', apiProvider: null }), signature: { status: 'NotSigned', subject: null }, attest: { commercialTerms: true, ownAccount: true } })
+    expect(unsigned.checks.find((c) => c.id === 'binary')!.pass).toBe(false)
+    const forged = subscriptionCompliance({ cli: cli({ loggedIn: true, authMethod: 'claude.ai', apiProvider: null }), signature: { status: 'Valid', subject: 'CN=Evil, O=Evil' }, attest: { commercialTerms: true, ownAccount: true } })
+    expect(forged.allowed).toBe(false)
+    const noAttest = subscriptionCompliance({ cli: cli({ loggedIn: true, authMethod: 'claude.ai', apiProvider: null }), signature: anthropic, attest: { commercialTerms: false, ownAccount: true } })
+    expect(noAttest.checks.find((c) => c.id === 'commercial')!.pass).toBe(false)
+  })
+
+  it('abonelik modu uygunluk geçmezse görev çalışmaz ve CLI başlatılmaz', async () => {
+    const root = path.join(base, 'proj')
+    mkdirSync(root, { recursive: true })
+    writeFileSync(path.join(root, 'README.md'), '# demo\n')
+    // setup'ı yeniden kullanmak için alt describe'daki yardımcıyı taklit eden kısa kurulum
+    const { db } = openDatabase(':memory:')
+    const repos = createRepos(db)
+    const settings = new SettingsService(repos.kv)
+    settings.update({ claudeAgent: { backends: { research: 'claude-agent', code: 'native', test: 'native', review: 'native' }, dataAck: true, authMode: 'subscription' } })
+    let n = 0
+    const stream: StreamFn = async function* () {
+      n++
+      yield n === 1 ? { type: 'tool_call', id: 's1', name: 'spawn_subagent', args: JSON.stringify({ role: 'research', task: 'README dosyasını incele lütfen' }) } : { type: 'text', delta: 'ok' }
+      yield { type: 'done', finishReason: n === 1 ? 'tool_calls' : 'stop' }
+    }
+    const log = path.join(base, 'fake.json')
+    process.env.FAKE_CLAUDE_LOG = log
+    const agent = new AgentRuntime({
+      repos,
+      settings,
+      catalog: { find: async () => ({ providerId: 'ollama', id: 'gemma', displayName: 'gemma', capabilities: { text: true, tools: 'yes', streaming: 'yes', vision: 'no', reasoning: 'no', contextLength: 8000 } }), status: async () => [] } as unknown as ModelCatalog,
+      registry: createDefaultRegistry(),
+      permissions: new PermissionEngine(),
+      ptys,
+      backups: new BackupStore(path.join(base, 'b')),
+      providers: new ProviderRegistry(settings, new SecretStore(db, cipher), repos.customProviders),
+      stream,
+      emit: () => {},
+      claude: {
+        status: async () => cli({ loggedIn: false, authMethod: 'none', apiProvider: null }),
+        apiKey: () => KEY,
+        command: { command: process.execPath, prefixArgs: [FAKE] },
+        signature: async () => anthropic
+      }
+    })
+    const p = repos.projects.upsert('proj', root)
+    const s = repos.sessions.create(p.id, 's', 'ollama', 'gemma')
+    await agent.send(s.id, 'abonelik denemesi').done
+    const sub = repos.agents.list({ rootSessionId: s.id, role: 'research' })[0]!
+    expect(sub.status).toBe('failed')
+    expect(sub.error).toMatch(/uygunluk kontrolünden geçmedi/)
+    expect(existsSync(log)).toBe(false)
+  })
+
+  it('uygunluk geçerse abonelik modu: --bare yok, API anahtarı verilmez, kullanım ayrı kaynakla (subscription, $0 API) kaydedilir', async () => {
+    const root = path.join(base, 'proj2')
+    mkdirSync(root, { recursive: true })
+    writeFileSync(path.join(root, 'README.md'), '# demo\n')
+    const { db } = openDatabase(':memory:')
+    const repos = createRepos(db)
+    const settings = new SettingsService(repos.kv)
+    settings.update({
+      claudeAgent: { backends: { research: 'claude-agent', code: 'native', test: 'native', review: 'native' }, dataAck: true, authMode: 'subscription', subscriptionAttest: { commercialTerms: true, ownAccount: true, at: Date.now() } }
+    })
+    let n = 0
+    const stream: StreamFn = async function* () {
+      n++
+      yield n === 1 ? { type: 'tool_call', id: 's1', name: 'spawn_subagent', args: JSON.stringify({ role: 'research', task: 'README dosyasını incele lütfen' }) } : { type: 'text', delta: 'ok' }
+      yield { type: 'done', finishReason: n === 1 ? 'tool_calls' : 'stop' }
+    }
+    const log = path.join(base, 'fake2.json')
+    process.env.FAKE_CLAUDE_LOG = log
+    const agent = new AgentRuntime({
+      repos,
+      settings,
+      catalog: { find: async () => ({ providerId: 'ollama', id: 'gemma', displayName: 'gemma', capabilities: { text: true, tools: 'yes', streaming: 'yes', vision: 'no', reasoning: 'no', contextLength: 8000 } }), status: async () => [] } as unknown as ModelCatalog,
+      registry: createDefaultRegistry(),
+      permissions: new PermissionEngine(),
+      ptys,
+      backups: new BackupStore(path.join(base, 'b')),
+      providers: new ProviderRegistry(settings, new SecretStore(db, cipher), repos.customProviders),
+      stream,
+      emit: () => {},
+      claude: {
+        status: async () => cli({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty' }),
+        apiKey: () => KEY,
+        command: { command: process.execPath, prefixArgs: [FAKE] },
+        signature: async () => anthropic
+      }
+    })
+    const p = repos.projects.upsert('proj2', root)
+    const s = repos.sessions.create(p.id, 's', 'ollama', 'gemma')
+    await agent.send(s.id, 'abonelik').done
+    const sub = repos.agents.list({ rootSessionId: s.id, role: 'research' })[0]!
+    expect(sub.status).toBe('completed')
+    const l = JSON.parse(readFileSync(log, 'utf8')) as { args: string[]; keyHash: string | null }
+    expect(l.args).not.toContain('--bare')
+    expect(l.keyHash).toBeNull()
+    expect(repos.usage.listByAgent(sub.id)[0]).toMatchObject({ backend: 'claude-subscription', costUsd: 0, costSource: 'subscription' })
   })
 })

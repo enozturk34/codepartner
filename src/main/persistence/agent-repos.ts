@@ -8,6 +8,7 @@ import {
   type AgentRoleId,
   type AgentStatus,
   type BudgetScope,
+  type CommandLogEntry,
   type CostBudget,
   type CostSource,
   type ModelPricing,
@@ -530,6 +531,60 @@ export class UsageRepo {
       )
       .get(...args) as Row
     return { costUsd: Number(r.cost ?? 0), cloudTokens: Number(r.cloud_tokens ?? 0), localTokens: Number(r.local_tokens ?? 0), unknownCost: Number(r.unknown_cost ?? 0) }
+  }
+}
+
+// ---------- Komut günlüğü (Aşama 9.7) ----------
+export class CommandLogRepo {
+  constructor(private readonly db: Db) {}
+
+  add(c: Omit<CommandLogEntry, 'id'>): CommandLogEntry {
+    const id = randomUUID()
+    this.db
+      .prepare(
+        `INSERT INTO command_log (id, agent_id, session_id, project_id, tool_call_id, tool, command, cwd, exit_code, timed_out, cancelled, output, started_at, finished_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        c.agentId,
+        c.sessionId,
+        c.projectId,
+        c.toolCallId,
+        c.tool,
+        c.command.slice(0, 20_000),
+        c.cwd,
+        c.exitCode,
+        c.timedOut ? 1 : 0,
+        c.cancelled ? 1 : 0,
+        c.output === null ? null : c.output.slice(-20_000),
+        c.startedAt,
+        c.finishedAt
+      )
+    return { ...c, id }
+  }
+
+  list(where: { agentId?: string; sessionId?: string }, limit = 500): CommandLogEntry[] {
+    const w: string[] = []
+    const args: string[] = []
+    if (where.agentId) (w.push('agent_id = ?'), args.push(where.agentId))
+    if (where.sessionId) (w.push('session_id = ?'), args.push(where.sessionId))
+    return (this.db.prepare(`SELECT * FROM command_log ${w.length ? `WHERE ${w.join(' AND ')}` : ''} ORDER BY started_at, rowid LIMIT ?`).all(...args, limit) as Row[]).map((r) => ({
+      id: r.id as string,
+      agentId: (r.agent_id as string | null) ?? null,
+      sessionId: (r.session_id as string | null) ?? null,
+      projectId: (r.project_id as string | null) ?? null,
+      toolCallId: (r.tool_call_id as string | null) ?? null,
+      tool: r.tool as string,
+      command: r.command as string,
+      cwd: r.cwd as string,
+      exitCode: (r.exit_code as number | null) ?? null,
+      timedOut: r.timed_out === 1,
+      cancelled: r.cancelled === 1,
+      output: (r.output as string | null) ?? null,
+      startedAt: r.started_at as number,
+      finishedAt: (r.finished_at as number | null) ?? null
+    }))
   }
 }
 

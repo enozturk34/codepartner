@@ -15,7 +15,7 @@ import { UiaHost } from './computer/uia-host'
 import { BrowserManager } from './computer/browser'
 import { AttachmentStore } from './computer/attachments'
 import { McpManager } from './mcp/manager'
-import { claudeCliStatus, type ClaudeCliStatus } from './providers/claude-agent'
+import { claudeCliStatus, readSignature, type ClaudeCliStatus, type SignatureInfo } from './providers/claude-agent'
 import { secretNameFor } from './providers/registry'
 
 const STOP_SHORTCUT = 'CommandOrControl+Alt+Q'
@@ -83,6 +83,13 @@ if (!app.requestSingleInstanceLock()) {
       cliCache = { at: Date.now(), value: await claudeCliStatus() }
       return cliCache.value
     }
+    // İkili dosya imzası (yol değişmedikçe 10 dk önbellek)
+    let sigCache: { at: number; path: string; value: SignatureInfo } | null = null
+    const claudeSignature = async (p: string): Promise<SignatureInfo> => {
+      if (sigCache && sigCache.path === p && Date.now() - sigCache.at < 600_000) return sigCache.value
+      sigCache = { at: Date.now(), path: p, value: await readSignature(p) }
+      return sigCache.value
+    }
     const catalog = new ModelCatalog(settings, providers, repos.customProviders, repos.kv)
     const registry = createDefaultRegistry()
     // Bilgisayar kontrolü: UIA host ve tarayıcı yalnızca ilk kullanımda başlatılır
@@ -117,7 +124,8 @@ if (!app.requestSingleInstanceLock()) {
       claude: {
         status: () => claudeCli(false),
         apiKey: () => secrets.reveal(secretNameFor('anthropic')),
-        env: (): Record<string, string> => (settings.get().caching.mode === 'aggressive' ? { ENABLE_PROMPT_CACHING_1H: '1' } : {})
+        env: (): Record<string, string> => (settings.get().caching.mode === 'aggressive' ? { ENABLE_PROMPT_CACHING_1H: '1' } : {}),
+        signature: claudeSignature
       }
     })
 
@@ -152,6 +160,7 @@ if (!app.requestSingleInstanceLock()) {
       secrets,
       computer: { browser, attachments, stopShortcut: () => (stopShortcutActive ? STOP_SHORTCUT_LABEL : null) },
       claudeCli,
+      claudeSignature,
       mcp,
       getWindow: getMainWindow,
       appInfo: () => ({
@@ -195,6 +204,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('before-quit', () => {
     agent?.cancelAll()
+    void agent?.bridge.stop()
     ptys?.disposeAll()
     uia?.dispose()
     void browser?.close()

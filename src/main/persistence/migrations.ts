@@ -271,5 +271,66 @@ export const MIGRATIONS: readonly string[] = [
     hits INTEGER NOT NULL DEFAULT 0,
     last_hit_at INTEGER
   );
+  `,
+  /* 9 — Aşama 9.7: değişiklik günlüğünde ajan ve içerik özetleri (SHA-256), komut günlüğü, abonelik maliyet kaynağı.
+     usage_records'un CHECK kısıtı genişletilir (SQLite'ta CHECK değiştirilemez: tablo yeniden kurulur, veri korunur). */ `
+  ALTER TABLE file_changes ADD COLUMN agent_id TEXT;
+  ALTER TABLE file_changes ADD COLUMN before_hash TEXT;
+  ALTER TABLE file_changes ADD COLUMN after_hash TEXT;
+  CREATE TABLE command_log (
+    id TEXT PRIMARY KEY,
+    agent_id TEXT,
+    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    tool_call_id TEXT,
+    tool TEXT NOT NULL,
+    command TEXT NOT NULL,
+    cwd TEXT NOT NULL,
+    exit_code INTEGER,
+    timed_out INTEGER NOT NULL DEFAULT 0,
+    cancelled INTEGER NOT NULL DEFAULT 0,
+    output TEXT,
+    started_at INTEGER NOT NULL,
+    finished_at INTEGER
+  );
+  CREATE INDEX idx_command_log_agent ON command_log(agent_id, started_at);
+  CREATE INDEX idx_command_log_session ON command_log(session_id, started_at);
+  CREATE TABLE usage_records_v9 (
+    id TEXT PRIMARY KEY,
+    agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
+    parent_agent_id TEXT,
+    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    agent_session_id TEXT,
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    provider_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    locality TEXT NOT NULL CHECK (locality IN ('local','cloud')),
+    backend TEXT NOT NULL DEFAULT 'native',
+    provider_request_id TEXT,
+    run_id TEXT,
+    purpose TEXT NOT NULL DEFAULT 'agent',
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cached_tokens INTEGER,
+    cache_write_tokens INTEGER,
+    reasoning_tokens INTEGER,
+    total_tokens INTEGER,
+    usage_source TEXT NOT NULL CHECK (usage_source IN ('provider','estimated','unavailable','cache')),
+    cost_usd REAL,
+    cost_source TEXT NOT NULL CHECK (cost_source IN ('provider','pricing','estimated','free','local','cache','subscription','unavailable')),
+    pricing_id TEXT REFERENCES model_pricing(id),
+    requested_at INTEGER NOT NULL,
+    responded_at INTEGER,
+    status TEXT NOT NULL CHECK (status IN ('ok','error','cancelled')),
+    finish_reason TEXT,
+    cache_strategy TEXT,
+    cache_ttl TEXT
+  );
+  INSERT INTO usage_records_v9 (id, agent_id, parent_agent_id, session_id, agent_session_id, project_id, provider_id, model_id, locality, backend, provider_request_id, run_id, purpose, input_tokens, output_tokens, cached_tokens, cache_write_tokens, reasoning_tokens, total_tokens, usage_source, cost_usd, cost_source, pricing_id, requested_at, responded_at, status, finish_reason, cache_strategy, cache_ttl) SELECT id, agent_id, parent_agent_id, session_id, agent_session_id, project_id, provider_id, model_id, locality, backend, provider_request_id, run_id, purpose, input_tokens, output_tokens, cached_tokens, cache_write_tokens, reasoning_tokens, total_tokens, usage_source, cost_usd, cost_source, pricing_id, requested_at, responded_at, status, finish_reason, cache_strategy, cache_ttl FROM usage_records;
+  DROP TABLE usage_records;
+  ALTER TABLE usage_records_v9 RENAME TO usage_records;
+  CREATE INDEX idx_usage_session ON usage_records(session_id, requested_at);
+  CREATE INDEX idx_usage_agent ON usage_records(agent_id);
+  CREATE INDEX idx_usage_time ON usage_records(requested_at);
   `
 ]
