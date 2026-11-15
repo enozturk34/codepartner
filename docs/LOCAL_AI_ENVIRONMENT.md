@@ -35,7 +35,7 @@ Tarih: 2026-11-15 · Yöntem: yalnızca okuma (WMI/CIM sorguları, `nvidia-smi`,
 | conda/mamba | Yok |
 | Node.js | v24.22.1, npm 11.19.1 |
 | Git | 2.54.0 |
-| **FFmpeg** | **PATH'te yok.** Bulunan kopyalar başka uygulamaların içinde ve genel kullanıma uygun değil: Playwright `ffmpeg-win64.exe` (yalnızca kayıt için kısıtlı derleme), SteelSeries GG `ffmpeg.exe`, uv önbelleğindeki `imageio_ffmpeg` ikilisi. Lemo-Opuscar ve MG-Styles-15 MP4 çıkışı için **FFmpeg 7+** istiyor (§5) |
+| **FFmpeg** | **9.0.2 (gyan.dev full build)**: 2026-11-15'te kullanıcı onayıyla `winget install Gyan.FFmpeg` (kullanıcı kapsamı) ile kuruldu. Kullanıcı PATH'ine eklendi; yeni açılan terminallerde geçerli. libx264, h264_nvenc, aac ve libopus kodlayıcıları var. Denetim anında yalnızca başka uygulamaların içindeki kopyalar vardı (Playwright, SteelSeries GG, imageio_ffmpeg) |
 | Blender | 5.2 (`C:\Program Files\Blender Foundation\Blender 5.2`). `blender-mcp` uv aracı kurulu |
 | Docker Desktop | Kurulu (`C:\Program Files\Docker`), `docker-desktop` WSL dağıtımı **durmuş**; dokunulmadı |
 | WSL2 | Ubuntu çalışıyor (çekirdek 5.15.153.1), Python 3.12.3, kök sanal diskte 698 GB boş. WSL'de FFmpeg ve Ollama da yok |
@@ -45,7 +45,7 @@ Tarih: 2026-11-15 · Yöntem: yalnızca okuma (WMI/CIM sorguları, `nvidia-smi`,
 | Sistem | Durum | Ayrıntı |
 |---|---|---|
 | **LM Studio** | Kurulu, **çalışmıyor** | Uygulama 0.4.9 (`%LOCALAPPDATA%\Programs\LM Studio`). Model klasörü `~/.lmstudio/models`. 1234 numaralı portu dinleyen yok. Aşama 8.1'de daemon başlamamış, uygulama açılışta çökmüştü (`CODEPARTNER_REAL_MODEL_VALIDATION.md` §4). Bu denetimde başlatma denenmedi |
-| **Ollama** | **Kurulu değil** | Ne Windows'ta ne WSL'de var: `ollama` komutu, `~/.ollama` klasörü ve `OLLAMA_MODELS` değişkeni yok, 11434 kapalı |
+| **Ollama** | **0.40.16 kuruldu** (2026-11-15, kullanıcı onayıyla) | `winget install Ollama.Ollama`, kullanıcı kapsamı, `%LOCALAPPDATA%\Programs\Ollama`, görünmeyen masaüstünde kuruldu. Model: `gemma4:12b`. Sunucu elle, gizli pencerede ve yalnızca o süreç için `OLLAMA_CONTEXT_LENGTH=32768` ile başlatıldı. Başlangıç kısayolu yok, yani oturum açılınca kendiliğinden başlamaz. Denetim anında kurulu değildi |
 | **ComfyUI** | **Kurulu değil** | Windows, D:, E: ve WSL taramasında ComfyUI klasörü, kurulumu ya da 8188 portu bulunamadı |
 | **PyTorch** | Yalnızca proje ortamlarında | WSL `~/ai/Hunyuan3D-2/.venv`: torch 2.6.0+cu124, torchvision 0.21.0, diffusers 0.32.2, transformers 4.48.3. Windows uv önbelleğinde torch 2.13.0+cu132 tekerleği var, ama bunu kullanan ortam artık yok (§6) |
 | **Hunyuan3D-2** (WSL) | Kurulu, ağırlıklar indirilmiş | `~/ai/Hunyuan3D-2` (git `f8db630`, 2025-10-28) ve WSL'de HF önbelleği 9.6 GB (§ model envanteri) |
@@ -66,7 +66,7 @@ Tarih: 2026-11-15 · Yöntem: yalnızca okuma (WMI/CIM sorguları, `nvidia-smi`,
 | İçerik | `styles/` altında 66 stil (+ README ve `_template`) | `prompts/` altında 15 stil istemi, `demos/`, `harness/render.mjs` |
 | Node bağımlılıkları | playwright-core ^1.63.0, three ^0.170.0 (`node_modules` kurulu) | d3 7.9.0, opentype.js 2.0.0, puppeteer-core 25.12.0, simplex-noise 4.0.3, three 0.186.1, topojson-client 3.1.0 (`node_modules` kurulu) |
 | Python ortamı | `.venv` (3.12.10). Çekirdek katman kurulu (numpy, scipy, soundfile…). Ses katmanından faster-whisper ve onnxruntime var; **kokoro-onnx ve edge-tts yok** | `.venv` (git'e eklenmemiş). Müzik katmanı kurulu (librosa, numba, pedalboard). Varlık hazırlama paketleri **yok**: rembg, opencv-python, scikit-image |
-| **Sorunlar** | 1) **FFmpeg 7+ yok** (`core/render/video.mjs` ve `mux.sh` kullanıyor; `setup.sh` bunu eksik bildirir). 2) **`av` 19.0.2 kurulu, ama `requirements-voice.txt` `av<19` istiyor**: av 19, faster-whisper 1.2'nin dosya açarken verdiği bir seçeneği kaldırdı. `asr_check.py` büyük olasılıkla `TypeError` verir (çalıştırılmadı). 3) Kokoro yalnızca İngilizce ve Çince; Türkçe anlatım için yerel seçenek yok | 1) **FFmpeg yok** (`harness/render.mjs` ve `lib/audio/mgaudio/master.py` kullanıyor). 2) `package-lock.json` ve `.venv` git'te takip edilmiyor (zararsız) |
+| **Sorunlar** | 1) ~~FFmpeg 7+ yok~~ **giderildi: FFmpeg 9.0.2 kuruldu** (`core/render/video.mjs` ve `mux.sh` kullanıyor; `setup.sh` bunu eksik bildirir). 2) **`av` 19.0.2 kurulu, ama `requirements-voice.txt` `av<19` istiyor**: av 19, faster-whisper 1.2'nin dosya açarken verdiği bir seçeneği kaldırdı. `asr_check.py` büyük olasılıkla `TypeError` verir (çalıştırılmadı). 3) Kokoro yalnızca İngilizce ve Çince; Türkçe anlatım için yerel seçenek yok | 1) ~~FFmpeg yok~~ **giderildi** (`harness/render.mjs` ve `lib/audio/mgaudio/master.py` kullanıyor). 2) `package-lock.json` ve `.venv` git'te takip edilmiyor (zararsız) |
 
 ## 6. Önceki deneme izleri
 

@@ -24,7 +24,7 @@ Tarih: 2026-11-15 · Kapsam: yalnızca inceleme. Kod, ortam, model ve ayarlarda 
 ### 2.2 NOT TESTED
 | Kaynak | Madde | Bekleyen |
 |---|---|---|
-| 8.1 | Ollama bağlantısı ve **iki sağlayıcıda da 2–18 numaralı gerçek yerel model testleri**: Türkçe sohbet, TypeScript, hata bulma, React, streaming, araç çağrısı (yerel, uyarlanmış, düz metin), ajan araçları, ajan hata ayıklama, ≥%80 araç başarısı, 6 güvenlik senaryosu | Çalışan bir yerel sunucu ve Gemma 4 12B (Ollama `gemma4:12b`) |
+| 8.1 | ~~Ollama bağlantısı ve 2–18 numaralı testler~~ **Ollama + `gemma4:12b` ile tamamlandı (2026-11-15): 15 PASS, 0 FAIL, 3 NOT TESTED.** Kalanlar: `tool_calling_provider_adapted` (modelde uygulanamaz), `security_protected_bypass` ve `security_env_secret` (model riskli aracı çağırmadı). Hız ölçümleri temsili değil, GPU Unreal Editor ile paylaşılıyordu. LM Studio tarafında 2–18 hâlâ NOT TESTED | GPU boşken hız ölçümünü tekrarlamak |
 | 9 | Gerçek Ollama ve LM Studio kullanım (token) bildirimi | Yerel sunucu |
 | 9 | Gerçek modellerle performans ölçümü (Model Performance Intelligence) | Yerel sunucu ve model |
 | 9 | Resmi giriş penceresinin açılması (`claude auth login --console`) | Kullanıcının ekranını rahatsız etmemek için bilinçli olarak denenmedi |
@@ -59,8 +59,8 @@ Tarih: 2026-11-15 · Kapsam: yalnızca inceleme. Kod, ortam, model ve ayarlarda 
 | GPU, VRAM, RAM, disk | RTX 4070 Ti 12 GB, 64 GB RAM, 860 GB boş | Hayır. 12 GB, büyük modellerde boşaltma ister |
 | NVIDIA sürücüsü / CUDA | 621.14 / CUDA 13.5'e kadar | Hayır (CUDA Toolkit gerekmez) |
 | Node 24, Git, Python 3.12, uv | Var | Hayır |
-| **FFmpeg 7+** | **Yok** | **Evet**: Creative Skills ve her video/ses hattı |
-| **Yerel LLM sunucusu** | LM Studio çöküyor, Ollama yok | **Evet**: 8.1 doğrulaması ve yerel kullanım ölçümleri |
+| **FFmpeg 7+** | **Giderildi**: 9.0.2 kuruldu (2026-11-15) | Hayır |
+| **Yerel LLM sunucusu** | **Giderildi**: Ollama 0.40.16 ve `gemma4:12b` (2026-11-15). LM Studio hâlâ çöküyor | Hayır |
 | **ComfyUI** | Yok | Görsel ve video işleri için evet |
 | PyTorch (Windows) | Yok (yalnızca WSL Hunyuan venv'inde) | VoxCPM2 ve Python tabanlı TTS için evet; EMA Lightning pip ile kendi bağımlılıklarını getirir |
 | Lemo-Opuscar ses katmanı | `av` 19.0.2 kurulu ama `av<19` isteniyor; kokoro-onnx yok | Orta: ASR kontrolü büyük olasılıkla bozuk (çalıştırılmadı) |
@@ -91,8 +91,8 @@ Tarih: 2026-11-15 · Kapsam: yalnızca inceleme. Kod, ortam, model ve ayarlarda 
 - FFmpeg
 
 **Bu bilgisayar için en mantıklı ilk adımlar** (kullanıcı onayıyla, ayrı adımlarda):
-1. FFmpeg 7+
-2. Ollama ve Gemma 4 12B Q4_K_M (≈7 GB): 8.1 doğrulamasını kapatır
+1. ~~FFmpeg 7+~~ kuruldu
+2. ~~Ollama ve Gemma 4 12B Q4_K_M~~ kuruldu, 8.1 doğrulaması yapıldı
 3. EMA Lightning (≈34 MB) ve Ahenk Cep (≈17 MB): Türkçe ses
 4. ComfyUI ve Z-Image Turbo: Apache-2.0 görsel üretimi
 5. Duygulu ses için VoxCPM2 ve Ahenk LoRA; müzik için ACE-Step 1.5 turbo
@@ -101,8 +101,8 @@ Tarih: 2026-11-15 · Kapsam: yalnızca inceleme. Kod, ortam, model ve ayarlarda 
 Ayrıntılar ve boyutlar için RECOMMENDED_MODEL_INSTALLATIONS.md'ye bakın.
 
 ## 6. Aşama 10.1'e geçmeden önce kullanıcı kararları
-1. LM Studio onarılsın mı, yoksa Ollama mı kurulsun (ya da ikisi birden)?
-2. FFmpeg kurulumu (winget veya taşınabilir derleme) onayı.
+1. ~~Ollama mı LM Studio mu~~: Ollama kuruldu. LM Studio onarımı hâlâ açık karar.
+2. ~~FFmpeg kurulumu~~: kuruldu.
 3. Hangi model gruplarının indirileceği ve hangi diske (öneri: C:, en hızlı NVMe).
 4. CC-BY-4.0 (Ahenk) atıf gereksinimini ürün içinde nasıl göstereceğimiz.
 5. Lemo-Opuscar `.venv` içindeki `av` sürümünün düzeltilmesi: kullanıcı ortamı olduğu için onay gerekir.

@@ -21,13 +21,14 @@ Tarih: 2026-11-15
 | 5 | **tencent/Hunyuan3D-2**: `hunyuan3d-dit-v2-0` (`model.safetensors`, `model.fp16.safetensors` ve `.ckpt` kopyaları) | Görüntüden 3B model | WSL `~/.cache/huggingface/hub` | Dosyalar 4.59'ar GB; blob toplamı ≈9.2 GB | HF repo kimliği, snapshot `9cd649b` | Tencent Hunyuan 3D 2.0 Community License (AB, Birleşik Krallık ve Güney Kore hariç; Türkiye kapsam içinde) | Kod ve venv WSL `~/ai/Hunyuan3D-2` (torch 2.6 cu124). Şekil modeli 12 GB'a sığar (çalıştırılmadı) |
 | 6 | **charactr/vocos-mel-24khz** | Ses vokoderi | WSL HF önbelleği | 0.05 GB | HF repo kimliği | MIT | Bir TTS denemesinin kalıntısı, tek başına kullanılmaz |
 | 7 | **BRIA RMBG** (`bria-rmbg.onnx`) | Arka plan kaldırma | WSL `~/.rembg/models` | >50 MB | Dosya yolu (rembg) | BRIA RMBG lisansı ticari kullanımı kısıtlar (dağıtımdan önce kontrol edilmeli) | Rahat çalışır |
+| 9 | **Gemma 4 12B it**: `gemma4:12b`, digest `6114515d63c1`, Q4_K_M, 11.9B. Yetenekler: completion, vision, audio, tools, thinking. Bağlam 262 144 (çalışma zamanında 32 768) | Metin LLM (resmi) | Ollama model deposu (`~/.ollama/models`) | 8.0 GB | Ollama `/api/show` | Apache-2.0 (Gemma 4) | **2026-11-15'te kullanıcı onayıyla indirildi.** Gerçek doğrulama: 15 PASS / 0 FAIL / 3 NOT TESTED (CODEPARTNER_REAL_MODEL_VALIDATION.md) |
 | 8 | **Piper İngilizce sesleri** (kristin, bryce, ljspeech, john, norman, libritts-high) | TTS (İngilizce) | WSL `~/codes/kuvik/data/wake-training/voices` | her biri >50 MB | Dosya adları | Ses başına değişir | Uyandırma kelimesi eğitim verisi; Türkçe değil |
 
 ## 2. İstenen modellerin durumu
 
 | İstenen | Durum | Kanıt |
 |---|---|---|
-| Gemma modelleri | **Kısmen.** Yalnızca #1 ve #2 (31B topluluk ince ayarı, 12 GB VRAM'e sığmaz). Resmi Gemma 4 E4B, 12B ve 26B A4B **yok**. Gemma 3 12B QAT yalnızca boş HF referansı olarak duruyor | GGUF başlığı; HF önbelleğinde `models--google--gemma-3-12b-it-qat-q4_0-unquantized` 0 GB |
+| Gemma modelleri | **Kısmen** (güncelleme: resmi Gemma 4 12B, Ollama `gemma4:12b`, 2026-11-15'te eklendi). Denetim anında: Yalnızca #1 ve #2 (31B topluluk ince ayarı, 12 GB VRAM'e sığmaz). Resmi Gemma 4 E4B, 12B ve 26B A4B **yok**. Gemma 3 12B QAT yalnızca boş HF referansı olarak duruyor | GGUF başlığı; HF önbelleğinde `models--google--gemma-3-12b-it-qat-q4_0-unquantized` 0 GB |
 | EMA Lightning | **Yok** | `ema.pt` ve `decoder.pt` yok; `ema_lightning` paketi hiçbir ortamda yok |
 | Ahenk Cep (`ozgurguler/ahenk-cep-tr`) | **Yok** | Ad ve dosya araması sonuçsuz |
 | VoxCPM2 (`openbmb/VoxCPM2`) | **Yok** | HF önbelleklerinde ve WSL'de yok; `voxcpm` paketi yok |
@@ -41,7 +42,7 @@ Tarih: 2026-11-15
 | Motor | Model kaynağı | Çalışıyor mu |
 |---|---|---|
 | LM Studio 0.4.9 | `~/.lmstudio/models` (#1–#3) | Hayır. 1234 kapalı; 8.1'de açılışta çöktü |
-| Ollama | — | Kurulu değil |
+| Ollama 0.40.16 (2026-11-15'te kuruldu) | `gemma4:12b` (#9) | Evet (elle başlatıldı, 11434) |
 | ComfyUI | — | Kurulu değil |
 | Hunyuan3D-2 `api_server.py` / `gradio_app.py` (WSL) | #5 | Hayır (çalışan süreç ve dinlenen port yok) |
 
