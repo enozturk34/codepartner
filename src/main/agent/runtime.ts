@@ -13,6 +13,7 @@ import type {
   BudgetApprovalRequest,
   BudgetEvent,
   ModelInfo,
+  TaskCategory,
   AgentRunState,
   ApprovalDecision,
   ChatStreamEvent,
@@ -94,6 +95,10 @@ interface Run {
   budgetDecisions: Map<string, 'continue' | 'stop'>
   /** Bu görevde uyarısı gösterilmiş bütçeler */
   budgetWarned: Set<string>
+  /** Kullanım kayıtlarının amacı (benchmark görevleri ayrı raporlanır) */
+  purpose: 'agent' | 'benchmark'
+  /** Kullanıcının önceden belirlediği kesin harcama sınırı (benchmark): aşılınca onay sorulmadan durur */
+  hardLimit?: { limitUsd: number | null; exceeded: () => string | null }
 }
 
 /**
@@ -283,7 +288,8 @@ export class AgentRuntime {
       lastMeta: {},
       agentId: '',
       budgetDecisions: new Map(),
-      budgetWarned: new Set()
+      budgetWarned: new Set(),
+      purpose: 'agent'
     }
   }
 
@@ -486,6 +492,42 @@ export class AgentRuntime {
     return { requestId: run.requestId }
   }
 
+  /**
+   * Kontrollü benchmark görevi (Aşama 9.1): salt okunur bir rolde (araştırma/inceleme) tek görev çalıştırır.
+   * Kullanım kayıtları 'benchmark' amacıyla yazılır; `exceeded` kesin harcama sınırını denetler.
+   */
+  async runBenchmark(
+    sessionId: string,
+    t: { role: 'research' | 'review'; prompt: string; category: TaskCategory },
+    exceeded: () => string | null,
+    onStart?: (requestId: string) => void
+  ): Promise<{ agentId: string | null; status: 'completed' | 'failed' | 'cancelled'; error: string | null }> {
+    const { repos } = this.d
+    const session = repos.sessions.get(sessionId)
+    this.assertRunnable(session)
+    if (this.isBusy(sessionId)) throw new AgentError('Oturum meşgul.', 'BUSY')
+    const userMessage = repos.messages.add(sessionId, 'user', t.prompt)
+    const run = this.newRun(sessionId)
+    run.purpose = 'benchmark'
+    run.hardLimit = { limitUsd: null, exceeded }
+    this.runs.set(run.requestId, run)
+    onStart?.(run.requestId)
+    this.d.emit({ type: 'start', sessionId, requestId: run.requestId, userMessage })
+    try {
+      const r = await this.runSubagentCore(run, { role: t.role, task: t.prompt, instruction: null }, { parentAgentId: null, toolCallId: null, retryOf: null, category: t.category })
+      const message = repos.messages.add(sessionId, 'assistant', r.output, { providerId: session.providerId ?? undefined, modelId: session.modelId ?? undefined })
+      this.d.emit({ type: 'done', sessionId, requestId: run.requestId, message })
+      const rec = repos.agents.get(r.agentId)
+      return { agentId: r.agentId, status: rec.status === 'completed' ? 'completed' : rec.status === 'cancelled' ? 'cancelled' : 'failed', error: rec.error }
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err)
+      this.d.emit({ type: 'done', sessionId, requestId: run.requestId, message: null })
+      return { agentId: null, status: run.controller.signal.aborted ? 'cancelled' : 'failed', error }
+    } finally {
+      this.runs.delete(run.requestId)
+    }
+  }
+
   /** Bekleyen bütçe onayları */
   pendingBudgetApprovals(): BudgetApprovalRequest[] {
     return [...this.budgetWaits.values()].map((w) => w.request)
@@ -506,6 +548,11 @@ export class AgentRuntime {
    * Uyarı eşiğinde bir kez uyarır; sınır aşıldıysa kullanıcı onayı bekler. 'stop' kararı görev boyunca hatırlanır.
    */
   private async checkBudget(run: Run, h: AgentHandle, locality: 'local' | 'cloud', kind: 'model_call' | 'spawn'): Promise<'ok' | 'stop'> {
+    const hard = run.hardLimit?.exceeded()
+    if (hard) {
+      this.tracker.event(h.id, 'BudgetExceeded', { label: 'Benchmark bütçesi', detail: hard, kind })
+      return 'stop'
+    }
     const session = this.d.repos.sessions.get(run.sessionId)
     const evals = this.budgets.evaluate({ sessionId: run.sessionId, projectId: session.projectId, agentId: h.id }, locality)
     for (const e of evals) {
@@ -785,7 +832,7 @@ export class AgentRuntime {
         modelId,
         locality: provider.locality,
         runId: run.requestId,
-        purpose: 'agent' as const,
+        purpose: run.purpose,
         requestedAt,
         model
       }
@@ -931,8 +978,8 @@ export class AgentRuntime {
   private async runSubagentCore(
     run: Run,
     a: { role: SubagentRole; task: string; instruction: string | null },
-    o: { parentAgentId: string | null; toolCallId: string | null; retryOf: string | null; onChild?: (childSessionId: string) => void }
-  ): Promise<{ output: string; isError: boolean }> {
+    o: { parentAgentId: string | null; toolCallId: string | null; retryOf: string | null; onChild?: (childSessionId: string) => void; category?: TaskCategory }
+  ): Promise<{ output: string; isError: boolean; agentId: string }> {
     const { repos, settings } = this.d
     const parent = run.sessionId
     const child = repos.sessions.createChild(parent, a.role, `${ROLE_LABEL[a.role]}: ${a.task.replace(/\s+/g, ' ').slice(0, 60)}`)
@@ -949,7 +996,7 @@ export class AgentRuntime {
       role: a.role,
       task: a.task,
       instruction: a.instruction,
-      category: categorize(a.task, a.role),
+      category: o.category ?? categorize(a.task, a.role),
       providerId: child.providerId,
       modelId: child.modelId,
       backend: 'native',
@@ -995,11 +1042,11 @@ export class AgentRuntime {
       status = cancelled ? 'cancelled' : maxed ? 'failed' : 'completed'
       if (maxed) failure = `Adım sınırına (${maxSteps}) ulaşıldı`
       if (cancelled && !run.controller.signal.aborted) {
-        return { output: `[${ROLE_LABEL[a.role]} kullanıcı tarafından iptal edildi — ${steps} adım; ana görev devam ediyor]${final?.content?.trim() ? `\n${final.content.trim()}` : ''}`, isError: true }
+        return { agentId: h.id, output: `[${ROLE_LABEL[a.role]} kullanıcı tarafından iptal edildi — ${steps} adım; ana görev devam ediyor]${final?.content?.trim() ? `\n${final.content.trim()}` : ''}`, isError: true }
       }
       const report = final?.content?.trim() || '(alt ajan rapor yazmadı)'
       const head = `[${ROLE_LABEL[a.role]} raporu — ${steps} adım${changed.length ? `; değişen dosyalar: ${changed.join(', ')}` : ''}]`
-      return { output: `${head}\n${report.length > 12_000 ? report.slice(0, 12_000) + '\n…' : report}`, isError: cancelled || maxed }
+      return { agentId: h.id, output: `${head}\n${report.length > 12_000 ? report.slice(0, 12_000) + '\n…' : report}`, isError: cancelled || maxed }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       if (run.controller.signal.aborted) {
@@ -1008,11 +1055,11 @@ export class AgentRuntime {
       }
       if (h.signal.aborted) {
         status = 'cancelled'
-        return { output: `[${ROLE_LABEL[a.role]} kullanıcı tarafından iptal edildi; ana görev devam ediyor]`, isError: true }
+        return { agentId: h.id, output: `[${ROLE_LABEL[a.role]} kullanıcı tarafından iptal edildi; ana görev devam ediyor]`, isError: true }
       }
       status = 'failed'
       failure = msg
-      return { output: `Alt ajan hatası (${ROLE_LABEL[a.role]}): ${msg}`, isError: true }
+      return { agentId: h.id, output: `Alt ajan hatası (${ROLE_LABEL[a.role]}): ${msg}`, isError: true }
     } finally {
       this.tracker.finish(h.id, status, failure)
       this.locks.releaseAll(owner.id)

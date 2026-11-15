@@ -429,6 +429,27 @@ export class UsageRepo {
     return toUsage(this.db.prepare('SELECT * FROM usage_records WHERE id = ?').get(id) as Row)
   }
 
+  listByAgents(agentIds: string[]): UsageRecordView[] {
+    const out: UsageRecordView[] = []
+    for (let i = 0; i < agentIds.length; i += 200) {
+      const chunk = agentIds.slice(i, i + 200)
+      if (chunk.length) out.push(...(this.db.prepare(`SELECT * FROM usage_records WHERE agent_id IN (${chunk.map(() => '?').join(',')})`).all(...chunk) as Row[]).map(toUsage))
+    }
+    return out
+  }
+
+  /** Verilen görev (run) kimliklerinin harcaması; bulut çağrısında maliyet bilinmiyorsa unknownCloud > 0 */
+  spendByRuns(runIds: string[]): { costUsd: number; unknownCloud: number } {
+    if (!runIds.length) return { costUsd: 0, unknownCloud: 0 }
+    const r = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(cost_usd),0) AS cost, SUM(CASE WHEN cost_usd IS NULL AND locality = 'cloud' AND status = 'ok' THEN 1 ELSE 0 END) AS unknown
+         FROM usage_records WHERE run_id IN (${runIds.map(() => '?').join(',')})`
+      )
+      .get(...runIds) as Row
+    return { costUsd: Number(r.cost ?? 0), unknownCloud: Number(r.unknown ?? 0) }
+  }
+
   listByAgent(agentId: string): UsageRecordView[] {
     return (this.db.prepare('SELECT * FROM usage_records WHERE agent_id = ? ORDER BY requested_at, rowid').all(agentId) as Row[]).map(toUsage)
   }

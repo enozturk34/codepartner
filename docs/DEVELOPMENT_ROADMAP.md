@@ -91,6 +91,13 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - **Arayüz:** kenar çubuğunda "Ajanlar": hiyerarşik ajan listesi, durum grupları, filtreler (proje, oturum, tarih, sağlayıcı, model, ajan tipi, durum), detay paneli (görev, talimat, canlı geçmiş, dosyalar, araç çağrıları, terminal çıktısı, hatalar, token/maliyet, SVG hiyerarşi), kullanım panosu (kartlar + SVG grafikler, grafik kütüphanesi eklenmedi), bütçeler.
 - Testler: `tests/agent-center.test.ts` (18), E2E'ye Ajan Yönetim Merkezi adımı (24 adım).
 
+## Aşama 9.1'de yapılanlar (Model Performance Intelligence)
+- `computePerformance`: yalnızca sonuçlanmış gerçek ajan kayıtları, araç çağrıları ve kullanım kayıtlarından model başına (ve görev kategorisine göre) tamamlanan/başarısız görev, başarı oranı (iptaller hariç), test başarı oranı (test komutu tanıma), tool call başarı oranı (reddedilen/iptal edilen çağrılar hariç), ortalama süre, ortalama giriş/çıkış tokenı (yalnızca token bildirilen görevler), önbellek isabet oranı (yalnızca önbellek bilgisi bildiren çağrılar), ortalama maliyet, tamamlanan görev başına maliyet (bilinmeyen maliyet varsa null), tekrar deneme sayısı. Veri yoksa değer null; tahmin yapılmaz.
+- Görev kategorisi (Software Architecture … Computer Use) ajan oluşturulurken açıklanabilir anahtar sözcük kurallarıyla atanır; belirlenemezse boş kalır. Tarayıcı/masaüstü aracı kullanılırsa kategori Browser Automation / Computer Use olur.
+- "Model Performansı" ekranı: en başarılı / en ekonomik / en hızlı / en iyi tool calling (örneklem eşikleriyle), model karşılaştırma tablosu, görev türüne göre en iyi model, maliyet/başarı dağılım grafiği (SVG).
+- Kontrollü benchmark: salt okunur görevler (araştırma/inceleme rolü araçları; yazma ve komut yok) seçilen modellerle ayrı oturumlarda sırayla çalışır; kullanım `benchmark` amacıyla kaydedilir. Bulut modelde ücretli kullanım/veri paylaşımı onayı ve bütçe sınırı zorunlu; fiyatı denetlenemeyen bulut modeli kabul edilmez; bütçe aşılınca kalan görevler atlanır.
+- Testler: `tests/performance.test.ts` (5), E2E'ye Model Performansı + yerel benchmark adımı (25 adım).
+
 ## Bilinen sınırlamalar / sonraki adımlar
 - **Uygulama içinden model indirme/silme (Aşama 2) yapılmadı:** modeller Ollama/LM Studio'nun kendi arayüzünden indirilir.
 - **Installer imzasız**, otomatik güncelleme yok.

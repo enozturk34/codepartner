@@ -10,6 +10,7 @@ import {
   Plus,
   Settings,
   Bot,
+  Gauge,
   Trash2,
   X,
   ChevronDown,
@@ -80,6 +81,15 @@ export function Sidebar() {
           title="Ajan Yönetim Merkezi: ajanlar, token kullanımı, maliyet ve bütçeler"
         >
           <Bot /> Ajanlar
+        </Button>
+        <Button
+          variant="ghost"
+          data-testid="nav-performance"
+          className={cn('w-full justify-start', app.view === 'performance' && 'bg-hover text-fg')}
+          onClick={() => app.openView(app.view === 'performance' ? 'chat' : 'performance')}
+          title="Model Performansı: gerçek görevlerden başarı, hız, maliyet ve kontrollü benchmark"
+        >
+          <Gauge /> Model Performansı
         </Button>
       </div>
       <div className="flex items-center gap-1 p-2">

@@ -323,6 +323,18 @@ export class ToolCallRepo {
   listByAgent(agentId: string): ToolCallRecord[] {
     return (this.db.prepare('SELECT * FROM tool_calls WHERE agent_id = ? ORDER BY created_at, rowid').all(agentId) as Row[]).map(toToolCall)
   }
+
+  /** Performans hesabı için birden çok ajanın çağrıları (çıktı hariç) */
+  listByAgents(agentIds: string[]): Array<{ agentId: string; tool: string; status: ToolStatus; args: string }> {
+    const out: Array<{ agentId: string; tool: string; status: ToolStatus; args: string }> = []
+    for (let i = 0; i < agentIds.length; i += 200) {
+      const chunk = agentIds.slice(i, i + 200)
+      if (!chunk.length) continue
+      const rows = this.db.prepare(`SELECT agent_id, tool, status, args FROM tool_calls WHERE agent_id IN (${chunk.map(() => '?').join(',')})`).all(...chunk) as Row[]
+      for (const r of rows) out.push({ agentId: r.agent_id as string, tool: r.tool as string, status: r.status as ToolStatus, args: r.args as string })
+    }
+    return out
+  }
 }
 
 const toToolCall = (r: Row): ToolCallRecord => ({

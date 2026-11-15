@@ -462,6 +462,46 @@ try {
     await page.getByTestId('nav-agents').click()
   })
 
+  await step('Model Performansı: gerçek görevlerden ölçümler görünür; yerel modelle kontrollü benchmark çalışır — Aşama 9.1', async () => {
+    await page.getByTestId('nav-performance').click()
+    await page.getByTestId('performance-view').waitFor()
+    await page.getByTestId('perf-row').first().waitFor({ timeout: 10000 })
+    const rows = await page.getByTestId('perf-row').allInnerTexts()
+    assert.ok(rows.some((r) => r.includes('gemma4:12b')) && rows.some((r) => r.includes('google/gemma-4-31b-it')), `modeller: ${rows.join(' | ')}`)
+    await page.getByTestId('perf-categories').waitFor()
+    await page.getByTestId('hl-success').waitFor()
+    // Benchmark: yerel model, ücretli kullanım onayı gerekmez
+    const box = page.getByTestId('bench-model').locator('xpath=..').filter({ hasText: 'gemma4:12b' }).getByTestId('bench-model')
+    await box.check()
+    assert.equal(await page.getByTestId('bench-ack').count(), 0, 'yerel modelde ücret onayı istenmemeli')
+    await page.getByTestId('bench-start').click()
+    await page.waitForFunction(() => {
+      const items = [...document.querySelectorAll('[data-testid="bench-item"]')]
+      return items.length === 3 && items.every((i) => i.getAttribute('data-status') === 'completed')
+    }, null, { timeout: 30000 })
+    await page.screenshot({ path: path.join(shots, '20-performance.png') })
+    // Bulut modeli seçilince ücretli kullanım/veri paylaşımı onayı ve bütçe zorunlu
+    await box.uncheck()
+    const cloudBox = page.getByTestId('bench-model').locator('xpath=..').filter({ hasText: 'Gemma 4 31B' }).first().getByTestId('bench-model')
+    if (await cloudBox.count()) {
+      await cloudBox.check()
+      await page.getByTestId('bench-ack').waitFor()
+      assert.equal(await page.getByTestId('bench-start').isDisabled(), true)
+      await cloudBox.uncheck()
+    }
+    // Ana sohbet oturumu yeniden en güncel olsun (yeniden başlatma adımı onu açar)
+    await page.evaluate(async () => {
+      const projects = await window.codepartner.invoke('projects:list')
+      if (!projects.ok) throw new Error('proje yok')
+      const s = await window.codepartner.invoke('sessions:list', { projectId: projects.data[0]!.id })
+      if (!s.ok) throw new Error('oturum yok')
+      const main = s.data.find((x) => !x.title.startsWith('[Benchmark]'))!
+      await window.codepartner.invoke('chat:send', { sessionId: main.id, content: 'Benchmark sonrası not' })
+    })
+    await page.waitForTimeout(1500)
+    await page.getByTestId('nav-performance').click()
+  })
+
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
     const rows = page.locator('.xterm-rows')
@@ -496,7 +536,8 @@ try {
       const projects = await window.codepartner.invoke('projects:list')
       if (!projects.ok || !projects.data[0]) return -1
       const s = await window.codepartner.invoke('sessions:list', { projectId: projects.data[0].id })
-      return s.ok ? s.data.length : -1
+      // Benchmark (Aşama 9.1) kendi oturumlarını oluşturur; sohbet oturumu tek olmalı
+      return s.ok ? s.data.filter((x) => !x.title.startsWith('[Benchmark]')).length : -1
     })
     assert.equal(sessions, 1)
     // Araç kartları denetim kaydından geri kurulur

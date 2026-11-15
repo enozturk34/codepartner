@@ -213,7 +213,28 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
     .refine((b) => b.limitUsd !== null || b.limitTokens !== null || b.localLimitTokens !== null, 'En az bir sınır girin'),
   'budgets:remove': z.object({ id }),
   'budgets:pending': none,
-  'budgets:decide': z.object({ id, decision: z.enum(['continue', 'stop']) })
+  'budgets:decide': z.object({ id, decision: z.enum(['continue', 'stop']) }),
+  'performance:report': z.object({
+    filters: z
+      .object({
+        projectId: id.optional(),
+        from: z.number().int().min(0).optional(),
+        category: z.enum(['architecture', 'codegen', 'bugfix', 'refactor', 'review', 'testing', 'research', 'docs', 'browser', 'computer']).optional()
+      })
+      .strict()
+  }),
+  'benchmark:tasks': none,
+  'benchmark:start': z
+    .object({
+      projectId: id,
+      models: z.array(modelRefSchema).min(1).max(10),
+      taskIds: z.array(z.string().regex(/^[a-z-]{2,40}$/)).min(1).max(10),
+      budgetUsd: z.number().positive().max(1000).nullable(),
+      ack: z.boolean()
+    })
+    .strict(),
+  'benchmark:status': none,
+  'benchmark:cancel': none
 }
 
 export const sendSchemas: { [C in SendChannel]: ZodType<SendMap[C]> } = {

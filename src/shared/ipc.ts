@@ -3,6 +3,10 @@
 // Preload yalnızca buradaki listelerde yer alan kanalları açar.
 
 import type {
+  BenchmarkState,
+  BenchmarkTask,
+  PerfFilters,
+  PerformanceReport,
   AgentDetail,
   AgentLiveEvent,
   AgentView,
@@ -189,6 +193,14 @@ export interface InvokeMap {
   'budgets:remove': { in: { id: string }; out: void }
   'budgets:pending': { in: void; out: BudgetApprovalRequest[] }
   'budgets:decide': { in: { id: string; decision: 'continue' | 'stop' }; out: { ok: boolean } }
+
+  // ---------- Model Performansı (Aşama 9.1) ----------
+  'performance:report': { in: { filters: PerfFilters }; out: PerformanceReport }
+  'benchmark:tasks': { in: void; out: BenchmarkTask[] }
+  /** Bulut modeller için `ack: true` (ücretli kullanım + veri paylaşımı) ve `budgetUsd` zorunludur */
+  'benchmark:start': { in: { projectId: string; models: ModelRef[]; taskIds: string[]; budgetUsd: number | null; ack: boolean }; out: BenchmarkState }
+  'benchmark:status': { in: void; out: BenchmarkState | null }
+  'benchmark:cancel': { in: void; out: { cancelled: boolean } }
 }
 
 /** renderer → main, tek yönlü (yüksek frekanslı) mesajlar */
@@ -293,7 +305,12 @@ export const INVOKE_CHANNELS = [
   'budgets:save',
   'budgets:remove',
   'budgets:pending',
-  'budgets:decide'
+  'budgets:decide',
+  'performance:report',
+  'benchmark:tasks',
+  'benchmark:start',
+  'benchmark:status',
+  'benchmark:cancel'
 ] as const satisfies readonly InvokeChannel[]
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]

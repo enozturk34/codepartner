@@ -288,3 +288,79 @@ export interface AgentLiveEvent {
   agent: AgentView
   event: AgentEventRecord | null
 }
+
+// ---------- Model Performance Intelligence (Aşama 9.1) ----------
+/** Model (ve isteğe bağlı görev kategorisi) başına gerçek kullanımdan türetilen ölçümler. Veri yoksa alan null. */
+export interface ModelPerfRow {
+  providerId: string
+  modelId: string
+  /** null → tüm kategoriler */
+  category: TaskCategory | null
+  /** Sonuçlanan görev sayısı (tamamlanan + başarısız; iptaller başarı oranına katılmaz) */
+  tasks: number
+  completed: number
+  failed: number
+  cancelled: number
+  successRate: number | null
+  testRuns: number
+  testSuccessRate: number | null
+  toolCalls: number
+  toolSuccessRate: number | null
+  avgDurationMs: number | null
+  avgInputTokens: number | null
+  avgOutputTokens: number | null
+  /** Önbellekten okunan / toplam giriş (yalnızca önbellek bilgisi bildiren çağrılar) */
+  cacheHitRate: number | null
+  avgCostUsd: number | null
+  costPerCompletedTask: number | null
+  /** Maliyeti tam bilinmeyen görev sayısı (bu görevler maliyet ortalamalarına katılmadı) */
+  costUnknownTasks: number
+  retries: number
+  locality: 'local' | 'cloud'
+}
+
+export interface PerfHighlight {
+  providerId: string
+  modelId: string
+  value: number
+  sample: number
+}
+
+export interface PerformanceReport {
+  rows: ModelPerfRow[]
+  byCategory: ModelPerfRow[]
+  highlights: {
+    mostSuccessful: PerfHighlight | null
+    mostEconomical: PerfHighlight | null
+    fastest: PerfHighlight | null
+    bestToolCalling: PerfHighlight | null
+  }
+  bestByCategory: Array<{ category: TaskCategory; best: PerfHighlight | null }>
+  thresholds: { minTasks: number; minToolCalls: number; minCategoryTasks: number }
+}
+
+export interface PerfFilters {
+  projectId?: string
+  from?: number
+  category?: TaskCategory
+}
+
+export interface BenchmarkTask {
+  id: string
+  title: string
+  category: TaskCategory
+  prompt: string
+}
+
+export type BenchmarkItemStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'skipped'
+
+export interface BenchmarkState {
+  id: string
+  projectId: string
+  budgetUsd: number | null
+  spentUsd: number
+  running: boolean
+  startedAt: number
+  finishedAt: number | null
+  items: Array<{ providerId: string; modelId: string; taskId: string; sessionId: string; status: BenchmarkItemStatus; agentId: string | null; error: string | null }>
+}

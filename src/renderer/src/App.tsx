@@ -18,6 +18,7 @@ import { SettingsView } from './components/settings/SettingsView'
 import { TerminalPanel } from './components/terminal/TerminalPanel'
 import { cn } from './lib/utils'
 import { AgentsView } from './components/agents/AgentsView'
+import { PerformanceView } from './components/performance/PerformanceView'
 
 let booted = false
 
@@ -80,6 +81,8 @@ export function App() {
           <SettingsView />
         ) : view === 'agents' ? (
           <AgentsView />
+        ) : view === 'performance' ? (
+          <PerformanceView />
         ) : project ? (
           <div className="flex min-h-0 flex-1">
             <ChatView />

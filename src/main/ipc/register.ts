@@ -27,6 +27,8 @@ import type { McpManager } from '../mcp/manager'
 import { testOpenRouterKey } from '../providers/openrouter'
 import type { CustomProvider, ModelRef, ProviderStatus } from '@shared/types'
 import { agentDetail, buildSummary, listAgents } from '../usage/summary'
+import { computePerformance } from '../usage/performance'
+import { BENCHMARK_TASKS, BenchmarkRunner } from '../usage/benchmark'
 
 export interface MainContext {
   repos: Repos
@@ -416,4 +418,12 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('budgets:remove', S['budgets:remove'], ({ id }) => repos.budgets.remove(id))
   router.handle('budgets:pending', S['budgets:pending'], () => agent.pendingBudgetApprovals())
   router.handle('budgets:decide', S['budgets:decide'], ({ id, decision }) => ({ ok: agent.decideBudget(id, decision) }))
+
+  // ---------- Model Performansı (Aşama 9.1) ----------
+  const bench = new BenchmarkRunner(repos, agent, providers, catalog)
+  router.handle('performance:report', S['performance:report'], ({ filters }) => computePerformance(repos, filters, (p) => (providers.isCloud(p) ? 'cloud' : 'local')))
+  router.handle('benchmark:tasks', S['benchmark:tasks'], () => BENCHMARK_TASKS)
+  router.handle('benchmark:start', S['benchmark:start'], (p) => bench.start(p))
+  router.handle('benchmark:status', S['benchmark:status'], () => bench.status())
+  router.handle('benchmark:cancel', S['benchmark:cancel'], () => ({ cancelled: bench.cancel() }))
 }
