@@ -34,6 +34,55 @@ if (model) {
   else env.CP_OR_MODEL = model
 }
 if (opt('auth')) env.CP_CLAUDE_AUTH = opt('auth')
+
+/** Anahtarı ekranda göstermeden sorar (yalnızca bu çalıştırma için; hiçbir yere yazılmaz) */
+function askHidden(question) {
+  return new Promise((resolve) => {
+    const stdin = process.stdin
+    process.stdout.write(question)
+    stdin.setRawMode(true)
+    stdin.resume()
+    stdin.setEncoding('utf8')
+    let value = ''
+    const onData = (chunk) => {
+      for (const c of chunk) {
+        if (c === '\r' || c === '\n') {
+          stdin.setRawMode(false)
+          stdin.pause()
+          stdin.off('data', onData)
+          process.stdout.write('\n')
+          return resolve(value.trim())
+        }
+        if (c === '\u0003') {
+          process.stdout.write('\n')
+          process.exit(130)
+        }
+        if (c === '\u007f' || c === '\b') value = value.slice(0, -1)
+        else value += c
+      }
+    }
+    stdin.on('data', onData)
+  })
+}
+
+const needsOr = ['openrouter', 'cache', 'all'].includes(suite)
+const needsAnthropic = ['anthropic', 'claude', 'all'].includes(suite)
+if (process.stdin.isTTY) {
+  if (needsOr && !env.OPENROUTER_API_KEY) {
+    const k = await askHidden('OpenRouter API anahtarını yapıştırıp Enter\'a basın (ekranda görünmez, kaydedilmez; atlamak için boş Enter): ')
+    if (k) {
+      env.OPENROUTER_API_KEY = k
+      console.log(k.startsWith('sk-or-') ? `Anahtar alındı (${k.length} karakter).` : 'Uyarı: anahtar "sk-or-" ile başlamıyor; yine de denenecek.')
+    }
+  }
+  if (needsAnthropic && !env.ANTHROPIC_API_KEY) {
+    const k = await askHidden('Anthropic API anahtarını yapıştırıp Enter\'a basın (ekranda görünmez, kaydedilmez; atlamak için boş Enter): ')
+    if (k) {
+      env.ANTHROPIC_API_KEY = k
+      console.log(k.startsWith('sk-ant-') ? `Anahtar alındı (${k.length} karakter).` : 'Uyarı: anahtar "sk-ant-" ile başlamıyor; yine de denenecek.')
+    }
+  }
+}
 console.log(`Paket: ${suite} · bütçe: $${env.CP_MAX_USD ?? 'varsayılan'} · anahtarlar: OpenRouter ${env.OPENROUTER_API_KEY ? 'var' : 'yok'}, Anthropic ${env.ANTHROPIC_API_KEY ? 'var' : 'yok'}`)
 const r = spawnSync(process.execPath, [path.join(root, 'node_modules/vitest/vitest.mjs'), 'run', '-c', 'vitest.live.config.mts', ...list.map((f) => `tests/live/phase97/${f}`)], { cwd: root, env, stdio: 'inherit' })
 process.exit(r.status ?? 1)
