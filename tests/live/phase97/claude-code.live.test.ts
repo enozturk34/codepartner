@@ -48,8 +48,13 @@ describe('Gerçek Claude Code CLI', () => {
     report.add({
       id: 'subscription',
       title: 'Abonelik yolu (kullanıcının kendi resmi girişiyle)',
-      verdict: comp.allowed ? 'NOT TESTED' : 'BLOCKED',
-      detail: comp.allowed ? 'Uygunluk geçti; abonelik görevi CP_CLAUDE_AUTH=subscription ile çalıştırılabilir' : `Uygunluk kontrolü: ${comp.checks.filter((c) => !c.pass).map((c) => c.label).join('; ')}`
+      // Uygunluk geçse de görev abonelikle çalıştırılmadıysa yol test edilmiş sayılmaz
+      verdict: !comp.allowed ? 'BLOCKED' : AUTH === 'subscription' ? 'PASS' : 'NOT TESTED',
+      detail: !comp.allowed
+        ? `Uygunluk kontrolü: ${comp.checks.filter((c) => !c.pass).map((c) => c.label).join('; ')}`
+        : AUTH === 'subscription'
+          ? `Uygunluk geçti (${comp.checks.length}/${comp.checks.length}); görev abonelik moduyla çalıştırıldı (sonraki maddeler)`
+          : 'Uygunluk geçti; abonelik görevi CP_CLAUDE_AUTH=subscription ile çalıştırılabilir'
     })
     expect(cli.installed).toBe(true)
   })

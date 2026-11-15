@@ -29,12 +29,12 @@ Mimari: **Claude Agent → CodePartner MCP Tool Bridge → Permission Engine →
 | Komut günlüğü: komut, çalışma dizini, çıkış kodu, sonuç | PASS (mock + E2E) | `command_log` |
 | Köprü güvenliği: belirteçsiz/yanlış belirteç 401, tarayıcı Origin 403, yalnızca 127.0.0.1 | PASS | |
 | Proje `.claude/settings.json` `env` bloğu ile API anahtarının başka sunucuya yönlendirilmesi | PASS (açık kapatıldı) | `--setting-sources user`, `--settings '{"disableAllHooks":true}'`, `--strict-mcp-config` |
-| Gerçek Claude Code ile köprü | NOT TESTED | Anthropic API anahtarı yok (aşağıda §6) |
+| Gerçek Claude Code ile köprü | **PASS (gerçek, abonelik modu)** | Gerçek CLI 2.1.291 görevi yalnızca köprü araçlarıyla yaptı (`read_file`, `create_file`); köprü dışı çağrı 0, yerleşik araç bildirimi 0 (aşağıda §6) |
 
 **Claude Agent'ın CodePartner kontrolünden kaçabileceği yerler (kalan riskler):**
 - Kullanıcının kendi `~/.claude/settings.json` dosyasındaki `env` bloğu ve kurumsal (managed) politikalar uygulanır — kullanıcının/kurumun kendi yapılandırmasıdır, CodePartner değiştirmez.
 - Abonelik modunda `--bare` kullanılmaz (bare OAuth girişini okumaz); kullanıcı düzeyindeki skill/plugin/CLAUDE.md yüklenebilir. Araçlar yine yalnızca köprüden geçer; plugin'lerin MCP sunucuları `--strict-mcp-config` ile yüklenmez.
-- CLI init olayında yerleşik bir araç bildirilirse veya köprü dışı bir `tool_use` görülürse ajan olayına uyarı yazılır (kanıt toplamak için); gerçek CLI ile bu durum gözlenmedi çünkü gerçek görev çalıştırılamadı.
+- CLI init olayında yerleşik bir araç bildirilirse veya köprü dışı bir `tool_use` görülürse ajan olayına uyarı yazılır (kanıt toplamak için); gerçek CLI görevinde (abonelik modu, `--bare` olmadan, kullanıcı yapılandırması yüklüyken) bu uyarılardan hiçbiri oluşmadı.
 - Önceki sürümde (9.2) Claude'un Edit/Write araçları izin motorunu, değişiklik günlüğünü ve dosya kilitlerini atlıyordu — 9.7a ile giderildi.
 
 ## 2. Claude Code Authentication
@@ -47,8 +47,8 @@ Mimari: **Claude Agent → CodePartner MCP Tool Bridge → Permission Engine →
 | Abonelik ve API anahtarı ayrı seçenekler | PASS |
 | OAuth token okunmaz/dışa aktarılmaz/veritabanına kopyalanmaz (kaynak taraması, auth status'tan yalnızca genel alanlar, alt sürece OAuth değişkeni aktarılmaz) | PASS |
 | Değiştirilmemiş resmi ikili dosya: Authenticode imzası (gerçek CLI) | PASS — `Valid`, `CN="Anthropic, PBC"` |
-| Uygunluk kontrolü (imza + kullanıcının resmi girişi + Ticari Koşullar ve bireysel kullanım beyanı) | PASS (mock); gerçek ortamda kontrol çalıştı |
-| Abonelik modu bu makinede | **BLOCKED** — kullanıcı giriş yapmamış (`authMethod: none`) ve beyanlar verilmemiş; uygunluk geçmeden etkinleşmez (E2E'de denendi, reddedildi) |
+| Uygunluk kontrolü (imza + kullanıcının resmi girişi + Ticari Koşullar ve bireysel kullanım beyanı) | **PASS (gerçek)** — giriş yokken ve giriş yöntemi `claude.ai` değilken BLOCKED; kullanıcı girişi ve iki beyanla 5/5 |
+| Abonelik modu bu makinede | **PASS (gerçek)** — kullanıcı `claude auth login` ile kendi Max aboneliğine resmi akışla giriş yaptı ve iki beyanı (`CP_ATTEST_OWN`, `CP_ATTEST_COMMERCIAL`) verdi; uygunluk geçmeden etkinleşmediği E2E'de ve aşağıdaki BLOCKED çalıştırmalarda doğrulandı |
 | Dağıtım için ticari koşul uygunluğu | **BLOCKED / kullanıcı kararı** — CodePartner'ı dağıtan tarafın Anthropic Ticari Koşullarını kabul edip etmediğini yazılım doğrulayamaz; beyan olmadan abonelik kapalı kalır |
 
 Not: API anahtarı modunda `--bare` (resmi, belgelenmiş bayrak) kullanılır; bu, ikili dosyayı değiştirmez ve abonelik yöntemi üründen kaldırılmamıştır (ayrı seçenek olarak mevcuttur). Bu yorum dağıtım öncesi Anthropic ile teyit edilmelidir.
@@ -107,15 +107,29 @@ Düzenek: `npm run test:real -- anthropic --model claude-haiku-5-5 --max-usd 0.0
 | Bağlantı, kullanım metrikleri, önbellek yazma/okuma | **NOT TESTED** — `ANTHROPIC_API_KEY` bekleniyor |
 
 ## 6. Gerçek Claude Code testi
-Düzenek: `npm run test:real -- claude --max-usd 0.10` (API anahtarı yolu; görev resmi CLI + köprü + gerçek AgentRuntime ile).
+Düzenek: `npm run test:real -- claude --auth subscription --max-usd 0.10` (abonelik) veya `--auth` olmadan (API anahtarı). Görev resmi CLI + MCP köprüsü + gerçek AgentRuntime ile; geçici demo projede.
 
-| Madde | Sonuç |
-|---|---|
-| Resmi CLI kurulumu ve sürümü | **PASS (gerçek)** — 2.1.291, `%USERPROFILE%\.local\bin\claude.exe` |
-| Değiştirilmemiş ikili dosya imzası | **PASS (gerçek)** — Anthropic, PBC |
-| Giriş durumu okunması (token okunmadan) | **PASS (gerçek)** — `loggedIn=false` |
-| Abonelikle görev | **BLOCKED** — giriş/uygunluk yok |
-| API anahtarıyla görev: başlatma, streaming olayları, köprü araç çağrıları, dosya değişikliği, izin denetimi, işlem kaydı, iptal, kullanım metrikleri | **NOT TESTED** — `ANTHROPIC_API_KEY` bekleniyor (aynı akış sahte CLI ile PASS) |
+Kullanıcı tarafından 2026-11-15 17:36'da **abonelik modu** ile çalıştırıldı (CLI'ın seçtiği model `claude-opus-5-5`; ücret yerine abonelik kotası). Görev: "README.md dosyasını oku ve NOTES.md adlı yeni bir dosyaya projeyi anlatan tek bir cümle yaz."
+
+| Madde | Sonuç | Kanıt |
+|---|---|---|
+| Resmi CLI kurulumu ve sürümü | **PASS (gerçek)** | 2.1.291, `%USERPROFILE%\.local\bin\claude.exe` |
+| Değiştirilmemiş ikili dosya imzası | **PASS (gerçek)** | Authenticode `Valid`, Anthropic, PBC |
+| Giriş durumu okunması (token okunmadan) | **PASS (gerçek)** | `loggedIn=true`, `authMethod=claude.ai` |
+| Abonelik uygunluğu | **PASS (gerçek)** | 5/5 (imza, resmi giriş, iki beyan, token okunmaması) |
+| Görev başlatma ve tamamlanma | **PASS (gerçek)** | durum `completed` |
+| Streaming/yapılandırılmış olaylar | **PASS (gerçek)** | AgentCreated, TaskAssigned, AgentStarted, PlanningStarted, ToolCallStarted, FileRead, ToolCallCompleted, FileChanged, UsageRecorded, AgentCompleted |
+| Araç çağrıları köprüden (izin motoru yolu) | **PASS (gerçek)** | `read_file`, `create_file` |
+| İzin denetimi: yerleşik araç yok, köprü dışı çağrı yok | **PASS (gerçek)** | köprü dışı 0, yerleşik araç uyarısı 0 |
+| Dosya değişikliği ve değişiklik günlüğü (ajan, SHA-256) | **PASS (gerçek)** | NOTES.md oluştu (tek Türkçe cümle); günlük: `create NOTES.md 6447673b…` |
+| İşlem kaydı (tool_calls + agent_events) | **PASS (gerçek)** | 2 araç kaydı, 12 olay |
+| Kullanım metrikleri (CLI result mesajından) | **PASS (gerçek)** | giriş 21 519, çıkış 344, önbellek okuma 18 533, yazma 2 980; backend `claude-subscription`, maliyet 0 (`cost_source=subscription`, abonelik kotası) |
+| Görev iptali (CLI süreç ağacı sonlandırılır) | **PASS (gerçek)** | iptal çağrısı kabul edildi, durum `cancelled` |
+| API anahtarıyla görev | **NOT TESTED** | `ANTHROPIC_API_KEY` yok (aynı akış sahte CLI ile ve gerçek CLI'la abonelik modunda PASS) |
+
+Önceki çalıştırmalar: 17:04 BLOCKED (giriş yok, beyan yok). 17:31 BLOCKED: beyanlar verilmişti ama CLI o anda giriş yöntemini `api_key` bildirdi. Sonradan aynı durum yeniden üretilemedi; ortamda `ANTHROPIC_*` değişkeni yoktu ve sahte anahtarla da `claude.ai` bildirildi. Kesin neden bilinmiyor, büyük olasılıkla giriş akışı o anda tamamlanmamıştı. Önlem olarak giriş kontrolü artık abonelik göreviyle aynı temiz ortamda (`ANTHROPIC_*`/`CLAUDE_*` temizlenmiş) çalışıyor (`8bc0039`). Bu iki BLOCKED sonucu, uygunluk kontrolünün koşullar eksikken aboneliği gerçekten kapalı tuttuğunu da gösterir.
+
+Not: Sonuç dosyasında "abonelik yolu" satırı, uygunluk geçtiği halde test kodundaki bir etiket hatası yüzünden `NOT TESTED` yazıldı; görev aynı çalıştırmada abonelikle tamamlandığı için burada PASS gösterildi ve etiket düzeltildi.
 
 ## 7. Paketlenmiş uygulama
 `npm run dist` → `release/CodePartner-Setup-0.2.0.exe` (imzasız, ≈122 MB). Kurulum testi geliştirme ortamından ayrıdır: ayrı geçici kurulum klasörü ve ayrı kullanıcı verisi (`CODEPARTNER_USER_DATA`); gerçek `%APPDATA%\CodePartner` kullanılmadı. Görünmeyen masaüstünde çalıştırıldı.
@@ -149,11 +163,12 @@ Not: Sessiz kurulum, kurulum boyunca kullanıcının masaüstüne ve Başlat men
 
 ## Kullanıcıdan beklenenler
 - **OpenRouter ve prompt önbelleği:** tamamlandı, tüm maddeler PASS (gerçek). Kullanıcıdan beklenen bir şey yok.
-- **Anthropic API ve gerçek Claude Code:** Anthropic API anahtarı bekleniyor. Anahtar sorulduğunda gizli olarak yapıştırılabilir (kaydedilmez):
+- **Gerçek Claude Code (abonelik):** tamamlandı, PASS (gerçek).
+- **Anthropic API ve Claude Code'un API anahtarı yolu:** Anthropic API anahtarı gerekir (abonelik API erişimi vermez). Anahtar sorulduğunda gizli olarak yapıştırılabilir (kaydedilmez):
   ```powershell
   npm run test:real -- anthropic --model claude-haiku-5-5 --max-usd 0.05
   npm run test:real -- claude --max-usd 0.10
   ```
-- **Abonelik yolu:** önce `claude auth login` ile kendi aboneliğinizle giriş ve Ayarlar → Claude Agent'taki beyanlar gerekir; ticari dağıtım koşulu sizin kararınızdır.
+- **Ticari dağıtım:** CodePartner başkalarına dağıtılacaksa Anthropic Ticari Koşulları beyanı dağıtan tarafın kararıdır; yazılım bunu doğrulayamaz.
 
 Sonuçlar `tests/live/phase97/results/*.json` dosyalarına yazılır (anahtar içermez).
