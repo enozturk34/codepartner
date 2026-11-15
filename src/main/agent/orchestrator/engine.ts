@@ -10,7 +10,8 @@ import type { Message, ModelInfo, ModelRef, SubagentRole } from '@shared/types'
 import { capabilityStatus } from './capabilities'
 import { heuristicAnalysis, isClearlySimple } from './classify'
 import { buildPlan, estimateCost, mergeAnalysis, parsePlan, plannerPrompt, type ModelCandidate } from './plan'
-import { dispatch, type TaskOutcome } from './dispatcher'
+import { dispatch, isGroupTask, type TaskOutcome } from './dispatcher'
+import { isProviderFailure } from '../routing/fallback'
 import { ROLE_LABEL } from '../subagents'
 
 export class OrchestratorError extends Error {
@@ -58,6 +59,15 @@ export interface OrchestratorHost {
   mainStatus(status: 'planning' | 'running' | 'waiting_approval', action: string | null): void
   waitApproval(id: string): Promise<'approve' | 'reject'>
   signal: AbortSignal
+  // ---- Aşama 10.5: akıllı model yönlendirici (isteğe bağlı) ----
+  /** Yürütülecek plan görevlerine uzman model seçer; görevleri yerinde günceller (routing, preferredModel, tahmini maliyet) */
+  routeTasks?(orchestrationId: string, tasks: PlanTask[], analysis: TaskAnalysis): Promise<void>
+  /** Sağlayıcı hatasında yedek: kurallara uyan model veya durma gerekçesi */
+  routeFallback?(t: PlanTask, failed: ModelRef | null, error: string): { model: ModelRef; note: string } | { stop: string } | null
+  /** Görev ↔ ajan bağlantısı (karar kaydına ajan kimliği yazılır) */
+  routeLink?(t: PlanTask, agentId: string): void
+  /** Görev sonuçları karar kayıtlarına işlenir */
+  routeFinalize?(rec: OrchestrationRecord): void
 }
 
 export interface OrchestrateInput {
@@ -143,6 +153,7 @@ export class Orchestrator {
       rec.error = error
       rec.finishedAt = Date.now()
       save()
+      h.routeFinalize?.(rec)
       return { final, status, error, record: rec }
     }
     save()
@@ -157,6 +168,7 @@ export class Orchestrator {
         rec.error = err instanceof Error ? err.message : String(err)
         rec.finishedAt = Date.now()
         save()
+        h.routeFinalize?.(rec)
       }
       throw err
     }
@@ -261,14 +273,34 @@ export class Orchestrator {
 
     rec.mode = 'delegate'
     rec.tasks = tasks
+    // Aşama 10.5: uzman model seçimi (zorunlu yetenek → bütçe → puan); karar kaydı ve açıklama göreve eklenir
+    if (h.routeTasks) {
+      h.mainStatus('planning', 'Görevlere model seçiliyor')
+      await h.routeTasks(rec.id, tasks.filter((t) => !isGroupTask(tasks, t.id)), analysis)
+      for (const t of tasks) {
+        if (!t.routing) continue
+        h.mainEvent('ModelRouted', {
+          orchestrationId: rec.id,
+          taskId: t.id,
+          category: t.routing.category,
+          source: t.routing.source,
+          model: t.routing.model ? `${t.routing.model.providerId}/${t.routing.model.modelId}` : null,
+          estimatedCostUsd: t.routing.estimatedCostUsd
+        })
+      }
+    }
     const known = tasks.filter((t) => t.status !== 'unsupported').map((t) => t.estimatedCostUsd)
     rec.estimatedCostUsd = known.some((c) => c === null) ? null : known.reduce<number>((a, b) => a + (b ?? 0), 0) + (estimateCost({ ref: i.central.ref, info: i.central.info, locality: i.central.locality, available: true }, 8_000, 2_000) ?? 0)
     analysis.estimatedCostUsd = rec.estimatedCostUsd
     rec.analysis = analysis
     h.mainEvent('PlanCreated', { orchestrationId: rec.id, tasks: tasks.length, unsupported: tasks.filter((t) => t.status === 'unsupported').length })
 
-    // 4) Plan onayı
-    if (i.approvalMode === 'ask') {
+    // 4) Plan onayı. Yönlendirici onay istiyorsa (bütçe düşürmesi, sabit model erişilemez vb.) "otomatik uygula" modunda da beklenir.
+    const routingAsk = rec.tasks.filter((t) => t.routing?.requiresApproval)
+    if (i.approvalMode !== 'ask' && routingAsk.length) {
+      h.mainEvent('RoutingApprovalRequired', { orchestrationId: rec.id, tasks: routingAsk.map((t) => t.id), reasons: routingAsk.map((t) => t.routing!.approvalReason) })
+    }
+    if (i.approvalMode === 'ask' || routingAsk.length) {
       rec.status = 'awaiting_approval'
       save()
       h.mainStatus('waiting_approval', 'Plan onayı bekleniyor')
@@ -318,17 +350,25 @@ export class Orchestrator {
           budget
         )
         const reuse = agentSessions.get(t.assignedAgent) ?? null
-        const r = await h.runAgent(
-          { role: t.role, task: t.description, instruction },
-          {
-            model,
-            reuseSessionId: reuse,
-            onAgent: (agentId) => {
-              t.agentId = agentId
-              save()
-            }
+        const onAgent = (agentId: string): void => {
+          t.agentId = agentId
+          h.routeLink?.(t, agentId)
+          save()
+        }
+        let r = await h.runAgent({ role: t.role, task: t.description, instruction }, { model, reuseSessionId: reuse, onAgent })
+        // Sağlayıcı hatası: yalnızca kurallara uyan yedek modele (aynı gizlilik sınıfı, daha pahalı değil, yetenekleri karşılayan) bir kez geçilir
+        if (r.isError && !r.cancelled && h.routeFallback && isProviderFailure(r.output)) {
+          const fb = h.routeFallback(t, model, r.output)
+          if (fb && 'model' in fb) {
+            h.mainEvent('ModelFallback', { orchestrationId: rec.id, taskId: t.id, from: model ? `${model.providerId}/${model.modelId}` : null, to: `${fb.model.providerId}/${fb.model.modelId}`, reason: fb.note })
+            t.preferredModel = fb.model
+            save()
+            r = await h.runAgent({ role: t.role, task: t.description, instruction }, { model: fb.model, reuseSessionId: null, onAgent })
+          } else if (fb && 'stop' in fb) {
+            h.mainEvent('ModelFallbackStopped', { orchestrationId: rec.id, taskId: t.id, reason: fb.stop.split('\n')[0] })
+            r = { ...r, output: `${r.output}\n\n${fb.stop}` }
           }
-        )
+        }
         agentSessions.set(t.assignedAgent, r.childSessionId)
         t.agentId = r.agentId
         h.mainEvent('TaskResultReceived', { orchestrationId: rec.id, taskId: t.id, agentId: r.agentId, isError: r.isError })

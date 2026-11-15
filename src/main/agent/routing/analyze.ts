@@ -204,6 +204,7 @@ export function analyzeTask(i: AnalyzeInput): RoutingAnalysis {
     engineCap: req.engine,
     minTier,
     estimatedInputTokens: i.historyTokens + taskTokens + 6_000 + extra,
+    requiredContextTokens: i.historyTokens + taskTokens + 6_000,
     estimatedOutputTokens: outTokens,
     expectedOutput: req.output,
     tools: i.toolsEnabled ? req.tools : [],

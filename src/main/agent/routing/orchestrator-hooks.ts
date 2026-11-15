@@ -1,0 +1,231 @@
+// Orchestrator ↔ yönlendirici bağlantısı (Aşama 10.5). Çalışma zamanı bu kancaları Orchestrator host'una ekler:
+// - routeTasks: her yürütülebilir plan görevi için analiz + seçim + karar kaydı; görev özeti (açıklanabilirlik) ve model
+// - routeFallback: sağlayıcı hatasında kurallara uyan yedek veya durma + seçenekler
+// - routeLink / routeFinalize: karar kaydına ajan kimliği ve sonuç durumu
+import type { CapabilityStatus, OrchestrationStatus, PlanTask, PlanTaskRouting, PlanTaskStatus, TaskAnalysis } from '@shared/orchestrator-types'
+import type { AppSettings, ModelRef } from '@shared/types'
+import type { RoutingDecision } from '@shared/routing-types'
+import type { RoutingRow } from '../../persistence/routing-repo'
+import type { OrchestrationRecord } from '../orchestrator/engine'
+import type { ModelRouter } from './service'
+import { pickFallback } from './fallback'
+import { sameRef } from './select'
+
+export const CLAUDE_AGENT_REF: ModelRef = { providerId: 'claude-agent', modelId: 'default' }
+
+/** Kararın görev kartında gösterilen özeti */
+export function summarizeDecision(d: RoutingDecision, decisionId: string, blocked: boolean, fallbacks: PlanTaskRouting['fallbacks'] = []): PlanTaskRouting {
+  return {
+    decisionId,
+    profile: d.profile,
+    category: d.analysis.category,
+    group: d.analysis.group,
+    source: d.source,
+    model: d.chosen,
+    modelLabel: d.chosenLabel,
+    provider: d.chosenProvider,
+    locality: d.chosenLocality,
+    engineLabel: d.engineLabel,
+    rationale: d.rationale,
+    estimatedCostUsd: d.estimatedCostUsd,
+    estimatedTokens: d.estimatedTokens,
+    requiredCaps: d.analysis.requiredCaps,
+    alternatives: d.candidates.slice(0, 8).map((c) => ({
+      ref: c.ref,
+      label: c.label,
+      provider: c.providerName,
+      locality: c.locality,
+      estimatedCostUsd: c.estimatedCostUsd,
+      score: c.score,
+      excluded: c.excluded,
+      needsConsent: c.needsConsent
+    })),
+    candidateNote: d.candidateNote,
+    budgetNote: d.budget.note,
+    qualityGap: d.budget.qualityGap,
+    requiresApproval: d.requiresApproval,
+    approvalReason: d.approvalReason,
+    options: d.options,
+    fallbacks,
+    blocked
+  }
+}
+
+/** Plan görevinin karmaşıklığı: görev metni + genel analiz (karmaşık işin kod/öncelikli parçaları basit sayılmaz) */
+export function taskComplexity(t: PlanTask, overall: TaskAnalysis['complexity'], estimate: 'simple' | 'moderate' | 'complex'): 'simple' | 'moderate' | 'complex' {
+  if (overall === 'complex' && (t.role === 'code' || t.priority === 'high')) return 'complex'
+  if (overall !== 'simple' && estimate === 'simple' && t.role !== 'test') return 'moderate'
+  return estimate
+}
+
+export interface HookContext {
+  router: ModelRouter
+  settings: () => AppSettings
+  requestId: string
+  sessionId: string
+  projectId: string | null
+  central: { ref: ModelRef; kind: 'native' | 'claude'; locality: 'local' | 'cloud' }
+  systemCaps: () => CapabilityStatus[]
+  estimateComplexity: (text: string) => 'simple' | 'moderate' | 'complex'
+  emit: (type: string, data: Record<string, unknown>) => void
+}
+
+export interface OrchestrationRoutingState {
+  orchestrationId: string | null
+  autoCloud: string[]
+  analysis: TaskAnalysis | null
+}
+
+/** Merkezi modelden onaysız otomatik seçilebilecek bulut sağlayıcıları */
+export function autoCloudFor(central: HookContext['central']): string[] {
+  return central.kind === 'native' && central.locality === 'cloud' ? [central.ref.providerId] : []
+}
+
+const DECISION_STATUS: Record<PlanTaskStatus, RoutingRow['status']> = {
+  pending: 'cancelled',
+  running: 'cancelled',
+  completed: 'completed',
+  failed: 'failed',
+  cancelled: 'cancelled',
+  skipped: 'skipped',
+  unsupported: 'skipped'
+}
+
+const MAIN_STATUS = (s: OrchestrationStatus): RoutingRow['status'] => (s === 'completed' ? 'completed' : s === 'failed' ? 'failed' : s === 'rejected' ? 'skipped' : 'cancelled')
+
+export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingState) {
+  const route = async (t: PlanTask, analysis: TaskAnalysis, reservedUsd: number, manual: ModelRef | null): Promise<RoutingDecision> => {
+    const s = c.settings()
+    const claudeBackend = s.claudeAgent.backends[t.role] === 'claude-agent'
+    const text = `${t.title}\n${t.description}`
+    const d = await c.router.decide({
+      text,
+      role: t.role,
+      capability: t.requiredCapability,
+      complexity: taskComplexity(t, analysis.complexity, c.estimateComplexity(text)),
+      // Bağımlı görev sonuçları talimata eklenir (görev başına en çok ~6000 karakter)
+      historyTokens: t.dependencies.length * 1_800,
+      systemCaps: c.systemCaps(),
+      autoCloudProviders: state.autoCloud,
+      suggested: t.preferredModel,
+      manual: claudeBackend ? CLAUDE_AGENT_REF : manual,
+      current: c.central.kind === 'native' ? c.central.ref : null,
+      budget: c.router.budgetFor({ sessionId: c.sessionId, projectId: c.projectId, requestId: c.requestId, taskBudgetUsd: s.orchestrator.taskBudgetUsd, reservedUsd })
+    })
+    if (claudeBackend) {
+      d.source = 'pinned'
+      d.rationale.unshift(`Rolün arka ucu Claude Agent (Ayarlar → Claude Agent); model CLI ayarından gelir (${s.claudeAgent.model || 'CLI varsayılanı'}).`)
+    }
+    return d
+  }
+
+  const apply = (t: PlanTask, d: RoutingDecision, decisionId: string, wasUnsupported: boolean, fallbacks: PlanTaskRouting['fallbacks'] = []): void => {
+    const claude = sameRef(d.chosen, CLAUDE_AGENT_REF)
+    const blocked = !d.chosen && !wasUnsupported
+    t.routing = summarizeDecision(d, decisionId, blocked, fallbacks)
+    if (d.chosen && !claude) t.preferredModel = d.chosen
+    t.estimatedCostUsd = d.estimatedCostUsd
+    if (blocked) {
+      t.status = 'unsupported'
+      t.error = d.approvalReason ?? (d.budget.status === 'insufficient' ? d.budget.note : null) ?? d.rationale[0] ?? 'Uygun model yok'
+    } else if (!wasUnsupported && t.status === 'unsupported') {
+      t.status = 'pending'
+      t.error = null
+    }
+  }
+
+  return {
+    async routeTasks(orchestrationId: string, tasks: PlanTask[], analysis: TaskAnalysis): Promise<void> {
+      if (!c.settings().routing.enabled) return
+      state.orchestrationId = orchestrationId
+      state.analysis = analysis
+      await c.router.registry(false)
+      let reserved = 0
+      for (const t of tasks) {
+        const wasUnsupported = t.status === 'unsupported'
+        const d = await route(t, analysis, reserved, null)
+        reserved += d.estimatedCostUsd ?? 0
+        const row = c.router.record({ requestId: c.requestId, sessionId: c.sessionId, orchestrationId, taskId: t.id, agentId: null, decision: d, status: wasUnsupported || !d.chosen ? 'skipped' : 'planned' })
+        apply(t, d, row.id, wasUnsupported)
+      }
+    },
+
+    routeFallback(t: PlanTask, failed: ModelRef | null, error: string): { model: ModelRef; note: string } | { stop: string } | null {
+      const id = t.routing?.decisionId
+      const row = id ? c.router.find(id) : null
+      if (!row || !failed || !row.decision) return null
+      const fb = pickFallback(row.decision, failed, { tried: row.fallbacks.map((f) => f.from) })
+      const ev = { from: failed, to: fb.action === 'switch' ? fb.to.ref : null, reason: fb.reason, at: Date.now() }
+      c.router.update(row.id, { fallback: ev, ...(fb.action === 'switch' ? { chosen: fb.to.ref, estimatedCostUsd: fb.to.estimatedCostUsd } : {}) })
+      t.routing = { ...t.routing!, fallbacks: [...t.routing!.fallbacks, ev] }
+      c.emit('RoutingFallback', { taskId: t.id, error: error.slice(0, 300), ...ev })
+      if (fb.action === 'switch') {
+        t.routing = { ...t.routing, model: fb.to.ref, modelLabel: fb.to.label, provider: fb.to.providerName, locality: fb.to.locality, estimatedCostUsd: fb.to.estimatedCostUsd }
+        return { model: fb.to.ref, note: fb.reason }
+      }
+      return { stop: [fb.reason, 'Seçenekler:', ...fb.options.map((o) => `- ${o}`)].join('\n') }
+    },
+
+    routeLink(t: PlanTask, agentId: string): void {
+      if (t.routing) c.router.update(t.routing.decisionId, { agentId, status: 'running' })
+    },
+
+    routeFinalize(rec: OrchestrationRecord): void {
+      const now = Date.now()
+      for (const t of rec.tasks) {
+        if (!t.routing) continue
+        c.router.update(t.routing.decisionId, { status: DECISION_STATUS[t.status], finishedAt: now })
+      }
+    },
+
+    /** Kullanıcı görev modelini plan onayı beklerken değiştirir (manuel). Kurallar ihlal edilirse hata fırlatır. */
+    async setTaskModel(t: PlanTask, model: ModelRef, confirmCloud: boolean): Promise<void> {
+      if (!state.analysis || !t.routing) throw new Error('Bu görev için yönlendirme kararı yok')
+      if (sameRef(model, CLAUDE_AGENT_REF)) throw new Error("Claude Agent görev başına seçilmez; rolün arka ucu Ayarlar → Claude Agent'tan ayarlanır")
+      const reg = await c.router.registry(false)
+      const e = reg.find((x) => sameRef(x.ref, model))
+      if (!e || e.kind !== 'llm') throw new Error('Model kayıtta yok')
+      if (!e.available) throw new Error(`Model kullanılamıyor: ${e.availabilityReason ?? 'bağlantı yok'}`)
+      if (c.settings().router.preferLocal && e.locality === 'cloud') throw new Error('Gizlilik tercihi "yalnızca yerel modeller" açık; bulut modeli seçilemez')
+      if (e.locality === 'cloud' && !state.autoCloud.includes(e.ref.providerId) && !confirmCloud) {
+        throw Object.assign(new Error(`${e.displayName} bulutta: görev verileri ${e.providerName} sağlayıcısına gönderilecek. Onaylamanız gerekir.`), { code: 'CLOUD_CONFIRM_REQUIRED' })
+      }
+      const wasUnsupported = t.status === 'unsupported' && !t.routing.blocked
+      if (wasUnsupported) throw new Error('Görev bir yetenek eksikliği nedeniyle çalıştırılamıyor; model değişikliği bunu çözmez')
+      const reserved = 0
+      const d = await route(t, state.analysis, reserved, model)
+      // Kullanıcının seçtiği model bile bütçeyi aşamaz, bağlama sığmalı (kırpılmaz) ve zorunlu yetenekleri karşılamalı
+      if (d.approvalReason) throw new Error(d.approvalReason)
+      d.rationale.push('Bağlam: görev talimatı ve bağımlı görev sonuçları dağıtım anında seçilen modele aktarılır; sığmazsa değişiklik reddedilir (içerik sessizce kırpılmaz).')
+      const row = c.router.update(t.routing.decisionId, { decision: d, chosen: d.chosen, source: 'manual', estimatedCostUsd: d.estimatedCostUsd })
+      apply(t, d, t.routing.decisionId, false, row?.fallbacks ?? [])
+      c.emit('ModelManuallySelected', { taskId: t.id, model: `${model.providerId}/${model.modelId}` })
+    },
+
+    /** Merkezi model kararı (Orchestrator rol profili); seçim kaynağı sabit/manuel/otomatik */
+    async recordCentral(task: string, historyTokens: number, source: RoutingDecision['source'], mainAgentId: string): Promise<RoutingRow | null> {
+      if (!c.settings().routing.enabled) return null
+      const d = await c.router.decide({
+        text: task,
+        historyTokens,
+        systemCaps: c.systemCaps(),
+        autoCloudProviders: state.autoCloud,
+        manual: c.central.kind === 'claude' ? CLAUDE_AGENT_REF : c.central.ref,
+        budget: c.router.budgetFor({ sessionId: c.sessionId, projectId: c.projectId, requestId: c.requestId, taskBudgetUsd: c.settings().orchestrator.taskBudgetUsd, reservedUsd: 0 }),
+        profile: 'orchestrator'
+      })
+      d.source = source
+      d.rationale[0] =
+        source === 'pinned'
+          ? `Merkezi model sabitlenmiş (Ayarlar → Merkezi Orchestrator): ${d.chosenLabel ?? ''}`
+          : source === 'automatic'
+            ? `Merkezi model yönlendirici (otomatik mod) tarafından seçildi: ${d.chosenLabel ?? ''}`
+            : `Merkezi model oturumda seçili model: ${d.chosenLabel ?? ''}`
+      return c.router.record({ requestId: c.requestId, sessionId: c.sessionId, orchestrationId: null, taskId: null, agentId: mainAgentId, decision: d, status: 'running' })
+    },
+
+    finalizeCentral(id: string, orchestrationId: string, status: OrchestrationStatus): void {
+      c.router.update(id, { orchestrationId, status: MAIN_STATUS(status), finishedAt: Date.now() })
+    }
+  }
+}

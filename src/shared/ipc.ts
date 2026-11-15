@@ -70,6 +70,7 @@ import type {
   ShellInfo,
   TerminalInfo
 } from './types'
+import type { PinnableRole, RegistryEntry, RoutingDecision, RoutingDecisionRecord } from './routing-types'
 
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string }
 
@@ -224,6 +225,12 @@ export interface InvokeMap {
   'orchestrator:decide': { in: { id: string; decision: 'approve' | 'reject' }; out: { ok: boolean } }
   'orchestrator:centralModels': { in: void; out: CentralModelInfo[] }
   'orchestrator:capabilities': { in: void; out: CapabilityStatus[] }
+  // ---------- Aşama 10.5: akıllı model yönlendirici ----------
+  'routing:registry': { in: { refresh?: boolean }; out: RegistryEntry[] }
+  'routing:decisions': { in: { sessionId?: string; orchestrationId?: string; limit?: number }; out: RoutingDecisionRecord[] }
+  'routing:preview': { in: { sessionId: string; task: string }; out: RoutingDecision }
+  'routing:setTaskModel': { in: { id: string; taskId: string; model: ModelRef; confirmCloud: boolean }; out: OrchestrationView }
+  'routing:setPin': { in: { role: PinnableRole; model: ModelRef | null }; out: AppSettings }
 
   // ---------- Model Performansı (Aşama 9.1) ----------
   'performance:report': { in: { filters: PerfFilters }; out: PerformanceReport }
@@ -400,6 +407,11 @@ export const INVOKE_CHANNELS = [
   'orchestrator:decide',
   'orchestrator:centralModels',
   'orchestrator:capabilities',
+  'routing:registry',
+  'routing:decisions',
+  'routing:preview',
+  'routing:setTaskModel',
+  'routing:setPin',
   'performance:report',
   'benchmark:tasks',
   'benchmark:start',

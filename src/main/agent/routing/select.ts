@@ -119,8 +119,8 @@ function hardFilter(e: RegistryEntry, a: RoutingAnalysis): string | null {
   if (!e.available) return `Kullanılamıyor: ${e.availabilityReason ?? 'sağlayıcı bağlı değil'}`
   if (!e.executable) return e.executableReason ?? 'Çalıştırılamaz'
   for (const k of a.requiredCaps) if (e.capabilities[k].value === 'no') return `${MODEL_CAP_LABEL[k]} desteklemiyor (${CAPABILITY_SOURCE_LABEL[e.capabilities[k].source]})`
-  if (e.contextLength && a.estimatedInputTokens + a.estimatedOutputTokens > e.contextLength * 0.75) {
-    return `Bağlam penceresi yetersiz (~${a.estimatedInputTokens} token gerekli, model ${e.contextLength}); içerik kırpılmaz`
+  if (e.contextLength && a.requiredContextTokens + a.estimatedOutputTokens > e.contextLength * 0.75) {
+    return `Bağlam penceresi yetersiz (~${a.requiredContextTokens + a.estimatedOutputTokens} token gerekli, model ${e.contextLength}); içerik kırpılmaz`
   }
   if (a.privacy === 'local_only' && e.locality === 'cloud') return 'Gizlilik tercihi: yalnızca yerel modeller'
   return null

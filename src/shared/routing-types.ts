@@ -204,7 +204,10 @@ export interface RoutingAnalysis {
   engineCap: ModelCapKey | null
   /** Gereken en düşük kalite kademesi */
   minTier: QualityTier
+  /** Tahmini toplam giriş (maliyet tahmini; okunacak dosyalar dahil) */
   estimatedInputTokens: number
+  /** Başlangıçta MUTLAKA sığması gereken bağlam (geçmiş/bağımlı sonuçlar + görev + sistem istemi/araçlar); sığmayan model elenir */
+  requiredContextTokens: number
   estimatedOutputTokens: number
   expectedOutput: string
   tools: string[]

@@ -87,6 +87,10 @@ import { Orchestrator, isContextError, type CentralModel, type OrchestrationReco
 import { capabilityStatus } from './orchestrator/capabilities'
 import type { ModelCandidate } from './orchestrator/plan'
 import { EMPTY_TOTALS, addTotals } from '@shared/types'
+import { ModelRouter } from './routing/service'
+import { autoCloudFor, createRoutingHooks, summarizeDecision } from './routing/orchestrator-hooks'
+import { estimateComplexity, matchCategories } from './orchestrator/classify'
+import type { RegistryEntry, RoutingDecision, RoutingDecisionRecord } from '@shared/routing-types'
 
 const log = createLogger('agent')
 
@@ -280,12 +284,42 @@ export class AgentRuntime {
   readonly budgets: BudgetService
   /** Claude Agent → CodePartner MCP izin köprüsü (9.7) */
   readonly bridge = new ClaudeToolBridge()
+  /** Akıllı model yönlendirici (10.5) */
+  readonly router: ModelRouter
+  /** Plan onayı bekleyen/çalışan orchestration'lar: görev modeli elle değiştirilebilsin diye canlı kayıt + kancalar */
+  private readonly routingLive = new Map<string, { rec: OrchestrationRecord; hooks: ReturnType<typeof createRoutingHooks>; save: () => void }>()
 
   constructor(private readonly d: AgentDeps) {
     this.stream = d.stream ?? streamChat
     this.tracker = new AgentTracker(d.repos, (ev) => d.emitAgent?.(ev), (sid) => this.getPlan(sid))
     this.usage = new UsageEngine(d.repos)
     this.budgets = new BudgetService(d.repos)
+    this.router = new ModelRouter({
+      repos: d.repos,
+      settings: () => d.settings.get(),
+      statuses: async (refresh) => d.catalog.status(refresh),
+      openRouterCatalog: async () => (d.settings.get().providers.openrouter.enabled && typeof d.catalog.openRouterCatalog === 'function' ? d.catalog.openRouterCatalog(false) : []),
+      claude: async () => {
+        if (!d.claude) return null
+        const cfg = d.settings.get().claudeAgent
+        let installed = false
+        try {
+          installed = !!(await d.claude.status())?.installed
+        } catch {
+          installed = false
+        }
+        return { bridge: true, installed, dataAck: cfg.dataAck, authMode: cfg.authMode, model: cfg.model }
+      },
+      media: () => {
+        const s = d.settings.get()
+        return {
+          tts: { installed: !!d.voice?.installed(), enabled: s.voice.enabled, engine: s.voice.engine },
+          image: { installed: !!d.image?.installed(), enabled: s.image.enabled },
+          video: { available: !!d.video?.available(), enabled: s.video.enabled }
+        }
+      },
+      perf: () => computePerformance(d.repos, {}, (p) => (d.providers.isCloud(p) ? 'cloud' : 'local'))
+    })
   }
 
   // ---------------- Dış API ----------------
@@ -1585,7 +1619,53 @@ export class AgentRuntime {
     }
     const byTask: OrchestrationView['usage']['byTask'] = {}
     for (const t of o.tasks) if (t.agentId) byTask[t.id] = totals.get(t.agentId) ?? { ...EMPTY_TOTALS }
-    return { ...o, usage: { central, subagents, total: addTotals(central, subagents), byTask } }
+    const main = repos.routing.list({ orchestrationId: o.id, limit: 100 }).find((r) => !r.taskId && r.decision)
+    return { ...o, centralRouting: main ? summarizeDecision(main.decision, main.id, false, main.fallbacks) : null, usage: { central, subagents, total: addTotals(central, subagents), byTask } }
+  }
+
+  // ---------------- Akıllı model yönlendirici (Aşama 10.5) ----------------
+
+  /** Model Yetenek Kaydı */
+  routingRegistry(refresh = false): Promise<RegistryEntry[]> {
+    return this.router.registry(refresh)
+  }
+
+  /** Karar kayıtları (gerçek kullanım usage_records'tan) */
+  routingDecisions(f: { sessionId?: string; orchestrationId?: string; limit?: number }): RoutingDecisionRecord[] {
+    return this.router.list(f)
+  }
+
+  /** Bir görev için kararın önizlemesi (kayıt yazılmaz): oturum modeline göre onaysız seçilebilecek kapsam */
+  async routingPreview(sessionId: string, task: string): Promise<RoutingDecision> {
+    const { repos, providers } = this.d
+    const session = repos.sessions.get(sessionId)
+    const current = session.providerId && session.modelId ? { providerId: session.providerId, modelId: session.modelId } : null
+    const cloud = current ? providers.isCloud(current.providerId) : false
+    const history = repos.messages.list(sessionId).reduce((n, m) => n + estimateTextTokens(m.content), 0)
+    return this.router.decide({
+      text: task,
+      historyTokens: history,
+      systemCaps: await this.capabilities(),
+      autoCloudProviders: cloud && current ? [current.providerId] : [],
+      current,
+      budget: this.router.budgetFor({ sessionId, projectId: session.projectId, requestId: '', taskBudgetUsd: null, reservedUsd: 0 })
+    })
+  }
+
+  /** Plan onayı beklerken görevin modelini elle değiştirir (seçim kaynağı: Manual) */
+  async setTaskModel(orchestrationId: string, taskId: string, model: ModelRef, confirmCloud: boolean): Promise<OrchestrationView> {
+    const live = this.routingLive.get(orchestrationId)
+    if (!live || live.rec.status !== 'awaiting_approval') throw new AgentError('Görev modeli yalnızca plan onayı beklerken değiştirilebilir.', 'NOT_AWAITING_APPROVAL')
+    const t = live.rec.tasks.find((x) => x.id === taskId)
+    if (!t) throw new AgentError(`Görev bulunamadı: ${taskId}`, 'NOT_FOUND')
+    if (t.status !== 'pending' && !(t.status === 'unsupported' && t.routing?.blocked)) throw new AgentError('Bu görevin modeli değiştirilemez.', 'NOT_EDITABLE')
+    try {
+      await live.hooks.setTaskModel(t, model, confirmCloud)
+    } catch (err) {
+      throw new AgentError(err instanceof Error ? err.message : String(err), (err as { code?: string }).code ?? 'ROUTING_REJECTED')
+    }
+    live.save()
+    return this.orchestrationView(live.rec)
   }
 
   /** Sağlayıcı katmanındaki modeller (dinamik; ad sabitlenmez) */
@@ -1835,7 +1915,10 @@ export class AgentRuntime {
   private async orchestrate(run: Run, h: AgentHandle, task: string, owner: LockOwner): Promise<{ status: 'completed' | 'failed' | 'cancelled'; error: string | null; final: Message | null }> {
     const { repos, settings } = this.d
     const cfg = settings.get().orchestrator
+    const before = repos.sessions.get(run.sessionId)
     if (!cfg.centralModel) await this.autoRoute(run, task)
+    const after = repos.sessions.get(run.sessionId)
+    const autoSwitched = before.providerId !== after.providerId || before.modelId !== after.modelId
     const central = await this.resolveCentral(run.sessionId)
     if (central.kind === 'native') run.model = central.ref
     run.cloud = central.locality === 'cloud'
@@ -1852,10 +1935,56 @@ export class AgentRuntime {
       }
     }
     const metaBase = central.kind === 'native' ? { providerId: central.ref.providerId, modelId: central.ref.modelId } : { providerId: 'anthropic' }
+    // Aşama 10.5: akıllı model yönlendirici kancaları (merkezi model kararı + görev başına uzman model seçimi)
+    const routingState = { orchestrationId: null as string | null, autoCloud: autoCloudFor(central), analysis: null }
+    const hooks = createRoutingHooks(
+      {
+        router: this.router,
+        settings: () => settings.get(),
+        requestId: run.requestId,
+        sessionId: run.sessionId,
+        projectId: after.projectId,
+        central: { ref: central.ref, kind: central.kind, locality: central.locality },
+        systemCaps: () => capabilityStatus({ toolEnabled: (t) => this.toolEnabled(t), vision: central.info?.capabilities.vision ?? 'unknown' }),
+        estimateComplexity: (t) => estimateComplexity(t, matchCategories(t)),
+        emit: (type, data) => this.tracker.event(h.id, type as AgentEventType, data)
+      },
+      routingState
+    )
+    const historyTokens = repos.messages.list(run.sessionId).reduce((n, m) => n + estimateTextTokens(m.content), 0)
+    const mainRow = await hooks.recordCentral(task, historyTokens, cfg.centralModel ? 'pinned' : autoSwitched ? 'automatic' : 'manual', h.id).catch((err) => {
+      log.warn(`merkezi model kararı kaydedilemedi: ${err instanceof Error ? err.message : String(err)}`)
+      return null
+    })
+    let mainLinked = false
     const engine = new Orchestrator({
       messages: (sid) => repos.messages.list(sid),
       addAssistant: (sid, content, meta) => repos.messages.add(sid, 'assistant', content, { ...metaBase, ...meta }),
-      save: (rec) => repos.orchestrations.save(rec),
+      save: (rec) => {
+        repos.orchestrations.save(rec)
+        if (mainRow && !mainLinked) {
+          mainLinked = true
+          this.router.update(mainRow.id, { orchestrationId: rec.id })
+        }
+        if (!this.routingLive.has(rec.id) && !['completed', 'failed', 'cancelled', 'rejected'].includes(rec.status)) {
+          this.routingLive.set(rec.id, {
+            rec,
+            hooks,
+            save: () => {
+              repos.orchestrations.save(rec)
+              this.d.emitOrchestration?.({ type: 'update', orchestration: this.orchestrationView(rec) })
+            }
+          })
+        }
+      },
+      routeTasks: (id, tasks, analysis) => hooks.routeTasks(id, tasks, analysis),
+      routeFallback: (t, failed, error) => hooks.routeFallback(t, failed, error),
+      routeLink: (t, agentId) => hooks.routeLink(t, agentId),
+      routeFinalize: (rec) => {
+        hooks.routeFinalize(rec)
+        if (mainRow) hooks.finalizeCentral(mainRow.id, rec.id, rec.status)
+        this.routingLive.delete(rec.id)
+      },
       publish: (rec) => {
         try {
           this.d.emitOrchestration?.({ type: 'update', orchestration: this.orchestrationView(rec) })

@@ -365,4 +365,33 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX idx_orchestrations_session ON orchestrations(session_id, created_at);
   CREATE INDEX idx_orchestrations_request ON orchestrations(request_id);
   `
+  ,
+  // 12 — Akıllı model yönlendirici (Aşama 10.5): her dağıtımın yönlendirme kararı (adaylar, gerekçe, tahmin); gerçek kullanım
+  // usage_records'tan ajan kimliğiyle okunur (çift sayım yok)
+  `
+  CREATE TABLE routing_decisions (
+    id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    orchestration_id TEXT,
+    task_id TEXT,
+    agent_id TEXT,
+    profile TEXT NOT NULL,
+    category TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('automatic','pinned','manual')),
+    chosen_provider_id TEXT,
+    chosen_model_id TEXT,
+    decision TEXT NOT NULL,
+    fallbacks TEXT NOT NULL DEFAULT '[]',
+    estimated_cost_usd REAL,
+    estimated_input_tokens INTEGER NOT NULL,
+    estimated_output_tokens INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('planned','running','completed','failed','cancelled','skipped')),
+    created_at INTEGER NOT NULL,
+    finished_at INTEGER
+  );
+  CREATE INDEX idx_routing_session ON routing_decisions(session_id, created_at);
+  CREATE INDEX idx_routing_agent ON routing_decisions(agent_id);
+  CREATE INDEX idx_routing_orchestration ON routing_decisions(orchestration_id);
+  `
 ]

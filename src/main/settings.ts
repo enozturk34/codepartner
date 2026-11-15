@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { PROVIDER_ID_RE, type AppSettings } from '@shared/types'
-import { DEFAULT_ROUTING_WEIGHTS } from '@shared/routing-types'
+import { PROVIDER_ID_RE, type AppSettings, type ModelRef } from '@shared/types'
+import { DEFAULT_ROUTING_WEIGHTS, type PinnableRole } from '@shared/routing-types'
 import type { DeepPartial } from '@shared/ipc'
 import type { KeyValueRepo } from './persistence/repositories'
 
@@ -207,6 +207,17 @@ export class SettingsService {
 
   update(patch: DeepPartial<AppSettings>): AppSettings {
     const next = settingsSchema.parse(deepMerge(this.cache, patch))
+    this.kv.set(KEY, next)
+    this.cache = next
+    return this.get()
+  }
+
+  /** Rol sabitlemesi (Aşama 10.5): model null → sabitleme kaldırılır */
+  setRoutingPin(role: PinnableRole, model: ModelRef | null): AppSettings {
+    const pins = { ...this.cache.routing.pins }
+    if (model) pins[role] = model
+    else delete pins[role]
+    const next = settingsSchema.parse({ ...this.cache, routing: { ...this.cache.routing, pins } })
     this.kv.set(KEY, next)
     this.cache = next
     return this.get()

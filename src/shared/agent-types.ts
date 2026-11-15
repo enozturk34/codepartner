@@ -1,6 +1,7 @@
 // Ajan Yönetim Merkezi, kullanım (token) ve maliyet tipleri — Aşama 9.0+.
 // Bu dosya Node veya DOM API'si içermez.
 import type { SubagentRole, ToolCallView, ToolStatus } from './types'
+import type { AgentRoutingInfo } from './routing-types'
 
 /** Ajan durumları — yalnızca gerçek çalışma zamanı olaylarından türetilir (sahte ilerleme yüzdesi yok) */
 export type AgentStatus =
@@ -152,6 +153,8 @@ export interface AgentView {
   usage: TokenTotals
   /** Kendisi + tüm alt ajanları (her kullanım kaydı tek bir ajana aittir; çift sayım yok) */
   subtreeUsage: TokenTotals
+  /** Model yönlendirme özeti (Aşama 10.5): kategori, seçim kaynağı, gerekçe, tahmin */
+  routing?: AgentRoutingInfo | null
 }
 
 export interface AgentEventRecord {

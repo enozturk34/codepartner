@@ -75,6 +75,7 @@ if (!app.requestSingleInstanceLock()) {
     // Önceki çalıştırmada yarıda kalan ajanlar kaybolmasın: "iptal" olarak işaretlenir
     repos.agents.markInterrupted()
     repos.orchestrations.markInterrupted()
+    repos.routing.markInterrupted()
     const settings = new SettingsService(repos.kv)
     // Sağlayıcı API anahtarları: Windows DPAPI (safeStorage) ile şifrelenir
     const secrets = new SecretStore(db, safeStorage)

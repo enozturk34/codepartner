@@ -440,6 +440,16 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('orchestrator:decide', S['orchestrator:decide'], ({ id, decision }) => ({ ok: agent.decidePlan(id, decision) }))
   router.handle('orchestrator:centralModels', S['orchestrator:centralModels'], () => agent.centralModels())
   router.handle('orchestrator:capabilities', S['orchestrator:capabilities'], () => agent.capabilities())
+  // ---------- Akıllı model yönlendirici (Aşama 10.5) ----------
+  router.handle('routing:registry', S['routing:registry'], ({ refresh }) => agent.routingRegistry(!!refresh))
+  router.handle('routing:decisions', S['routing:decisions'], (f) => agent.routingDecisions(f))
+  router.handle('routing:preview', S['routing:preview'], ({ sessionId, task }) => agent.routingPreview(sessionId, task))
+  router.handle('routing:setTaskModel', S['routing:setTaskModel'], ({ id, taskId, model, confirmCloud }) => agent.setTaskModel(id, taskId, model, confirmCloud))
+  router.handle('routing:setPin', S['routing:setPin'], ({ role, model }) => {
+    const next = settings.setRoutingPin(role, model)
+    agent.router.invalidate()
+    return next
+  })
 
   // ---------- Model Performansı (Aşama 9.1) ----------
   const bench = new BenchmarkRunner(repos, agent, providers, catalog)

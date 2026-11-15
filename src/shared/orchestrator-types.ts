@@ -1,6 +1,35 @@
 // Merkezi AI Orchestrator tipleri (Aşama 10.4). Bu dosya Node veya DOM API'si içermez.
 import type { ModelRef, SubagentRole } from './types'
 import type { TokenTotals } from './agent-types'
+import type { FallbackEvent, ModelCapKey, RoleProfileId, RoutingCategory, RoutingGroup, SelectionSource } from './routing-types'
+
+/** Görevin yönlendirme özeti (Aşama 10.5); tam karar `routing_decisions` tablosundadır */
+export interface PlanTaskRouting {
+  decisionId: string
+  profile: RoleProfileId
+  category: RoutingCategory
+  group: RoutingGroup
+  source: SelectionSource
+  model: ModelRef | null
+  modelLabel: string | null
+  provider: string | null
+  locality: 'local' | 'cloud' | null
+  engineLabel: string | null
+  rationale: string[]
+  estimatedCostUsd: number | null
+  estimatedTokens: { input: number; output: number }
+  requiredCaps: ModelCapKey[]
+  alternatives: Array<{ ref: ModelRef; label: string; provider: string; locality: 'local' | 'cloud'; estimatedCostUsd: number | null; score: number; excluded: string | null; needsConsent: string | null }>
+  candidateNote: string | null
+  budgetNote: string | null
+  qualityGap: string | null
+  requiresApproval: boolean
+  approvalReason: string | null
+  options: string[]
+  fallbacks: FallbackEvent[]
+  /** Görev yönlendirme nedeniyle çalıştırılamıyorsa (model yok/erişilemez/bütçe); yetenek eksikliğinden ayrı */
+  blocked: boolean
+}
 
 /** Şartnamedeki 17 görev kategorisi */
 export type OrchestratorCategory =
@@ -139,6 +168,8 @@ export interface PlanTask {
   error: string | null
   startedAt: number | null
   finishedAt: number | null
+  /** Akıllı yönlendirici kararı (Aşama 10.5); yönlendirici kapalıysa veya eski kayıtta yok */
+  routing?: PlanTaskRouting | null
 }
 
 export type OrchestrationStatus = 'analyzing' | 'planning' | 'awaiting_approval' | 'running' | 'synthesizing' | 'completed' | 'failed' | 'cancelled' | 'rejected'
@@ -163,6 +194,8 @@ export interface OrchestrationView {
   estimatedCostUsd: number | null
   createdAt: number
   finishedAt: number | null
+  /** Merkezi modelin yönlendirme kararı (Aşama 10.5) */
+  centralRouting?: PlanTaskRouting | null
   /** Gerçek kullanım (usage_records'tan; her kayıt tek ajana ait → çift sayım yok) */
   usage: { central: TokenTotals; subagents: TokenTotals; total: TokenTotals; byTask: Record<string, TokenTotals> }
 }

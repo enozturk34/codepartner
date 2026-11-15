@@ -254,6 +254,11 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'orchestrator:decide': z.object({ id, decision: z.enum(['approve', 'reject']) }),
   'orchestrator:centralModels': none,
   'orchestrator:capabilities': none,
+  'routing:registry': z.object({ refresh: z.boolean().optional() }),
+  'routing:decisions': z.object({ sessionId: id.optional(), orchestrationId: id.optional(), limit: z.number().int().min(1).max(500).optional() }),
+  'routing:preview': z.object({ sessionId: id, task: z.string().min(1).max(20_000) }),
+  'routing:setTaskModel': z.object({ id, taskId: z.string().min(1).max(20), model: modelRefSchema, confirmCloud: z.boolean() }),
+  'routing:setPin': z.object({ role: z.enum(['senior_coder', 'routine_coder', 'researcher', 'creative_director', 'tester']), model: modelRefSchema.nullable() }),
   'performance:report': z.object({
     filters: z
       .object({

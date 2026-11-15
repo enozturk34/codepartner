@@ -14,6 +14,24 @@ import {
 } from '@shared/types'
 import type { Repos } from '../persistence/repositories'
 import type { AgentRecord } from '../persistence/agent-repos'
+import type { RoutingRow } from '../persistence/routing-repo'
+import { groupOf, type AgentRoutingInfo } from '@shared/routing-types'
+
+/** Ajan Yönetim Merkezi için yönlendirme özeti */
+export function routingInfo(r: RoutingRow): AgentRoutingInfo {
+  return {
+    decisionId: r.id,
+    profile: r.profile,
+    category: r.category,
+    group: groupOf(r.category),
+    source: r.source,
+    rationale: r.decision?.rationale ?? [],
+    estimatedCostUsd: r.estimatedCostUsd,
+    estimatedInputTokens: r.estimatedInputTokens,
+    estimatedOutputTokens: r.estimatedOutputTokens,
+    fallbacks: r.fallbacks
+  }
+}
 
 export type NewAgent = Omit<AgentRecord, 'id' | 'steps' | 'toolCalls' | 'filesRead' | 'filesChanged' | 'lastAction' | 'currentAction' | 'error' | 'startedAt' | 'finishedAt' | 'createdAt' | 'status'> & {
   status?: AgentStatus
@@ -26,6 +44,7 @@ export function buildAgentViews(repos: Repos, records: AgentRecord[], plans: (se
   const byId = new Map(all.map((a) => [a.id, a]))
   for (const r of records) byId.set(r.id, r)
   const totals = repos.usage.totalsByAgent([...byId.keys()])
+  const routing = repos.routing.byAgents(records.map((r) => r.id))
   const kids = new Map<string, string[]>()
   for (const a of byId.values()) {
     if (!a.parentAgentId) continue
@@ -51,7 +70,8 @@ export function buildAgentViews(repos: Repos, records: AgentRecord[], plans: (se
       const steps = plans(r.rootSessionId)
       nextAction = steps.find((s) => s.status === 'pending')?.title ?? null
     }
-    return { ...r, nextAction, usage: totals.get(r.id) ?? { ...EMPTY_TOTALS }, subtreeUsage: subtree(r.id) }
+    const rt = routing.get(r.id)
+    return { ...r, nextAction, usage: totals.get(r.id) ?? { ...EMPTY_TOTALS }, subtreeUsage: subtree(r.id), routing: rt ? routingInfo(rt) : null }
   })
 }
 
