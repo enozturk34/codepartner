@@ -22,6 +22,8 @@ import type {
 } from '@shared/types'
 import { transaction, type Db } from './db'
 import { AgentEventRepo, AgentRepo, BudgetRepo, PricingRepo, UsageRepo } from './agent-repos'
+import { ContextCache } from '../agent/context-cache'
+import { ResponseCache } from '../agent/response-cache'
 
 type Row = Record<string, unknown>
 
@@ -739,6 +741,8 @@ export interface Repos {
   usage: UsageRepo
   pricing: PricingRepo
   budgets: BudgetRepo
+  contextCache: ContextCache
+  responseCache: ResponseCache
   history(limit: number): PermissionHistoryItem[]
 }
 
@@ -760,6 +764,8 @@ export function createRepos(db: Db): Repos {
     usage: new UsageRepo(db),
     pricing: new PricingRepo(db),
     budgets: new BudgetRepo(db),
+    contextCache: new ContextCache(db),
+    responseCache: new ResponseCache(db),
     history: (limit) => permissionHistory(db, limit)
   }
 }

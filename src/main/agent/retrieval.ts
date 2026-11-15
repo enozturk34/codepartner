@@ -1,7 +1,8 @@
 // Akıllı bağlam seçimi: tüm projeyi modele göndermek yerine kullanıcının isteğiyle ilgili olabilecek
 // dosyaları (yalnızca yolları ve kısa gerekçeyi) belirler. Model içerikleri gerekirse read_file ile okur.
-import { readFile, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import type { ProjectFiles } from '../tools/project-files'
+import { directTerms, termMatches, type TermSource } from './context-cache'
 
 const STOP = new Set(
   'bir ve ile için bu şu o da de ki mi mu mı mü gibi daha çok en ne nasıl neden ama veya ya the and for with this that from into have has are was were will would should could make add fix use file dosya kod yap ekle düzelt güncelle oluştur'.split(
@@ -27,7 +28,12 @@ export function keywords(text: string): string[] {
 }
 
 /** Dosya adı eşleşmeleri ağırlıklı, içerik eşleşmeleri ikincil; süre ve boyut bütçeli tarama */
-export async function findRelevantFiles(files: ProjectFiles, query: string, opts: { limit?: number; timeMs?: number; maxFiles?: number } = {}): Promise<RelevantFile[]> {
+export async function findRelevantFiles(
+  files: ProjectFiles,
+  query: string,
+  opts: { limit?: number; timeMs?: number; maxFiles?: number; cache?: TermSource; projectId?: string } = {}
+): Promise<RelevantFile[]> {
+  const source = opts.cache && opts.projectId ? opts.cache : directTerms
   const words = keywords(query)
   if (!words.length) return []
   const limit = opts.limit ?? 8
@@ -50,14 +56,10 @@ export async function findRelevantFiles(files: ProjectFiles, query: string, opts
     try {
       const s = await stat(e.abs)
       if (s.size > 200_000) continue
-      const text = (await readFile(e.abs, 'utf8')).toLowerCase()
+      // Yerel bağlam önbelleği (9.4): değişmemiş dosya yeniden okunmaz/dizinlenmez
+      const terms = await source.terms(opts.projectId ?? '', e.rel, e.abs, s.size, s.mtimeMs)
       for (const w of words) {
-        let n = 0
-        let i = text.indexOf(w)
-        while (i >= 0 && n < 20) {
-          n++
-          i = text.indexOf(w, i + w.length)
-        }
+        const n = termMatches(terms, w)
         if (n) bump(e.rel, Math.min(n, 10) * 0.5, `içerik: ${w}×${n}`)
       }
     } catch {

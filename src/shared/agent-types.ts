@@ -409,3 +409,4 @@ export interface CacheAnalytics {
   byStrategy: Array<{ strategy: string; ttl: string | null; calls: number; promptTokens: number; cachedRead: number; cacheWrite: number }>
   byModel: Array<{ providerId: string; modelId: string; promptTokens: number; cachedRead: number; cacheWrite: number; hitRate: number | null; savingsUsd: number | null }>
 }
+

@@ -306,6 +306,8 @@ export interface ClaudeAgentSettings {
 /** Prompt önbelleği (Aşama 9.3) */
 export interface CachingSettings {
   mode: 'automatic' | 'aggressive' | 'disabled'
+  /** Yanıt önbelleği (9.4): yalnızca sıcaklık 0 ve salt okunur bağlamlar (araştırma/inceleme, araçsız sohbet) */
+  responseCache: boolean
 }
 
 export interface AppSettings {

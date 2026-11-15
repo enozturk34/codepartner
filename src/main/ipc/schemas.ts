@@ -28,7 +28,7 @@ const partialSettings = z
     ui: z.object({ fontSize: z.number() }).partial(),
     // Arka uç seçimi ve veri paylaşımı onayı yalnızca 'claudeAgent:setBackends' ile değişir
     claudeAgent: claudeAgentSchema.pick({ model: true, maxTurns: true }).partial(),
-    caching: z.object({ mode: z.enum(['automatic', 'aggressive', 'disabled']) }).partial(),
+    caching: z.object({ mode: z.enum(['automatic', 'aggressive', 'disabled']), responseCache: z.boolean() }).partial(),
     agent: agentSettingsSchema.partial(),
     // Ana anahtar (enabled) yalnızca 'computer:setEnabled' ile, açık onayla değiştirilir
     computerUse: computerUseSchema.omit({ enabled: true }).partial(),
@@ -243,7 +243,9 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'claudeAgent:clearKey': none,
   'claudeAgent:setBackends': z.object({ backends: claudeAgentSchema.shape.backends, ack: z.boolean().optional() }).strict(),
   'claudeAgent:openLogin': none,
-  'cache:analytics': z.object({ filters: usageFilters })
+  'cache:analytics': z.object({ filters: usageFilters }),
+  'localCache:stats': none,
+  'localCache:clear': z.object({ which: z.enum(['context', 'response']) })
 }
 
 export const sendSchemas: { [C in SendChannel]: ZodType<SendMap[C]> } = {

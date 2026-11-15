@@ -217,6 +217,15 @@ export interface InvokeMap {
 
   // ---------- Prompt önbelleği (Aşama 9.3) ----------
   'cache:analytics': { in: { filters: UsageFilters }; out: CacheAnalytics }
+  // ---------- Yerel bağlam ve yanıt önbelleği (Aşama 9.4) ----------
+  'localCache:stats': {
+    in: void
+    out: {
+      context: { entries: number; hits: number; revalidated: number; misses: number; invalidated: number }
+      response: { entries: number; hits: number; savedInputTokens: number; savedOutputTokens: number; savedCostUsd: number }
+    }
+  }
+  'localCache:clear': { in: { which: 'context' | 'response' }; out: void }
 }
 
 /** renderer → main, tek yönlü (yüksek frekanslı) mesajlar */
@@ -332,7 +341,9 @@ export const INVOKE_CHANNELS = [
   'claudeAgent:clearKey',
   'claudeAgent:setBackends',
   'claudeAgent:openLogin',
-  'cache:analytics'
+  'cache:analytics',
+  'localCache:stats',
+  'localCache:clear'
 ] as const satisfies readonly InvokeChannel[]
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]

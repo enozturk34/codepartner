@@ -6,7 +6,8 @@ import { toast } from '../../stores/toast'
 import { useApp } from '../../stores/app'
 import { formatCost } from '../../stores/models'
 import { formatTokens } from '../../lib/utils'
-import { Input } from '../ui/primitives'
+import { Input, Switch } from '../ui/primitives'
+import { Button } from '../ui/button'
 import { Card, Row, Segmented, Title } from './parts'
 
 /** Anthropic çarpanlarıyla TTL karşılaştırması (main/prompt-cache.ts ttlComparison ile aynı formül) */
@@ -20,6 +21,13 @@ function ttlCompare(price: number, prefix: number, requests: number, gaps5: numb
 
 export function CachingSection() {
   const mode = useApp((s) => s.settings?.caching.mode ?? 'automatic')
+  const responseCache = useApp((s) => s.settings?.caching.responseCache ?? false)
+  const temperature = useApp((s) => s.settings?.agent.temperature ?? 0.2)
+  const [local, setLocal] = useState<{
+    context: { entries: number; hits: number; revalidated: number; misses: number; invalidated: number }
+    response: { entries: number; hits: number; savedInputTokens: number; savedOutputTokens: number; savedCostUsd: number }
+  } | null>(null)
+  const loadLocal = (): void => void call('localCache:stats').then(setLocal).catch(() => {})
   const update = useApp((s) => s.updateSettings)
   const [a, setA] = useState<CacheAnalytics | null>(null)
   const [price, setPrice] = useState('3')
@@ -28,6 +36,7 @@ export function CachingSection() {
   const [gaps5, setGaps5] = useState('2')
   useEffect(() => {
     void call('cache:analytics', { filters: {} }).then(setA).catch((e) => toast.error(errorMessage(e)))
+    loadLocal()
   }, [])
   const cmp = useMemo(() => ttlCompare(Number(price) / 1_000_000, Number(prefix), Math.max(1, Number(requests)), Number(gaps5), 0), [price, prefix, requests, gaps5])
   return (
@@ -95,6 +104,44 @@ export function CachingSection() {
           )}
         </div>
       )}
+      <h3 className="mb-2 mt-6 text-[13px] font-semibold">Yerel önbellekler (prompt önbelleğinden ayrı)</h3>
+      <Card>
+        <Row
+          label="Yanıt önbelleği"
+          desc={
+            <>
+              Yalnızca güvenli, deterministik, salt okunur çağrılar: sıcaklık 0 iken araştırma/inceleme alt ajanları ve araçsız sohbet. Dosya değiştiren, terminal, tarayıcı veya bilgisayar
+              kontrolü kullanabilen ajanların çağrıları asla yeniden kullanılmaz. Model, sağlayıcı, istem, araçlar veya proje durumu (Git HEAD + çalışma ağacı) farklıysa eşleşmez.
+              {temperature !== 0 && <span className="text-warning"> Şu an sıcaklık {temperature}: önbellek devreye girmez (Agent ayarlarından 0 yapın).</span>}
+            </>
+          }
+        >
+          <Switch checked={responseCache} onCheckedChange={(v) => void update({ caching: { responseCache: v } })} />
+        </Row>
+        <Row
+          label="Yanıt önbelleği istatistiği"
+          desc={local ? `${local.response.entries} kayıt · ${local.response.hits} isabet · kaçınılan ${formatTokens(local.response.savedInputTokens + local.response.savedOutputTokens)} token / ${formatCost(local.response.savedCostUsd)}` : '—'}
+        >
+          <Button size="sm" variant="ghost" onClick={() => void call('localCache:clear', { which: 'response' }).then(loadLocal)}>
+            Temizle
+          </Button>
+        </Row>
+        <Row
+          label="Yerel bağlam önbelleği"
+          desc={
+            <span data-testid="context-cache-stats">
+              {local
+                ? `${local.context.entries} dosya dizini · bu oturumda ${local.context.hits} isabet, ${local.context.revalidated} içerik aynı (yeniden dizinlenmedi), ${local.context.misses} yeni, ${local.context.invalidated} geçersiz kılındı`
+                : '—'}
+              . Dosya boyutu/mtime değişmediyse yeniden okunmaz; içerik (SHA-256) değişince geçersiz kılınır.
+            </span>
+          }
+        >
+          <Button size="sm" variant="ghost" onClick={() => void call('localCache:clear', { which: 'context' }).then(loadLocal)}>
+            Temizle
+          </Button>
+        </Row>
+      </Card>
       <h3 className="mb-2 mt-6 text-[13px] font-semibold">TTL maliyet karşılaştırması (örnek hesap)</h3>
       <div className="rounded-lg border border-border bg-panel p-3 text-[12px]">
         <div className="flex flex-wrap gap-2">

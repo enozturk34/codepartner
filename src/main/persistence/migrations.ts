@@ -245,5 +245,31 @@ export const MIGRATIONS: readonly string[] = [
   /* 7 — Aşama 9.3: kullanım kaydında uygulanan prompt önbelleği stratejisi ve TTL */ `
   ALTER TABLE usage_records ADD COLUMN cache_strategy TEXT;
   ALTER TABLE usage_records ADD COLUMN cache_ttl TEXT;
+  `,
+  /* 8 — Aşama 9.4: yerel bağlam önbelleği (dosya terim dizini) ve güvenli yanıt önbelleği */ `
+  CREATE TABLE file_context_cache (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mtime_ms INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    terms TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (project_id, path)
+  );
+  CREATE TABLE response_cache (
+    key TEXT PRIMARY KEY,
+    provider_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    snapshot TEXT NOT NULL,
+    events TEXT NOT NULL,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cost_usd REAL,
+    created_at INTEGER NOT NULL,
+    hits INTEGER NOT NULL DEFAULT 0,
+    last_hit_at INTEGER
+  );
   `
 ]

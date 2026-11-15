@@ -433,6 +433,11 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
 
   // ---------- Prompt önbelleği (Aşama 9.3) ----------
   router.handle('cache:analytics', S['cache:analytics'], ({ filters }) => cacheAnalytics(repos, filters))
+  router.handle('localCache:stats', S['localCache:stats'], () => ({
+    context: { entries: repos.contextCache.entries(), ...repos.contextCache.stats },
+    response: repos.responseCache.stats()
+  }))
+  router.handle('localCache:clear', S['localCache:clear'], ({ which }) => (which === 'context' ? repos.contextCache.clear() : repos.responseCache.clear()))
 
   // ---------- Claude Agent (Aşama 9.2) ----------
   router.handle('claudeAgent:status', S['claudeAgent:status'], async ({ refresh }) => ({

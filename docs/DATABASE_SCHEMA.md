@@ -176,3 +176,13 @@ CREATE TABLE cost_budgets (id TEXT PRIMARY KEY,
 ALTER TABLE usage_records ADD COLUMN cache_strategy TEXT;  -- none|implicit|anthropic|explicit-block|claude-agent
 ALTER TABLE usage_records ADD COLUMN cache_ttl TEXT;       -- 5m|1h|NULL
 ```
+
+## Migration 8 (Aşama 9.4 — yerel bağlam ve yanıt önbelleği)
+```sql
+CREATE TABLE file_context_cache (project_id TEXT REFERENCES projects(id) ON DELETE CASCADE, path TEXT,
+  size INTEGER, mtime_ms INTEGER, sha256 TEXT, terms TEXT /* JSON terim→sıklık */, updated_at INTEGER,
+  PRIMARY KEY (project_id, path));
+CREATE TABLE response_cache (key TEXT PRIMARY KEY /* sha256 */, provider_id TEXT, model_id TEXT,
+  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE, snapshot TEXT, events TEXT /* usage hariç */,
+  input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL, created_at INTEGER, hits INTEGER, last_hit_at INTEGER);
+```

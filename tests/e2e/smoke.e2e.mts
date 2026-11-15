@@ -531,6 +531,9 @@ try {
     await page.getByRole('button', { name: 'Önbellek', exact: true }).click()
     await page.getByTestId('cache-analytics').waitFor()
     await page.getByTestId('ttl-compare').waitFor()
+    // 9.4: yerel bağlam önbelleği önceki görevlerde dolduruldu
+    await page.waitForFunction(() => /\d+ dosya dizini/.test(document.querySelector('[data-testid="context-cache-stats"]')?.textContent ?? ''))
+    assert.doesNotMatch(await page.getByTestId('context-cache-stats').innerText(), /^0 dosya dizini/)
     await page.getByTestId('cache-mode').getByRole('button', { name: 'Agresif' }).click()
     await page.waitForFunction(async () => {
       const r = await window.codepartner.invoke('settings:get')

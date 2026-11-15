@@ -114,6 +114,11 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - Migration 7: `usage_records.cache_strategy`, `cache_ttl`. Analitik: giriş / önbellek okuma / yazma / önbelleksiz token, normal/yazma/okuma maliyeti, tasarruf (karşı olgusal − gerçekleşen, yazma primi düşülür), isabet oranı, strateji/TTL dağılımı. Önbellek fiyatı katalogda yoksa yalnızca Anthropic çarpanlarıyla tahmini; fiyat yoksa bilinmiyor. TTL maliyet karşılaştırma hesaplayıcısı.
 - Testler: `tests/prompt-cache.test.ts` (8, gerçek HTTP gövdesi doğrulaması dahil), E2E'ye önbellek adımı (27 adım).
 
+## Aşama 9.4'te yapılanlar (Yerel bağlam önbelleği + yanıt önbelleği)
+- **Bağlam önbelleği (migration 8, `file_context_cache`):** ilgili dosya seçimi dosyaların terim dizinini kullanır. Boyut ve mtime değişmediyse dosya okunmaz; mtime değişip SHA-256 aynıysa yeniden dizinlenmez; içerik değişince kayıt geçersiz kılınır. Silinen dosya kayıtları temizlenebilir. Yalnızca yereldir.
+- **Yanıt önbelleği (`response_cache`, varsayılan kapalı):** yalnızca güvenli, deterministik, salt okunur çağrılar — sıcaklık 0 iken araştırma/inceleme alt ajanları ve araçsız sohbet. Ana ajan, kod ve test ajanları (dosya/terminal/tarayıcı/bilgisayar araçları) ve Claude Agent asla. Anahtar: sağlayıcı + model + mesajlar (araç kimlikleri normalleştirilmiş) + araç tanımları + sıcaklık + proje anlık görüntüsü (Git HEAD + `git status --porcelain` + değişen dosyaların boyut/mtime'ı; Git yoksa dosya özeti). Yeniden oynatılan araç çağrıları yeni kimlik alır ve araçlar yine gerçekten çalışır. İsabetler `usage_source='cache'`, maliyet $0, token NULL olarak kaydedilir; prompt önbelleği analitiğine girmez, ayrı istatistik (kaçınılan token/maliyet) tutulur. En fazla 500 kayıt, 7 gün.
+- Testler: `tests/local-cache.test.ts` (7), E2E önbellek adımında bağlam önbelleği istatistiği.
+
 ## Bilinen sınırlamalar / sonraki adımlar
 - **Uygulama içinden model indirme/silme (Aşama 2) yapılmadı:** modeller Ollama/LM Studio'nun kendi arayüzünden indirilir.
 - **Installer imzasız**, otomatik güncelleme yok.

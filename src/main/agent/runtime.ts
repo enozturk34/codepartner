@@ -14,6 +14,7 @@ import type {
   BudgetEvent,
   ModelInfo,
   TaskCategory,
+  UsageRecordView,
   AgentRunState,
   ApprovalDecision,
   ChatStreamEvent,
@@ -45,6 +46,7 @@ import { FileLockManager, type LockOwner } from './locks'
 import { PARALLEL_SAFE, ROLE_LABEL, ROLE_TOOLS, subagentPrompt } from './subagents'
 import { buildAgentPrompt, CHAT_ONLY_PROMPT, contextForRequest, memorySection } from './prompt'
 import { planCache, type CachePlan } from '../providers/prompt-cache'
+import { freshReplay, projectSnapshot, responseCacheEligible, responseCacheKey } from './response-cache'
 import { buildTextProtocolPrompt, parseTextToolCalls } from './text-protocol'
 import { MODE_LABEL } from '../permissions/permission-engine'
 import { createCheckpoint } from '../changes/checkpoints'
@@ -624,7 +626,7 @@ export class AgentRuntime {
     return 'ok'
   }
 
-  private recordUsage(h: AgentHandle | null, c: Omit<LlmCallRecord, 'agentId' | 'parentAgentId'>): void {
+  private recordUsage(h: AgentHandle | null, c: Omit<LlmCallRecord, 'agentId' | 'parentAgentId'>): UsageRecordView | null {
     try {
       const rec = this.usage.record({ ...c, agentId: h?.id ?? null, parentAgentId: h?.parentId ?? null })
       if (h) {
@@ -638,8 +640,10 @@ export class AgentRuntime {
           usageSource: rec.usageSource
         })
       }
+      return rec
     } catch (err) {
       log.warn(`kullanım kaydı yazılamadı: ${err instanceof Error ? err.message : String(err)}`)
+      return null
     }
   }
 
@@ -760,7 +764,7 @@ export class AgentRuntime {
             ? 'native'
             : 'text'
     // Akıllı bağlam: istekle ilgili dosyalar ve proje hafızası (tüm proje gönderilmez)
-    const relevant = protocol !== 'none' && scope.task ? await findRelevantFiles(files, scope.task).catch(() => []) : []
+    const relevant = protocol !== 'none' && scope.task ? await findRelevantFiles(files, scope.task, { cache: repos.contextCache, projectId: project.id }).catch(() => []) : []
     const memory = repos.memory.list(project.id, ['fact', 'instruction'])
     const systemFor = async (): Promise<string> => {
       if (protocol === 'none') return CHAT_ONLY_PROMPT
@@ -878,11 +882,26 @@ export class AgentRuntime {
         requestedAt,
         model
       }
+      // Yanıt önbelleği (9.4): yalnızca güvenli, deterministik, salt okunur bağlamlarda
+      const rcOn = responseCacheEligible({ enabled: settings.get().caching.responseCache, temperature: agent.temperature, role: scope.role, protocol, backend: 'native' })
+      let rcKey: string | null = null
+      let rcSnapshot = ''
+      let rcHit: ReturnType<Repos['responseCache']['get']> = null
+      const captured: ProviderChatEvent[] = []
       try {
+        if (rcOn) {
+          rcSnapshot = await projectSnapshot(files)
+          rcKey = responseCacheKey({ providerId, modelId, messages: history.messages, tools: protocol === 'native' ? specs : undefined, temperature: agent.temperature, snapshot: rcSnapshot })
+          rcHit = repos.responseCache.get(rcKey)
+        }
         // Anahtar her istekte yeniden çözülür (kullanıcı görev sırasında değiştirmiş olabilir)
-        const auth = provider.authHeaders()
-        const { Authorization: _auth, ...extraHeaders } = auth
-        for await (const ev of this.stream({
+        const auth = rcHit ? {} : provider.authHeaders()
+        const { Authorization: _auth, ...extraHeaders } = auth as Record<string, string>
+        const source: AsyncIterable<ProviderChatEvent> = rcHit
+          ? (async function* (evs: ProviderChatEvent[]) {
+              for (const e of evs) yield e
+            })(freshReplay(rcHit.events))
+          : this.stream({
           baseUrl: provider.chatBaseUrl,
           model: modelId,
           messages: history.messages,
@@ -894,7 +913,9 @@ export class AgentRuntime {
           stream: provider.streaming(modelId),
           extraBody: provider.extraBody,
           cache: cachePlan.kind === 'none' && !cachePlan.sessionId ? undefined : { topLevel: cachePlan.topLevel, systemBreakpoint: cachePlan.systemBreakpoint, sessionId: cachePlan.sessionId }
-        })) {
+        })
+        for await (const ev of source) {
+          captured.push(ev)
           if (ev.type === 'text') {
             text += ev.delta
             if (main) {
@@ -916,7 +937,14 @@ export class AgentRuntime {
             finishReason = ev.finishReason
           }
         }
-        this.recordUsage(h, { ...usageBase, respondedAt: Date.now(), status: signal.aborted ? 'cancelled' : 'ok', finishReason, usage })
+        if (rcHit) {
+          this.recordUsage(h, { ...usageBase, cacheStrategy: 'response-cache', cacheTtl: null, respondedAt: Date.now(), status: 'ok', finishReason, usage: null, fromResponseCache: true })
+        } else {
+          const rec = this.recordUsage(h, { ...usageBase, respondedAt: Date.now(), status: signal.aborted ? 'cancelled' : 'ok', finishReason, usage })
+          if (rcKey && !signal.aborted && finishReason !== 'cancelled' && finishReason !== 'error') {
+            repos.responseCache.put({ key: rcKey, providerId, modelId, projectId: project.id, snapshot: rcSnapshot, events: captured, inputTokens: usage?.promptTokens ?? null, outputTokens: usage?.completionTokens ?? null, costUsd: rec?.costUsd ?? null })
+          }
+        }
       } catch (err) {
         this.recordUsage(h, { ...usageBase, respondedAt: Date.now(), status: signal.aborted ? 'cancelled' : 'error', finishReason: null, usage })
         const msg = err instanceof Error ? err.message : String(err)
