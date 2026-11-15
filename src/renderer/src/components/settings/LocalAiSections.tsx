@@ -8,6 +8,7 @@ import { cn, formatBytes } from '../../lib/utils'
 import { toast } from '../../stores/toast'
 import { useApp } from '../../stores/app'
 import { useModels } from '../../stores/models'
+import { useSpeech } from '../../stores/speech'
 import { Button } from '../ui/button'
 import { Badge, Input, Switch } from '../ui/primitives'
 import { Card, Row, Segmented, Title } from './parts'
@@ -235,6 +236,7 @@ export function VoiceSection() {
         if (ev.ok) toast.success('Türkçe ses ortamı kuruldu')
         else toast.error(ev.error ?? 'Kurulum başarısız')
         load(true)
+        void useSpeech.getState().refreshStatus()
       }
     })
     return () => {
@@ -282,6 +284,11 @@ export function VoiceSection() {
         {st?.error && <div className="border-b border-border py-2 text-[12px] text-danger">{st.error}</div>}
         <Row label="Ajan seslendirebilsin" desc="Açıkken ajan text_to_speech aracıyla proje içinde yeni .wav dosyaları oluşturabilir (yazma izni kuralları geçerlidir).">
           <Switch checked={v.enabled} disabled={!st?.installed} onCheckedChange={(enabled) => void update({ voice: { enabled } })} />
+        </Row>
+        <Row label="Yanıtları otomatik sesli oku" desc="Açıkken açık sohbetteki tamamlanan asistan yanıtları otomatik okunur. Her yanıtın altındaki 'Sesli oku' düğmesi her zaman kullanılabilir.">
+          <div data-testid="voice-auto-read" data-checked={v.autoRead}>
+            <Switch checked={v.autoRead} disabled={!st?.installed} onCheckedChange={(autoRead) => void update({ voice: { autoRead } })} />
+          </div>
         </Row>
         <Row label="Motor" desc={v.engine === 'ema' ? 'EMA Lightning: tek nötr ses, çok hızlı (Apache-2.0).' : 'Ahenk Cep: duygu stilleri (CC BY 4.0, atıf gerekir).'}>
           <Segmented value={v.engine} options={[{ value: 'ema', label: 'EMA Lightning' }, { value: 'ahenk-cep', label: 'Ahenk Cep' }]} onChange={(engine) => void update({ voice: { engine } })} />

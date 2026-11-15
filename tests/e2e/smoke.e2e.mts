@@ -3,7 +3,7 @@
 // Kapsam: kabul testleri 1 (açılış + proje seçimi), 12 (uzun terminal sürecini durdurma),
 // 14 (yeniden başlatmada oturum koruma) ve sahte OpenAI uyumlu sunucuyla streaming sohbet.
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
@@ -32,16 +32,22 @@ async function step(name: string, fn: () => Promise<void>): Promise<void> {
   }
 }
 
-async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
+// Sesli okuma (10.1): kurulu Türkçe ses ortamı varsa ikinci açılışta gerçek modelle kullanılır
+const TTS_RUNTIME = process.env.CP_E2E_TTS_RUNTIME ?? path.join(process.env.APPDATA ?? '', 'CodePartner', 'runtimes', 'tts')
+const ttsAvailable = existsSync(path.join(TTS_RUNTIME, 'venv', 'Scripts', 'python.exe'))
+
+async function launch(opts: { tts?: boolean } = {}): Promise<{ app: ElectronApplication; page: Page }> {
   // --packaged veya CP_E2E_EXE verilirse paketlenmiş uygulama (release/win-unpacked/CodePartner.exe) test edilir
   const exe = process.env.CP_E2E_EXE ?? (process.argv.includes('--packaged') ? path.join(root, 'release/win-unpacked/CodePartner.exe') : undefined)
   const app = await electron.launch({
     ...(exe ? { executablePath: path.resolve(exe), args: [] } : { args: [path.join(root, 'out/main/index.js')] }),
     cwd: root,
-    env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '' }
+    env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '', ...(opts.tts ? { CODEPARTNER_TTS_RUNTIME: TTS_RUNTIME } : {}) }
   })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
+  // Test sırasında hiçbir ses kullanıcının hoparlörüne gitmez (medya olayları yine çalışır)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.setAudioMuted(true)))
   return { app, page }
 }
 
@@ -780,7 +786,7 @@ try {
   await firstApp.close()
 
   console.log('2. oturum (yeniden başlatma)')
-  const second = await launch()
+  const second = await launch({ tts: ttsAvailable })
   app = second.app
   page = second.page
 
@@ -798,6 +804,46 @@ try {
     // Araç kartları denetim kaydından geri kurulur
     await page.locator('[data-testid="tool-card"][data-status="done"]').nth(3).waitFor({ timeout: 10000 })
     await page.screenshot({ path: path.join(shots, '05-restart.png') })
+  })
+
+  await step(`Sohbette sesli oku (10.1): ${ttsAvailable ? 'gerçek yerel Türkçe ses, durdurma, otomatik okuma' : 'ses ortamı yok → düğme gizli'}`, async () => {
+    const msg = page.locator('.group').filter({ hasText: 'Merhaba, ben Gemma (sahte sunucu).' }).first()
+    await msg.hover()
+    if (!ttsAvailable) {
+      assert.equal(await msg.getByTestId('speak-message').count(), 0)
+      return
+    }
+    const muted = await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every((w) => w.webContents.isAudioMuted()))
+    assert.equal(muted, true, 'test sırasında ses kapalı olmalı')
+    await msg.getByTestId('speak-message').click()
+    await msg.getByTestId('speak-stop').waitFor({ timeout: 10000 })
+    // Gerçek TTS ile üretilen WAV çalınır ve biter; düğme geri döner
+    await page.waitForFunction(() => {
+      const a = document.querySelector('[data-testid="speech-audio"]') as HTMLAudioElement | null
+      return !!a && a.duration > 0.5
+    }, null, { timeout: 120000 })
+    await msg.getByTestId('speak-message').waitFor({ timeout: 60000 })
+    // Durdurma: okuma başlar başlamaz durdurulur
+    await msg.hover()
+    await msg.getByTestId('speak-message').click()
+    await msg.getByTestId('speak-stop').click()
+    await msg.getByTestId('speak-message').waitFor({ timeout: 5000 })
+    assert.equal(await page.evaluate(() => (document.querySelector('[data-testid="speech-audio"]') as HTMLAudioElement).paused), true)
+    // Otomatik okuma: ayardan açılır; yeni yanıt tamamlanınca kendiliğinden okunur
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'Ses (Türkçe)' }).click()
+    await page.getByText(/Kurulu · /).waitFor({ timeout: 10000 })
+    await page.getByTestId('voice-auto-read').locator('button, [role="switch"]').first().click()
+    await page.locator('[data-testid="voice-auto-read"][data-checked="true"]').waitFor()
+    await page.screenshot({ path: path.join(shots, '32-voice-installed.png') })
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
+    const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
+    await box.fill('Kısaca özetle.')
+    await box.press('Enter')
+    await page.getByTestId('speak-stop').waitFor({ timeout: 60000 })
+    await page.screenshot({ path: path.join(shots, '33-auto-read.png') })
+    await page.getByTestId('speak-stop').click()
+    await page.getByTestId('speak-stop').waitFor({ state: 'detached', timeout: 5000 })
   })
 
   await second.app.close()

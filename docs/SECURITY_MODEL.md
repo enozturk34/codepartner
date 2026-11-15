@@ -14,7 +14,7 @@
 ## 2. Electron sertleştirme (Aşama 1'de uygulandı)
 - `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`, `webSecurity: true`.
 - `will-navigate` ve `setWindowOpenHandler` ile uygulama dışı gezinme engelli; harici linkler yalnızca `https:` ise varsayılan tarayıcıda açılır.
-- CSP: `default-src 'self'; script-src 'self'; connect-src 'self'` (dev'de Vite HMR için `ws://localhost:*`).
+- CSP: `default-src 'self'; script-src 'self'; connect-src 'self'`; yalnızca uygulamanın ürettiği ses için `media-src 'self' blob:` (Aşama 10.1, sesli okuma) (dev'de Vite HMR için `ws://localhost:*`).
 - İzin istekleri (kamera, mikrofon vb.) `session.setPermissionRequestHandler` ile reddedilir.
 - IPC: kanal beyaz listesi + gönderen frame doğrulaması + Zod.
 

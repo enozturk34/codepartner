@@ -1,6 +1,6 @@
 // Aşama 10.1 IPC: yerel model yöneticisi (Ollama + VRAM) ve Türkçe ses.
 import path from 'node:path'
-import { mkdir, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, readFile, rm } from 'node:fs/promises'
 import type { IpcRouter } from './router'
 import { invokeSchemas as S } from './schemas'
 import type { SettingsService } from '../settings'
@@ -9,7 +9,7 @@ import { readGpus } from '../local-ai/gpu'
 import { AHENK_ATTRIBUTION, type TtsService } from '../voice/tts-service'
 import { installTtsRuntime } from '../voice/tts-install'
 import { createLogger } from '../logger'
-import type { LocalAiEvent, LocalAiStatus, VoiceStatus } from '@shared/types'
+import type { LocalAiEvent, LocalAiStatus, TtsEngine, TtsResult, TtsStyle, VoiceStatus } from '@shared/types'
 
 const log = createLogger('local-ai')
 
@@ -102,17 +102,20 @@ export function registerLocalAiIpc(router: IpcRouter, ctx: LocalAiContext): void
     return { started: true }
   })
 
-  router.handle('voice:preview', S['voice:preview'], async ({ text, engine, style, speed }) => {
+  /** Geçici WAV üretir, içeriğini döndürür ve dosyayı siler (önizleme ve sohbette sesli okuma) */
+  let seq = 0
+  const synth = async (text: string, o: { engine?: TtsEngine; style?: TtsStyle; speed?: number } = {}): Promise<{ result: TtsResult; wavBase64: string }> => {
     const v = settings.get().voice
     await mkdir(ctx.previewDir, { recursive: true })
-    // Eski önizlemeler temizlenir (yalnızca bu klasördeki önizleme dosyaları)
-    for (const f of await readdir(ctx.previewDir).catch(() => [] as string[])) {
-      if (/^preview-\d+\.wav$/.test(f)) await rm(path.join(ctx.previewDir, f), { force: true }).catch(() => {})
+    const abs = path.join(ctx.previewDir, `speech-${process.pid}-${Date.now()}-${++seq}.wav`)
+    const eng = o.engine ?? v.engine
+    try {
+      const result = await tts.speak({ text, absPath: abs, engine: eng, style: eng === 'ahenk-cep' ? (o.style ?? v.style) : undefined, speed: o.speed ?? v.speed, steps: v.steps })
+      return { result, wavBase64: (await readFile(abs)).toString('base64') }
+    } finally {
+      await rm(abs, { force: true }).catch(() => {})
     }
-    const abs = path.join(ctx.previewDir, `preview-${Date.now()}.wav`)
-    const eng = engine ?? v.engine
-    const result = await tts.speak({ text, absPath: abs, engine: eng, style: eng === 'ahenk-cep' ? (style ?? v.style) : undefined, speed: speed ?? v.speed, steps: v.steps })
-    const wav = await readFile(abs)
-    return { result, wavBase64: wav.toString('base64') }
-  })
+  }
+  router.handle('voice:preview', S['voice:preview'], ({ text, engine, style, speed }) => synth(text, { engine, style, speed }))
+  router.handle('voice:read', S['voice:read'], ({ text }) => synth(text))
 }

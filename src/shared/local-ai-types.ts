@@ -74,6 +74,8 @@ export interface VoiceSettings {
   steps: 4 | 8 | 16
   /** CPU iş parçacığı sınırı */
   threads: number
+  /** Sohbette tamamlanan asistan yanıtlarını otomatik sesli oku */
+  autoRead: boolean
 }
 
 export interface TtsHealth {

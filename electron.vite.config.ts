@@ -8,7 +8,7 @@ const shared = { '@shared': resolve(__dirname, 'src/shared') }
 
 /** Üretim derlemesine sıkı Content-Security-Policy ekler (geliştirmede main process başlık olarak verir). */
 const PROD_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"
 
 function cspPlugin(): Plugin {
   return {

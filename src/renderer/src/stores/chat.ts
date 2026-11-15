@@ -3,6 +3,7 @@ import type { AgentRunState, ApprovalDecision, ChatStreamEvent, Checkpoint, File
 import { ApiError, call, errorMessage, subscribe } from '../lib/api'
 import { toast } from './toast'
 import { useApp } from './app'
+import { useSpeech } from './speech'
 
 export interface StreamState {
   requestId: string
@@ -240,6 +241,10 @@ export const useChat = create<ChatState>((set, get) => ({
           return { streams: rest, messages: ev.message ? { ...s.messages, [sid]: [...list, ev.message] } : s.messages }
         })
         if (ev.type === 'error') toast.error(`Model hatası: ${ev.error}`)
+        // Otomatik sesli okuma: yalnızca görünen oturumun tamamlanan asistan yanıtı
+        if (ev.type === 'done' && ev.message?.role === 'assistant' && ev.message.content && useApp.getState().settings?.voice.autoRead && useSpeech.getState().installed && useApp.getState().activeSessionId === sid) {
+          void useSpeech.getState().speak(ev.message.id, ev.message.content)
+        }
         void useApp.getState().refreshSessions()
         void get().refreshChanges(sid)
         break

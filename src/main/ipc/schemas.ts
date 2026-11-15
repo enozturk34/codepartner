@@ -51,7 +51,8 @@ const partialSettings = z
         style: z.enum(['neutral', 'angry', 'calm', 'cheerful', 'empathetic', 'sad', 'surprised']),
         speed: z.number().min(0.5).max(2),
         steps: z.union([z.literal(4), z.literal(8), z.literal(16)]),
-        threads: z.number().int().min(1).max(32)
+        threads: z.number().int().min(1).max(32),
+        autoRead: z.boolean()
       })
       .partial()
       .strict()
@@ -275,6 +276,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'localAi:delete': z.object({ name: ollamaModel, confirmName: z.string().max(300) }).refine((v) => v.name === v.confirmName, 'Onay için model adını birebir yazın'),
   'voice:status': z.object({ health: z.boolean().optional() }),
   'voice:install': none,
+  'voice:read': z.object({ text: z.string().trim().min(1).max(2000) }),
   'voice:preview': z.object({
     text: z.string().trim().min(1).max(1000),
     engine: z.enum(['ema', 'ahenk-cep']).optional(),

@@ -1,13 +1,14 @@
 import { memo, useState } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { AlertTriangle, Check, ChevronRight, Copy, GitBranch, Square } from 'lucide-react'
+import { AlertTriangle, Check, ChevronRight, Copy, GitBranch, Loader2, Square, Volume2 } from 'lucide-react'
 import type { Message, ToolCallView } from '@shared/types'
 import { cn } from '../../lib/utils'
 import { ToolCallCard } from './ToolCallCard'
 import { formatCost } from '../../stores/models'
 import { useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
+import { useSpeech } from '../../stores/speech'
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false)
@@ -119,6 +120,26 @@ export function OrphanToolMessage({ m }: { m: Message }) {
   )
 }
 
+/** Yanıtı yerel Türkçe sesle okur; okunurken durdurma düğmesine dönüşür */
+function SpeakButton({ m }: { m: Message }) {
+  const installed = useSpeech((s) => s.installed)
+  const active = useSpeech((s) => s.messageId === m.id)
+  const status = useSpeech((s) => s.status)
+  const part = useSpeech((s) => s.part)
+  const parts = useSpeech((s) => s.parts)
+  if (!installed) return null
+  return active ? (
+    <button data-testid="speak-stop" data-status={status} className="flex items-center gap-1 text-accent hover:text-fg" title="Sesli okumayı durdur" onClick={() => useSpeech.getState().stop()}>
+      {status === 'loading' ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-3" />}
+      {status === 'loading' ? 'Hazırlanıyor…' : `Durdur${parts > 1 ? ` (${part}/${parts})` : ''}`}
+    </button>
+  ) : (
+    <button data-testid="speak-message" className="flex items-center gap-1 hover:text-fg" title="Yanıtı sesli oku (yerel Türkçe ses)" onClick={() => void useSpeech.getState().speak(m.id, m.content)}>
+      <Volume2 className="size-3" /> Sesli oku
+    </button>
+  )
+}
+
 /** Bu yanıta kadar olan konuşmayı yeni bir sohbete kopyalar (onay penceresiyle) */
 function ForkHere({ m }: { m: Message }) {
   const requestFork = useApp((s) => s.requestFork)
@@ -133,6 +154,7 @@ function ForkHere({ m }: { m: Message }) {
 
 export function AssistantMessage({ m, tools }: { m: Message; tools?: Record<string, ToolCallView> }) {
   const meta = m.meta
+  const speaking = useSpeech((s) => s.messageId === m.id)
   const calls = meta?.toolCalls ?? []
   return (
     <div className="group">
@@ -155,7 +177,7 @@ export function AssistantMessage({ m, tools }: { m: Message; tools?: Record<stri
           <span className="whitespace-pre-wrap break-all font-mono">{meta.error}</span>
         </div>
       )}
-      <div className={cn('mt-1.5 gap-3 text-[11px] text-subtle opacity-0 transition-opacity group-hover:opacity-100', m.content ? 'flex' : 'hidden')}>
+      <div className={cn('mt-1.5 gap-3 text-[11px] text-subtle transition-opacity group-hover:opacity-100', speaking ? 'opacity-100' : 'opacity-0', m.content ? 'flex' : 'hidden')}>
         {meta?.modelId && <span>{meta.modelId}</span>}
         {meta?.usage && (
           <span>
@@ -163,6 +185,7 @@ export function AssistantMessage({ m, tools }: { m: Message; tools?: Record<stri
           </span>
         )}
         {meta?.costUsd !== undefined && <span title="Tahmini maliyet">{formatCost(meta.costUsd)}</span>}
+        <SpeakButton m={m} />
         <ForkHere m={m} />
       </div>
     </div>

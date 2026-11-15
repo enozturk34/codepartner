@@ -108,7 +108,8 @@ if (!app.requestSingleInstanceLock()) {
     const mcpRef = mcp
     registry.setDynamicSource(() => mcpRef.toolDefinitions())
     // Türkçe ses (Aşama 10.1): yardımcı süreç yalnızca ilk kullanımda başlar
-    tts = new TtsService({ runtimeDir: path.join(app.getPath('userData'), 'runtimes', 'tts'), threads: () => settings.get().voice.threads })
+    // CODEPARTNER_TTS_RUNTIME: testlerde kurulu ses ortamını ayrı kullanıcı verisiyle paylaşmak için
+    tts = new TtsService({ runtimeDir: process.env.CODEPARTNER_TTS_RUNTIME || path.join(app.getPath('userData'), 'runtimes', 'tts'), threads: () => settings.get().voice.threads })
     const ttsRef = tts
     agent = new AgentRuntime({
       repos,

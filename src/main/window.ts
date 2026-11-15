@@ -75,7 +75,9 @@ export function createMainWindow(): BrowserWindow {
       webSecurity: true,
       allowRunningInsecureContent: false,
       webviewTag: false,
-      spellcheck: false
+      spellcheck: false,
+      // Sesli okuma: otomatik okuma kullanıcı tıklaması olmadan da çalabilsin
+      autoplayPolicy: 'no-user-gesture-required'
     }
   })
   mainWindow = win
