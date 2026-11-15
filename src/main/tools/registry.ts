@@ -4,6 +4,7 @@ import { FILE_TOOLS } from './file-tools'
 import { TERMINAL_TOOLS } from './terminal-tools'
 import { GIT_TOOLS } from './git-tools'
 import { BROWSER_TOOLS, DESKTOP_TOOLS } from './computer-tools'
+import { MEDIA_TOOLS } from './media-tools'
 import { ROLE_LABEL } from '../agent/subagents'
 
 const updatePlan = defineTool({
@@ -110,6 +111,7 @@ export function createDefaultRegistry(): ToolRegistry {
     spawnSubagent as ToolDefinition,
     memorySave as ToolDefinition,
     ...BROWSER_TOOLS,
-    ...DESKTOP_TOOLS
+    ...DESKTOP_TOOLS,
+    ...MEDIA_TOOLS
   ])
 }

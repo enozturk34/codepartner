@@ -18,7 +18,8 @@ import {
   Sparkles,
   Database,
   Route,
-  Check
+  Check,
+  AudioLines
 } from 'lucide-react'
 import type { LocalProviderId, ProviderStatus, ShellId } from '@shared/types'
 import { useApp, type SettingsSection } from '../../stores/app'
@@ -37,6 +38,7 @@ import { McpSection, MemorySection } from './AdvancedSections'
 import { ClaudeAgentSection } from './ClaudeAgentSection'
 import { CachingSection } from './CachingSection'
 import { RouterSection } from './RouterSection'
+import { LocalModelManager, VoiceSection } from './LocalAiSections'
 
 interface NavItem {
   id: SettingsSection | string
@@ -50,6 +52,7 @@ const NAV: NavItem[] = [
   { id: 'appearance', label: 'Görünüm', icon: <Palette /> },
   { id: 'providers', label: 'LLM sağlayıcıları', icon: <Server /> },
   { id: 'models', label: 'Yerel modeller', icon: <Cpu /> },
+  { id: 'voice', label: 'Ses (Türkçe)', icon: <AudioLines /> },
   { id: 'openrouter', label: 'OpenRouter', icon: <Cloud /> },
   { id: 'claude', label: 'Claude Agent', icon: <Sparkles /> },
   { id: 'caching', label: 'Önbellek', icon: <Database /> },
@@ -100,6 +103,7 @@ export function SettingsView() {
           {settingsSection === 'claude' && <ClaudeAgentSection />}
           {settingsSection === 'caching' && <CachingSection />}
           {settingsSection === 'router' && <RouterSection />}
+          {settingsSection === 'voice' && <VoiceSection />}
           {settingsSection === 'computer' && <ComputerSection />}
           {settingsSection === 'mcp' && <McpSection />}
           {settingsSection === 'memory' && <MemorySection />}
@@ -266,6 +270,7 @@ function ModelsSection() {
       <Title desc="Sağlayıcılardan okunan kurulu modeller. Yetenekler sağlayıcı API'sinden alınır; doğrulanamayanlar öyle işaretlenir.">
         Yerel modeller
       </Title>
+      <LocalModelManager />
       <div className="mb-3 flex justify-end">
         <Button size="sm" onClick={() => void refresh(true)} disabled={loading}>
           <RefreshCw className={cn(loading && 'animate-spin')} /> Yenile
@@ -282,7 +287,7 @@ function ModelsSection() {
               {s.connected ? 'Kurulu model yok.' : (s.error ?? 'Sağlayıcı devre dışı.')}
               {s.providerId === 'ollama' && s.connected && (
                 <span className="block pt-1 text-subtle">
-                  Gemma 4 için terminalde örn. <code className="font-mono">ollama pull gemma4:12b</code> çalıştırabilirsiniz. Uygulama içi model indirme Aşama 2'nin sonraki adımında eklenecek.
+                  Gemma 4 için yukarıdaki model yöneticisinden örn. <code className="font-mono">gemma4:12b</code> indirebilirsiniz.
                 </span>
               )}
             </div>

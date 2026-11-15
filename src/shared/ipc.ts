@@ -3,6 +3,12 @@
 // Preload yalnızca buradaki listelerde yer alan kanalları açar.
 
 import type {
+  LocalAiEvent,
+  LocalAiStatus,
+  TtsEngine,
+  TtsResult,
+  TtsStyle,
+  VoiceStatus,
   AccountUsageReport,
   UnifiedCostReport,
   RouteDecision,
@@ -240,6 +246,17 @@ export interface InvokeMap {
   'usage:unified': { in: { filters: UsageFilters }; out: UnifiedCostReport }
   // ---------- Hesap kullanımı (Aşama 9.7) ----------
   'usage:accounts': { in: { refresh?: boolean }; out: AccountUsageReport }
+  // ---------- Aşama 10.1: yerel modeller ve Türkçe ses ----------
+  'localAi:status': { in: undefined; out: LocalAiStatus }
+  'localAi:pull': { in: { name: string }; out: { started: boolean } }
+  'localAi:cancelPull': { in: { name: string }; out: boolean }
+  'localAi:load': { in: { name: string }; out: void }
+  'localAi:unload': { in: { name: string }; out: void }
+  /** Geri alınamaz: confirmName model adıyla birebir aynı olmalı */
+  'localAi:delete': { in: { name: string; confirmName: string }; out: void }
+  'voice:status': { in: { health?: boolean }; out: VoiceStatus }
+  'voice:install': { in: undefined; out: { started: boolean } }
+  'voice:preview': { in: { text: string; engine?: TtsEngine; style?: TtsStyle; speed?: number }; out: { result: TtsResult; wavBase64: string } }
 }
 
 /** renderer → main, tek yönlü (yüksek frekanslı) mesajlar */
@@ -260,6 +277,8 @@ export interface EventMap {
   'agents:event': AgentLiveEvent
   /** Bütçe uyarısı / onay isteği / karar */
   'budget:event': BudgetEvent
+  /** Model indirme ilerlemesi, ses kurulumu günlüğü */
+  'localAi:event': LocalAiEvent
 }
 
 export type InvokeChannel = keyof InvokeMap
@@ -364,12 +383,21 @@ export const INVOKE_CHANNELS = [
   'localCache:clear',
   'router:recommend',
   'usage:unified',
-  'usage:accounts'
+  'usage:accounts',
+  'localAi:status',
+  'localAi:pull',
+  'localAi:cancelPull',
+  'localAi:load',
+  'localAi:unload',
+  'localAi:delete',
+  'voice:status',
+  'voice:install',
+  'voice:preview'
 ] as const satisfies readonly InvokeChannel[]
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]
 
-export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event'] as const satisfies readonly EventChannel[]
+export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event', 'localAi:event'] as const satisfies readonly EventChannel[]
 
 /** Preload'un renderer'a açtığı API */
 export interface CodePartnerBridge {

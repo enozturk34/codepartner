@@ -147,6 +147,12 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - **Installer 0.2.1:** yükseltme testi sürüm/şema bağımsız hale getirildi; 0.1.0 → 0.2.1 ve 0.2.0 → 0.2.1 doğrulandı.
 - **Sonraki adım adayı:** dala ayrı dosya alanı (her dal için ayrı git worktree); şu an dallar aynı proje klasöründe çalışır.
 
+## Aşama 10.0–10.1'de yapılanlar
+- **10.0 sistem denetimi:** donanım/yazılım ve yerel model envanteri, aday modeller (`docs/MODEL_INVENTORY.md`, `docs/LOCAL_AI_ENVIRONMENT.md`, `docs/PHASE10_READINESS.md`, `docs/RECOMMENDED_MODEL_INSTALLATIONS.md`). Kullanıcı onayıyla FFmpeg 9.0.2, Ollama 0.40.16 ve `gemma4:12b` kuruldu; gerçek model doğrulaması 15 PASS / 0 FAIL / 3 NOT TESTED.
+- **10.1 yerel model yöneticisi:** GPU/VRAM izleme ve VRAM planı, Ollama indirme (NDJSON ilerleme, iptal), yükle/boşalt, adı yazılarak silme (Ayarlar → Yerel modeller).
+- **10.1 Türkçe ses:** EMA Lightning + Ahenk Cep (7 duygu stili) ayrı Python ortamında yardımcı süreç; CPU torch; sabit sürüm/revizyonlar; uygulama içi kurulum; ajan aracı `text_to_speech` (yalnızca açıkken, proje içinde yeni .wav); önizleme. Ayrıntı: `CODEPARTNER_PHASE_10_1_REPORT.md`.
+- **Sonraki adım adayları:** sohbette "sesli oku", Ahenk Cep'in tarayıcı (ONNX/WebGPU) sürümü, görsel üretimi (ComfyUI + Z-Image Turbo), video hattı (Lemo-Opuscar / MG-Styles + Türkçe anlatım).
+
 ## Bilinen sınırlamalar / sonraki adımlar
 - **Aşama 9 gerçek sağlayıcı doğrulaması kısmen yapıldı:** Aşama 9'da sahte sağlayıcıyla test edilen OpenRouter yolu (streaming, token, maliyet, tool calling, metadata, hata durumları) ve prompt önbelleği (gerçek cache write → read, sağlayıcının bildirdiği indirim) 9.7'de gerçek OpenRouter ile PASS. Gerçek Claude Code görevi (köprü, izin denetimi, değişiklik günlüğü, iptal) kullanıcının aboneliğiyle PASS. Gerçek Anthropic API, Claude Code'un API anahtarı yolu, yönlendirici/benchmark'ın gerçek modellerle çalıştırılması ve yerel model hâlâ doğrulanmadı. Ayrıntı: `CODEPARTNER_PHASE_9_REPORT.md`, `CODEPARTNER_PHASE_9_7_REPORT.md`.
 - **Claude Agent:** 9.7'den beri CLI'ın yerleşik araçları kapalıdır; dosya/terminal/Git işlemleri CodePartner MCP köprüsü ve izin motorundan geçer, değişiklik günlüğüne ve dosya kilitlerine tabidir. Kalan sınırlar: kullanım çağrı başına değil CLI çalıştırması (model) başına kaydedilir; API anahtarı modunda maliyet CLI'ın istemci tarafı tahminidir; abonelik modunda kullanıcının `~/.claude` yapılandırması (skill/plugin/CLAUDE.md) yüklenir (ayrıntı: 9.7 raporu §1).
@@ -154,9 +160,9 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - **Görev kategorisi** anahtar sözcük kurallarıyla atanır; yanlış sınıflandırma olabilir, belirlenemezse boş kalır.
 - **Yanıt önbelleği** yalnızca sıcaklık 0'da devreye girer (varsayılan sıcaklık 0.2 ve ayar varsayılan kapalı).
 - **Benchmark oturumları** kenar çubuğunda "[Benchmark]" önekiyle normal oturum olarak görünür.
-- **Uygulama içinden model indirme/silme (Aşama 2) yapılmadı:** modeller Ollama/LM Studio'nun kendi arayüzünden indirilir.
+- **Uygulama içi model indirme/silme yalnızca Ollama için** (Aşama 10.1); LM Studio modelleri kendi arayüzünden yönetilir.
 - **Installer imzasız**, otomatik güncelleme yok.
-- **Gerçek modelle doğrulanmadı:** Ajan döngüsü senaryolu sahte modelle test edildi. Gemma 4'ün araçları ne kadar iyi kullandığı Ollama/LM Studio kurulunca denenmeli.
+- **Gerçek yerel model:** Gemma 4 12B (Ollama) ile 8.1 doğrulaması 15 PASS / 0 FAIL / 3 NOT TESTED; hız ölçümleri GPU başka uygulamayla paylaşıldığı için yeniden alınmalı.
 - **Ollama bağlam uzunluğu:** OpenAI uyumlu uç nokta `num_ctx` kabul etmez; Ollama'nın varsayılan bağlamı küçükse uzun araç tanımları kırpılabilir. Aşama 2 devamında Ollama yerel `/api/chat` istemcisi + `num_ctx` ayarı eklenecek.
 - Komut sınıflandırıcı desen tabanlı bir güvenlik ağıdır, kum havuzu değildir: Bypass modunda tanınmayan bir komutun proje dışında yan etkisi olabilir. Yasaklı dizin kontrolü dosya araçlarında kesin, komutlarda yalnızca çalışma klasörü düzeyindedir.
 - Git checkpoint izlenmeyen (untracked) dosyaları içermez; onlar değişiklik günlüğüyle geri alınır.

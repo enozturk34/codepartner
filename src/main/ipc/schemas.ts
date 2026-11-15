@@ -1,4 +1,5 @@
 import { z, type ZodType } from 'zod'
+import { OLLAMA_MODEL_RE } from '../local-ai/ollama-manager'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
 import { agentSettingsSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema } from '../settings'
 
@@ -10,6 +11,7 @@ const apiKeySchema = z
   .max(500)
   .regex(/^[\x21-\x7e]+$/, 'API anahtarı boşluk veya özel karakter içeremez')
 const none = z.undefined()
+const ollamaModel = z.string().trim().min(1).max(300).regex(OLLAMA_MODEL_RE, 'Geçersiz model adı')
 const usageFilters = z
   .object({
     projectId: id.optional(),
@@ -41,7 +43,18 @@ const partialSettings = z
         openrouter: z.object({ enabled: z.boolean(), baseUrl: z.string().max(500) }).partial()
       })
       .partial(),
-    defaultModel: modelRefSchema.nullable()
+    defaultModel: modelRefSchema.nullable(),
+    voice: z
+      .object({
+        enabled: z.boolean(),
+        engine: z.enum(['ema', 'ahenk-cep']),
+        style: z.enum(['neutral', 'angry', 'calm', 'cheerful', 'empathetic', 'sad', 'surprised']),
+        speed: z.number().min(0.5).max(2),
+        steps: z.union([z.literal(4), z.literal(8), z.literal(16)]),
+        threads: z.number().int().min(1).max(32)
+      })
+      .partial()
+      .strict()
   })
   .partial()
   .strict()
@@ -253,7 +266,21 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'localCache:clear': z.object({ which: z.enum(['context', 'response']) }),
   'router:recommend': z.object({ sessionId: id, task: z.string().max(20_000) }),
   'usage:unified': z.object({ filters: usageFilters }),
-  'usage:accounts': z.object({ refresh: z.boolean().optional() })
+  'usage:accounts': z.object({ refresh: z.boolean().optional() }),
+  'localAi:status': none,
+  'localAi:pull': z.object({ name: ollamaModel }),
+  'localAi:cancelPull': z.object({ name: ollamaModel }),
+  'localAi:load': z.object({ name: ollamaModel }),
+  'localAi:unload': z.object({ name: ollamaModel }),
+  'localAi:delete': z.object({ name: ollamaModel, confirmName: z.string().max(300) }).refine((v) => v.name === v.confirmName, 'Onay için model adını birebir yazın'),
+  'voice:status': z.object({ health: z.boolean().optional() }),
+  'voice:install': none,
+  'voice:preview': z.object({
+    text: z.string().trim().min(1).max(1000),
+    engine: z.enum(['ema', 'ahenk-cep']).optional(),
+    style: z.enum(['neutral', 'angry', 'calm', 'cheerful', 'empathetic', 'sad', 'surprised']).optional(),
+    speed: z.number().min(0.5).max(2).optional()
+  })
 }
 
 export const sendSchemas: { [C in SendChannel]: ZodType<SendMap[C]> } = {

@@ -1,6 +1,8 @@
 // Main, preload ve renderer arasında paylaşılan veri tipleri.
 // Bu dosya Node veya DOM API'si içermez.
 export * from './agent-types'
+export * from './local-ai-types'
+import type { VoiceSettings } from './local-ai-types'
 
 export type PermissionMode = 'ask' | 'auto' | 'bypass'
 
@@ -337,6 +339,8 @@ export interface AppSettings {
   agent: AgentSettings
   permissions: PermissionSettings
   computerUse: ComputerUseSettings
+  /** Türkçe ses (Aşama 10.1) */
+  voice: VoiceSettings
   terminal: { defaultShell: ShellId; fontSize: number }
   providers: {
     ollama: ProviderEndpointSettings

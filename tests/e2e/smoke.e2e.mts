@@ -151,7 +151,7 @@ try {
     }, mock.url)
     await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
     await page.getByRole('button', { name: 'Yerel modeller' }).click()
-    await page.getByRole('button', { name: 'Yenile' }).click()
+    await page.getByRole('button', { name: 'Yenile', exact: true }).click()
     await page.getByText('gemma4:12b').first().waitFor()
     await page.getByRole('button', { name: 'Varsayılan yap' }).first().click()
     await page.getByText('Varsayılan', { exact: true }).waitFor()
@@ -700,6 +700,61 @@ try {
     }, srcId)
     assert.equal(after, srcCount)
     await src.locator('button').first().click()
+  })
+
+  await step('Yerel model yöneticisi ve Türkçe ses (10.1): GPU satırı, yükle/boşalt, indirme ilerlemesi, adı yazılarak silme; ses kapalıyken ajana araç sunulmaz', async () => {
+    // Ses kapalı (varsayılan) → hiçbir model isteğinde text_to_speech aracı yok
+    const toolNames = mock.requests
+      .filter((r) => /chat\/completions$/.test(r.url))
+      .flatMap((r) => ((r.body as { tools?: Array<{ function?: { name?: string } }> })?.tools ?? []).map((t) => t.function?.name))
+    assert.ok(toolNames.length > 0, 'araç tanımı gönderilmiş istek olmalı')
+    assert.ok(!toolNames.includes('text_to_speech'), 'ses kapalıyken text_to_speech sunulmamalı')
+
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'Yerel modeller' }).click()
+    const mgr = page.getByTestId('local-model-manager')
+    await mgr.getByText('çalışıyor').waitFor({ timeout: 10000 })
+    await mgr.getByTestId('vram-bar').waitFor()
+    const gemma = mgr.getByTestId('local-model-row').filter({ hasText: 'gemma4:12b' })
+    await gemma.getByRole('button', { name: 'Yükle' }).click()
+    await gemma.getByText('bellekte').waitFor({ timeout: 10000 })
+    assert.ok(mock.requests.some((r) => r.url === '/api/generate' && (r.body as { keep_alive?: unknown }).keep_alive === '10m'))
+    await gemma.getByRole('button', { name: 'Boşalt' }).click()
+    await gemma.getByRole('button', { name: 'Yükle' }).waitFor({ timeout: 10000 })
+    assert.ok(mock.requests.some((r) => r.url === '/api/generate' && (r.body as { keep_alive?: unknown }).keep_alive === 0))
+
+    // İndirme: ilerleme olayları arayüze akar, bitince liste yenilenir
+    await page.getByTestId('pull-name').fill('gemma4:e4b')
+    await page.getByTestId('pull-start').click()
+    await page.getByTestId('pull-progress').waitFor({ timeout: 5000 })
+    const pulledRow = mgr.getByTestId('local-model-row').filter({ hasText: 'gemma4:e4b' })
+    await pulledRow.waitFor({ timeout: 15000 })
+    await page.screenshot({ path: path.join(shots, '30-local-models.png') })
+
+    // Silme: geçersiz ad IPC'de reddedilir; arayüzde ad birebir yazılmadan düğme pasif
+    const bad = await page.evaluate(async () => window.codepartner.invoke('localAi:delete', { name: 'gemma4:e4b', confirmName: 'gemma4' }))
+    assert.equal(bad.ok, false)
+    assert.ok(!mock.requests.some((r) => r.url === '/api/delete'), 'onaysız silme isteği gönderilmemeli')
+    await pulledRow.getByRole('button', { name: 'Modeli sil' }).click()
+    const delBtn = pulledRow.getByRole('button', { name: 'Sil', exact: true })
+    assert.equal(await delBtn.isDisabled(), true)
+    await pulledRow.getByPlaceholder('gemma4:e4b').fill('gemma4:e4')
+    assert.equal(await delBtn.isDisabled(), true)
+    await pulledRow.getByPlaceholder('gemma4:e4b').fill('gemma4:e4b')
+    await delBtn.click()
+    await pulledRow.waitFor({ state: 'detached', timeout: 10000 })
+    assert.equal(mock.requests.filter((r) => r.url === '/api/delete').length, 1)
+
+    // Ses: ayrı kullanıcı verisinde ortam kurulu değil → Kur düğmesi, anahtar pasif, önizleme anlaşılır hata
+    await page.getByRole('button', { name: 'Ses (Türkçe)' }).click()
+    await page.getByTestId('voice-install').waitFor()
+    assert.match(await page.locator('main, body').first().innerText(), /Kurulu değil\. Kurulum ≈300 MB/)
+    assert.match(await page.locator('body').innerText(), /CC BY 4\.0/)
+    const prev = await page.evaluate(async () => window.codepartner.invoke('voice:preview', { text: 'Merhaba' }))
+    assert.equal(prev.ok, false)
+    assert.match(prev.ok ? '' : prev.error, /kurulu değil/)
+    await page.screenshot({ path: path.join(shots, '31-voice.png') })
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
   })
 
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {

@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import type { AgentSettings, FileChange, MemoryItem, PlanStep, ToolRisk } from '@shared/types'
+import type { AgentSettings, FileChange, MemoryItem, PlanStep, ToolRisk, TtsEngine, TtsResult, TtsStyle, VoiceSettings } from '@shared/types'
 import type { PtyManager } from '../terminal/pty-manager'
 import type { ProjectFiles } from './project-files'
 import type { UiaHost } from '../computer/uia-host'
@@ -34,6 +34,13 @@ export interface ToolContext {
   computer?: ComputerContext
   /** Proje hafızası (Aşama 7) */
   memory?: { save(kind: 'fact' | 'instruction', content: string): MemoryItem }
+  /** Türkçe ses (Aşama 10.1) — yalnızca ses özelliği açıkken dolu */
+  voice?: VoiceContext
+}
+
+export interface VoiceContext {
+  settings: VoiceSettings
+  speak(req: { text: string; absPath: string; engine: TtsEngine; style?: TtsStyle; speed?: number; steps?: 4 | 8 | 16 }): Promise<TtsResult>
 }
 
 export interface ComputerContext {
@@ -65,7 +72,7 @@ export interface ToolResult {
 export interface ToolDefinition<S extends z.ZodType = z.ZodType> {
   name: string
   description: string
-  category: 'file' | 'terminal' | 'git' | 'agent' | 'browser' | 'desktop' | 'mcp'
+  category: 'file' | 'terminal' | 'git' | 'agent' | 'browser' | 'desktop' | 'mcp' | 'media'
   /** Zod yerine doğrudan JSON Schema (MCP araçları sunucunun şemasını kullanır) */
   jsonSchema?: Record<string, unknown>
   schema: S

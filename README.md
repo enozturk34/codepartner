@@ -95,7 +95,8 @@ Gerçek model doğrulama raporu: [CODEPARTNER_REAL_MODEL_VALIDATION.md](CODEPART
 | Prompt önbelleği (Anthropic/Gemini/OpenAI belgelenmiş yöntemleri, session_id), yerel bağlam ve yanıt önbelleği | ✅ (sahte sağlayıcıyla; gerçek önbellek isabeti doğrulanmadı) |
 | Akıllı model yönlendirici (Manuel/Öneri/Otomatik; yerelden buluta otomatik geçiş yok) | ✅ |
 | Birleşik maliyet panosu | ✅ |
-| Uygulama içinden model indirme/silme | ⬜ yapılmadı — modeller Ollama/LM Studio'dan indirilir |
+| Yerel model yöneticisi: GPU/VRAM izleme, Ollama modeli indirme (ilerlemeli), belleğe yükleme/boşaltma, adı yazılarak silme | ✅ (Aşama 10.1; Ollama işlemleri sahte sunucuyla, GPU okuma gerçek) |
+| Türkçe ses (yerel TTS): EMA Lightning ve Ahenk Cep (duygu stilleri), ajan aracı `text_to_speech`, önizleme, uygulama içi kurulum | ✅ (Aşama 10.1; gerçek modellerle doğrulandı) |
 | Açık tema | ⬜ yalnızca koyu tema |
 
 ## Kabul testleri
@@ -131,7 +132,8 @@ Gerçek model doğrulama raporu: [CODEPARTNER_REAL_MODEL_VALIDATION.md](CODEPART
 Ayrıntılar: [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md)
 
 ## Bilinen sınırlamalar
-- Gerçek Gemma 4 ile ajan davranışı (araç kullanma kalitesi) doğrulanmadı.
+- Gerçek Gemma 4 12B (Ollama) ile ajan doğrulaması: 15 PASS / 0 FAIL / 3 NOT TESTED; hız ölçümleri GPU paylaşıldığı için temsili değil ([CODEPARTNER_REAL_MODEL_VALIDATION.md](CODEPARTNER_REAL_MODEL_VALIDATION.md)).
+- Türkçe ses CPU'da çalışır; Ahenk Cep ağırlıkları CC BY 4.0 (yayımlanan seslerde atıf gerekir). Ayrıntı: [CODEPARTNER_PHASE_10_1_REPORT.md](CODEPARTNER_PHASE_10_1_REPORT.md).
 - Aşama 9 gerçek sağlayıcılarla (OpenRouter, Anthropic API, yerel model) doğrulanmadı; ayrıntı [CODEPARTNER_PHASE_9_REPORT.md](CODEPARTNER_PHASE_9_REPORT.md).
 - Claude Agent'ın kendi araçlarıyla yaptığı düzenlemeler CodePartner değişiklik günlüğünde görünmez (Git checkpoint ile geri alınır); Bash verilmez.
 - Ollama'nın OpenAI uyumlu uç noktası `num_ctx` almaz; Ollama'nın varsayılan bağlamı küçükse uzun araç tanımları kırpılabilir.

@@ -51,6 +51,9 @@ export const OR_MODELS = [
 export async function startMockServer(opts: MockOptions = {}): Promise<MockServer> {
   const requests: MockServer['requests'] = []
   let chatCount = 0
+  // Aşama 10.1 model yöneticisi: indirilen ve bellekte yüklü sahte Ollama modelleri
+  const pulled = new Set<string>()
+  const loaded = new Set<string>()
   const server = http.createServer((req, res) => {
     let raw = ''
     req.on('data', (c) => (raw += c))
@@ -89,9 +92,35 @@ export async function startMockServer(opts: MockOptions = {}): Promise<MockServe
           return json(200, {
             models: [
               { name: 'gemma4:12b', model: 'gemma4:12b', size: 8_100_000_000, details: { family: 'gemma4', parameter_size: '12B', quantization_level: 'Q4_K_M' } },
-              { name: 'nomic-embed-text:latest', model: 'nomic-embed-text:latest', size: 274_000_000, details: { family: 'nomic-bert' } }
+              { name: 'nomic-embed-text:latest', model: 'nomic-embed-text:latest', size: 274_000_000, details: { family: 'nomic-bert' } },
+              ...[...pulled].map((n) => ({ name: n, model: n, size: 3_000_000_000, details: { family: 'gemma4', parameter_size: '4B', quantization_level: 'Q4_K_M' } }))
             ]
           })
+        case '/api/ps':
+          return json(200, { models: [...loaded].map((n) => ({ name: n, model: n, size: 8_100_000_000, size_vram: 8_100_000_000, context_length: 32768 })) })
+        case '/api/generate': {
+          const g = (body ?? {}) as { model?: string; keep_alive?: string | number }
+          if (!g.model) return json(400, { error: 'model gerekli' })
+          if (g.keep_alive === 0) loaded.delete(g.model)
+          else loaded.add(g.model)
+          return json(200, { model: g.model, done: true, done_reason: g.keep_alive === 0 ? 'unload' : 'load' })
+        }
+        case '/api/delete': {
+          const d = (body ?? {}) as { model?: string }
+          if (!d.model || !pulled.delete(d.model)) return json(404, { error: `model '${d.model}' not found` })
+          return json(200, {})
+        }
+        case '/api/pull': {
+          const name = (body as { model?: string })?.model ?? ''
+          res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
+          for (const [i, done] of [[0, 0], [1, 1_500_000_000], [2, 3_000_000_000]] as const) {
+            res.write(JSON.stringify(i === 0 ? { status: 'pulling manifest' } : { status: 'pulling 9f1a', digest: 'sha256:9f1a', total: 3_000_000_000, completed: done }) + '\n')
+            await new Promise((r) => setTimeout(r, 150))
+          }
+          pulled.add(name)
+          res.end(JSON.stringify({ status: 'success' }) + '\n')
+          return
+        }
         case '/api/show': {
           const name = (body as { model?: string })?.model
           if (name?.startsWith('gemma4')) {

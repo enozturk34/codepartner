@@ -22,6 +22,9 @@ const STOP_SHORTCUT = 'CommandOrControl+Alt+Q'
 const STOP_SHORTCUT_LABEL = 'Ctrl+Alt+Q'
 import { IpcRouter } from './ipc/router'
 import { registerIpc } from './ipc/register'
+import { registerLocalAiIpc } from './ipc/local-ai'
+import { OllamaManager } from './local-ai/ollama-manager'
+import { TtsService } from './voice/tts-service'
 import { createMainWindow, getMainWindow, isTrustedSender, DEV_URL } from './window'
 import { createLogger } from './logger'
 import type { EventChannel, EventMap } from '@shared/ipc'
@@ -43,6 +46,7 @@ if (!app.requestSingleInstanceLock()) {
   let browser: BrowserManager | null = null
   let stopShortcutActive = false
   let mcp: McpManager | null = null
+  let tts: TtsService | null = null
 
   const emit = <C extends EventChannel>(channel: C, payload: EventMap[C]): void => {
     const win = getMainWindow()
@@ -103,6 +107,9 @@ if (!app.requestSingleInstanceLock()) {
     mcp = new McpManager(repos.mcpServers, secrets, attachments)
     const mcpRef = mcp
     registry.setDynamicSource(() => mcpRef.toolDefinitions())
+    // Türkçe ses (Aşama 10.1): yardımcı süreç yalnızca ilk kullanımda başlar
+    tts = new TtsService({ runtimeDir: path.join(app.getPath('userData'), 'runtimes', 'tts'), threads: () => settings.get().voice.threads })
+    const ttsRef = tts
     agent = new AgentRuntime({
       repos,
       settings,
@@ -112,6 +119,7 @@ if (!app.requestSingleInstanceLock()) {
       ptys,
       backups: new BackupStore(path.join(app.getPath('userData'), 'backups')),
       providers,
+      voice: { installed: () => ttsRef.installed(), speak: (r) => ttsRef.speak(r) },
       computer: {
         uia,
         browser,
@@ -174,6 +182,13 @@ if (!app.requestSingleInstanceLock()) {
         isDev: !!DEV_URL
       })
     })
+    registerLocalAiIpc(router, {
+      settings,
+      ollama: new OllamaManager(() => settings.get().providers.ollama.baseUrl),
+      tts: ttsRef,
+      previewDir: path.join(app.getPath('userData'), 'voice-preview'),
+      emit: (ev) => emit('localAi:event', ev)
+    })
 
     createMainWindow()
     // MCP sunucularına arka planda bağlan (başlatmayı yavaşlatmaz)
@@ -207,6 +222,7 @@ if (!app.requestSingleInstanceLock()) {
     void agent?.bridge.stop()
     ptys?.disposeAll()
     uia?.dispose()
+    tts?.dispose()
     void browser?.close()
     void mcp?.disposeAll()
     globalShortcut.unregisterAll()
