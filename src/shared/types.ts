@@ -437,6 +437,8 @@ export interface ModelInfo {
   pricingVariable?: boolean
   free?: boolean
   description?: string
+  /** Sağlayıcının bildirdiği giriş/çıkış modaliteleri (OpenRouter architecture.*_modalities); bilinmiyorsa yok */
+  modalities?: { input?: string[]; output?: string[] }
 }
 
 export interface ProviderStatus {

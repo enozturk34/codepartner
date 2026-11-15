@@ -12,7 +12,7 @@ interface OrModel {
   context_length?: number
   /** USD/token (metin). Önbellek/akıl yürütme alanları yalnızca sağlayıcı bildirirse bulunur. */
   pricing?: { prompt?: string; completion?: string; input_cache_read?: string; input_cache_write?: string; internal_reasoning?: string }
-  architecture?: { input_modalities?: string[] }
+  architecture?: { input_modalities?: string[]; output_modalities?: string[] }
   supported_parameters?: string[]
   top_provider?: { max_completion_tokens?: number | null }
 }
@@ -53,6 +53,9 @@ export function mapOpenRouterModel(m: OrModel, fetchedAt = Date.now()): ModelInf
     description: m.description?.slice(0, 400),
     pricing,
     ...(variable ? { pricingVariable: true } : {}),
+    ...(m.architecture?.input_modalities || m.architecture?.output_modalities
+      ? { modalities: { ...(m.architecture.input_modalities ? { input: m.architecture.input_modalities } : {}), ...(m.architecture.output_modalities ? { output: m.architecture.output_modalities } : {}) } }
+      : {}),
     free: m.id.endsWith(':free') || (pricing ? pricing.prompt === 0 && pricing.completion === 0 : false),
     capabilities: {
       text: true,
