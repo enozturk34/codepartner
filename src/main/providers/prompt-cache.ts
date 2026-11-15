@@ -20,13 +20,27 @@ export interface CachePlan {
   reason: string
 }
 
-/** Belgelenen en küçük önbelleklenebilir önek (token). Bilinmeyen modelde en muhafazakâr değer. */
+/**
+ * Belgelenen en küçük önbelleklenebilir önek (token). Anthropic değerleri prompt caching dokümanından (model başına;
+ * nesiller arasında tekdüze değil): Opus 5.5/5, Fable 5.x, Sonnet 5.5, Haiku 5.5 → 512; Opus 4.8, Sonnet 5/4.6/4.5,
+ * Opus 4.1/4 → 1024; Opus 4.7, Haiku 3.5 → 2048; Opus 4.6/4.5, Haiku 4.5 → 4096. Bilinmeyen Anthropic modelinde 4096
+ * (en muhafazakâr: eşiğin altında önbellek yazılmaz, parametre gönderilmez). Gemini: 2.5 Flash 1024, 2.5 Pro 4096.
+ */
+const ANTHROPIC_MIN: Array<[RegExp, number]> = [
+  [/haiku-4-5|opus-4-6|opus-4-5/, 4096],
+  [/opus-4-7|haiku-3-5/, 2048],
+  [/opus-4-8|sonnet-4-6|sonnet-4-5|opus-4-1/, 1024],
+  [/opus-5-5|fable-5|mythos-5|sonnet-5-5|haiku-5-5/, 512],
+  [/opus-5(?!-\d)/, 512],
+  [/sonnet-5(?!-\d)|opus-4(?!-\d)|sonnet-4(?!-\d)/, 1024]
+]
+
 export function minCacheTokens(modelId: string): number {
-  const m = modelId.toLowerCase()
-  if (m.includes('haiku')) return 4096
-  if (m.includes('gemini') && m.includes('pro')) return 4096
-  if (m.startsWith('anthropic/') || m.includes('gemini')) return 1024
-  return 1024
+  const m = modelId.toLowerCase().replace(/^anthropic\//, '').replace(/[._]/g, '-')
+  if (m.includes('gemini')) return m.includes('pro') ? 4096 : 1024
+  if (!/claude|opus|sonnet|haiku|fable|mythos/.test(m)) return 1024
+  for (const [re, n] of ANTHROPIC_MIN) if (re.test(m)) return n
+  return 4096
 }
 
 export function cacheFamily(providerId: string, modelId: string): CacheStrategyKind {

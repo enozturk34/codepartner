@@ -14,6 +14,7 @@
     "test": "vitest run",
     "test:live": "vitest run -c vitest.live.config.mts tests/live/real-model.test.ts",
     "test:validate": "node tests/live/validate.mjs",
+    "test:real": "node tests/live/phase97/run.mjs",
     "test:e2e": "node tests/e2e/smoke.e2e.mts",
     "isolated": "node scripts/isolated/run.mjs",
     "dist": "npm run build && electron-builder --win",
@@ -25,6 +26,7 @@
     "playwright-core": "^1.65.1"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.8.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@monaco-editor/react": "^4.7.0",
     "@tailwindcss/vite": "^4.3.5",

@@ -13,7 +13,7 @@ import { createDefaultRegistry } from '../src/main/tools/registry'
 import { PermissionEngine } from '../src/main/permissions/permission-engine'
 import { PtyManager } from '../src/main/terminal/pty-manager'
 import { BackupStore } from '../src/main/changes/revert'
-import { planCache, ttlComparison, cacheFamily } from '../src/main/providers/prompt-cache'
+import { planCache, ttlComparison, cacheFamily, minCacheTokens } from '../src/main/providers/prompt-cache'
 import { streamChat, type ChatMessageIn, type ProviderChatEvent, type StreamChatOptions } from '../src/main/providers/openai-compatible'
 import { mapOpenRouterModel } from '../src/main/providers/openrouter'
 import { cacheAnalytics } from '../src/main/usage/cache-analytics'
@@ -80,6 +80,28 @@ describe('Önbellek planı (yalnızca belgelenmiş yöntemler)', () => {
     } finally {
       await mock.close()
     }
+  })
+
+  it('en küçük önbelleklenebilir önek model başına (prompt caching dokümanı; nesiller arasında tekdüze değil)', () => {
+    const cases: Array<[string, number]> = [
+      ['anthropic/claude-haiku-5.5', 512],
+      ['anthropic/claude-opus-5.5', 512],
+      ['anthropic/claude-opus-5', 512],
+      ['anthropic/claude-sonnet-5.5', 512],
+      ['anthropic/claude-fable-5.2', 512],
+      ['anthropic/claude-sonnet-5', 1024],
+      ['anthropic/claude-opus-4.8', 1024],
+      ['anthropic/claude-sonnet-4.6', 1024],
+      ['anthropic/claude-opus-4.7', 2048],
+      ['anthropic/claude-opus-4.6', 4096],
+      ['anthropic/claude-haiku-4.5', 4096],
+      ['anthropic/claude-bilinmeyen-9', 4096],
+      ['google/gemini-2.5-flash', 1024],
+      ['google/gemini-2.5-pro', 4096]
+    ]
+    for (const [m, n] of cases) expect(minCacheTokens(m), m).toBe(n)
+    // Haiku 5.5'te 2000 tokenlık önek artık önbelleğe alınır (eski kod 4096 sanıyordu)
+    expect(planCache({ ...base, estimatedPrefixTokens: 2000, providerId: 'openrouter', modelId: 'anthropic/claude-haiku-5.5', mode: 'aggressive' }).kind).toBe('anthropic')
   })
 
   it('TTL maliyet karşılaştırması (Anthropic çarpanları)', () => {
@@ -155,7 +177,7 @@ describe('Ajan entegrasyonu: yapışkan oturum, istem sırası, kayıt', () => {
   }
 
   it('OpenRouter Anthropic: adımlar arasında sabit session_id; alt ajan ayrı; kullanım kaydında strateji/TTL', async () => {
-    const e = setup('openrouter', 'anthropic/claude-sonnet-x')
+    const e = setup('openrouter', 'anthropic/claude-sonnet-4.6')
     await e.agent.send(e.sessionId, 'payment içindeki charge hatasını düzelt').done
     const main = e.seen.filter((x) => x.who === 'main')
     const sub = e.seen.find((x) => x.who === 'research')!
@@ -193,7 +215,7 @@ describe('Ajan entegrasyonu: yapışkan oturum, istem sırası, kayıt', () => {
   })
 
   it('Disabled modda OpenRouter isteğine hiçbir önbellek alanı eklenmez', async () => {
-    const e = setup('openrouter', 'anthropic/claude-sonnet-x')
+    const e = setup('openrouter', 'anthropic/claude-sonnet-4.6')
     e.settings.update({ caching: { mode: 'disabled' } })
     await e.agent.send(e.sessionId, 'payment içindeki charge hatasını düzelt').done
     expect(e.seen.every((x) => x.cache === undefined)).toBe(true)

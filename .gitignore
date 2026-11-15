@@ -11,3 +11,4 @@ release/
 coverage/
 tests/e2e/screenshots/
 tests/live/last-validation*.json
+tests/live/phase97/results/
