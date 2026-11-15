@@ -56,7 +56,7 @@ Not: API anahtarı modunda `--bare` (resmi, belgelenmiş bayrak) kullanılır; b
 ## 3. OpenRouter gerçek API testi
 Düzenek: `npm run test:real -- openrouter --model <düşük maliyetli model> --max-usd 0.02` (anahtar: `OPENROUTER_API_KEY` ortam değişkeni). Kapsam: gerçek HTTP, gerçek streaming, tool calling, input/output token, gerçek maliyet (`usage.cost`), sağlayıcı metadatası (`/generation`), hata durumları (geçersiz model, geçersiz anahtar), kullanım kaydı, anahtarın loglara/sonuç dosyasına yazılmaması. Her istekten önce en kötü durum maliyeti bütçeyle denetlenir.
 
-Kullanıcı tarafından 2026-11-15 17:01'de `meta-llama/llama-3.1-8b-instruct` ile çalıştırıldı (bütçe $0.02, harcanan **$0.000015**).
+Kullanıcı tarafından 2026-11-15 17:01'de ve metadata düzeltmesinden sonra 17:09'da `meta-llama/llama-3.1-8b-instruct` ile çalıştırıldı (bütçe $0.02, her çalıştırmada harcanan **$0.000015**). Tablo 17:09 çalıştırmasıdır; metadata dışındaki tüm sonuçlar iki çalıştırmada aynıdır.
 
 | Madde | Sonuç | Kanıt (gerçek yanıt) |
 |---|---|---|
@@ -67,26 +67,35 @@ Kullanıcı tarafından 2026-11-15 17:01'de `meta-llama/llama-3.1-8b-instruct` i
 | Kullanım kaydı (CodePartner UsageEngine) | **PASS (gerçek)** | kaynak provider/provider, fiyat anlık görüntüsü kaydedildi |
 | Tool calling | **PASS (gerçek)** | `get_weather({"city":"İstanbul"})` |
 | Hata durumları ve anahtarın sızmaması | **PASS (gerçek)** | geçersiz model → HTTP 400 "not a valid model ID"; geçersiz anahtar → HTTP 401 "User not found"; mesajlarda anahtar yok |
-| Sağlayıcı metadatası (`/generation`) | **FAIL** | Alınamadı: bekleme döngüsü test süre sınırını aştı ve sonuç rapora yazılmadı. Düzeltildi (120 sn, son HTTP durumu kaydedilir); yeniden çalıştırma bekleniyor |
+| Sağlayıcı metadatası (`/generation`) | **PASS (gerçek)** | sağlayıcı DeepInfra, model meta-llama/llama-3.1-8b-instruct, native token 31/29, total_cost $0.00000178 (stream yanıtındaki maliyetle aynı); kayıt 5. denemede (≈15 sn sonra) hazırdı |
+
+17:01 çalıştırmasında metadata **FAIL** idi: `/generation` kaydı yanıttan birkaç saniye sonra oluşuyor, bekleme döngüsü vitest'in 5 sn varsayılan süre sınırını aştı ve sonuç rapora yazılmadı. Düzeltme: 8 deneme, artan bekleme, 120 sn test süresi; alınamazsa son HTTP durumu ve gövdenin başı kaydedilir.
 
 İlk denemede (16:58) penceredeki ortam değişkeni anahtar biçiminde olmadığı için istekler 401 ile reddedildi (ücret yok). Çalıştırıcı artık bozuk biçimli değeri, gösterilmeden tanılıyor; temizlenebiliyorsa temizliyor, değilse anahtarı gizli olarak yeniden soruyor. O denemede "geçersiz model" testi de kimlik hatası (401) yüzünden yanlışlıkla PASS sayılmıştı; artık 400/404 bekleniyor.
 
-Not: Bu iki çalıştırmanın sonuç dosyaları, anahtarsız bir kuru çalıştırmayla yanlışlıkla üzerine yazıldı ve aynı oturumda ekrana yazdırılan sonuçlardan yeniden kuruldu (dosyada `reconstructed` alanıyla işaretli). Anahtarsız çalıştırmalar artık gerçek sonuçların üzerine yazmıyor.
+Not: 17:01/17:03 çalıştırmalarının sonuç dosyaları, anahtarsız bir kuru çalıştırmayla yanlışlıkla üzerine yazılmış ve ekran çıktısından yeniden kurulmuştu. 17:09/17:10 çalıştırmaları dosyaları doğrudan, gerçek yanıtlarla yeniden yazdı; bu rapordaki tablolar bu dosyalardandır. Anahtarsız çalıştırmalar artık gerçek sonuçların üzerine yazmıyor.
 
 ## 4. Prompt caching gerçek testi
 Düzenek: `npm run test:real -- cache --model <model> --max-usd 0.03`. Aynı model/sağlayıcı, sabit önek, aynı `session_id` ile iki ardışık istek; 1. istekte cache write, 2. istekte cache read sağlayıcı yanıtından okunur (cached tokens, cache write tokens, normal input, output, maliyetler, `cache_discount`). Cache hit yoksa neden belirlenir (minimum token, TTL, değişen önek, sağlayıcı değişimi, model desteği, eksik yanıt alanı). Gerçek isabet kanıtlanmadan tasarruf hesaplanmaz.
 
-Kullanıcı tarafından 2026-11-15 17:03'te `anthropic/claude-haiku-5.5` ile çalıştırıldı (CodePartner planı: Anthropic otomatik önbellek, TTL 5 dk, sabit `session_id`; bütçe $0.02, harcanan **$0.000439**).
+Kullanıcı tarafından 2026-11-15 17:03'te ve metadata düzeltmesinden sonra 17:10'da `anthropic/claude-haiku-5.5` ile çalıştırıldı (CodePartner planı: Anthropic otomatik önbellek, TTL 5 dk, sabit `session_id`; bütçe $0.03, harcanan **$0.000439** / **$0.000438**). Tablo 17:10 çalıştırmasıdır; önbellek sonuçları iki çalıştırmada aynıdır (yazma 3028 → okuma 3028).
 
 | Madde | Sonuç | Kanıt (sağlayıcı yanıtı) |
 |---|---|---|
 | 1. istekte cache write | **PASS (gerçek)** | giriş 3032, `cache_write_tokens` 3028, okuma 0, çıkış 30, maliyet $0.0003939 |
-| 2. istekte gerçek cache read (cache hit) | **PASS (gerçek)** | giriş 3032, `cached_tokens` 3028, yazma 0, çıkış 29, maliyet $0.00004518 |
+| 2. istekte gerçek cache read (cache hit) | **PASS (gerçek)** | giriş 3032, `cached_tokens` 3028, yazma 0, çıkış 27, maliyet $0.00004418 |
 | Normal / okuma / yazma maliyeti | **PASS (gerçek)** | okuma $0.000030 (3028 × $0.01/M), yazma $0.000378 (3028 × $0.125/M) |
-| Gerçek tasarruf | **PASS (gerçek)** | 2. istek: sağlayıcının bildirdiği maliyet önbelleksiz eşdeğerine göre ≈7 kat düşük; katalog fiyatıyla okuma tasarrufu $0.000273, 1. istekteki yazma primi $0.000076 → iki istekte net ≈$0.000197 |
-| Sağlayıcı metadatası (`/generation`: sağlayıcı adı, `cache_discount`) | **FAIL** | Alınamadı; o sürüm HTTP durumunu kaydetmiyordu. Düzeltildi, yeniden çalıştırma bekleniyor. Bu nedenle sağlayıcı değişimi denetlenemedi (yine de 2. istekte isabet oluştu) |
+| Sağlayıcı metadatası (`/generation`: sağlayıcı adı, `cache_discount`) | **PASS (gerçek)** | iki istekte de sağlayıcı "Claude Platform on AWS" (sağlayıcı değişimi yok); `cache_discount` 1. istek −$0.0000757 (yazma primi), 2. istek +$0.00027252 |
+| Gerçek tasarruf | **PASS (gerçek, sağlayıcının bildirdiği)** | 2. istekte okuma indirimi $0.00027252 (katalog fiyatıyla hesaplanan $0.000273 ile örtüşüyor); 1. istekteki yazma primi $0.0000757 düşülünce iki istekte net **$0.00019682**. 2. isteğin maliyeti 1. isteğe göre ≈9 kat düşük |
+
+17:03 çalıştırmasında metadata **FAIL** idi (alınamadı; o sürüm HTTP durumunu kaydetmiyordu). Aynı `fetchGeneration` düzeltmesiyle 17:10'da alındı.
 
 Gözlem: CodePartner'ın önek tahmini (karakter/4 ≈ 1503 token) Türkçe metinde gerçek tokenlaşmanın (≈3032) yarısı çıktı. Eşik kararında tahmin düşük kaldığı için risk yalnızca önbellek parametresinin gereksiz yere gönderilmemesi yönünde; ileride tokenizer tabanlı sayım düşünülebilir.
+
+Mock doğrulamaları:
+
+| Madde | Sonuç |
+|---|---|
 | İstek gövdesinde yalnızca belgelenmiş alanlar, desteksiz modelde `cache_control` yok, sabit `session_id` | PASS (mock, gerçek HTTP gövdesi; E2E'de sahte OpenRouter'a giden gerçek istek) |
 | Önbellek eşiği (minCacheTokens) doküman değerleriyle | PASS (düzeltildi: Haiku 5.5/Opus 5.5/Sonnet 5.5 → 512; önceki kod Haiku için 4096 kullanıyordu) |
 
@@ -139,10 +148,7 @@ Not: Sessiz kurulum, kurulum boyunca kullanıcının masaüstüne ve Başlat men
 | Yükseltme/kurulum E2E | PASS — 9/9 |
 
 ## Kullanıcıdan beklenenler
-- **OpenRouter:** gerçek testler tamamlandı; yalnızca sağlayıcı metadatası (`/generation`) için düzeltilmiş testin yeniden çalıştırılması bekleniyor (maliyet ≈ $0.00002):
-  ```powershell
-  npm run test:real -- openrouter --model meta-llama/llama-3.1-8b-instruct --max-usd 0.02
-  ```
+- **OpenRouter ve prompt önbelleği:** tamamlandı, tüm maddeler PASS (gerçek). Kullanıcıdan beklenen bir şey yok.
 - **Anthropic API ve gerçek Claude Code:** Anthropic API anahtarı bekleniyor. Anahtar sorulduğunda gizli olarak yapıştırılabilir (kaydedilmez):
   ```powershell
   npm run test:real -- anthropic --model claude-haiku-5-5 --max-usd 0.05
