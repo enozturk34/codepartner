@@ -450,7 +450,8 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   }))
   router.handle('usage:unified', S['usage:unified'], ({ filters }) => {
     const r = unifiedCost(repos, filters, (p) => (providers.isCloud(p) ? 'cloud' : 'local'))
-    return { ...r, subscription: { ...r.subscription, enabled: settings.get().claudeAgent.authMode === 'subscription' } }
+    const on = settings.get().claudeAgent.authMode === 'subscription'
+    return { ...r, subscription: { ...r.subscription, enabled: on, reason: on ? '' : r.subscription.reason } }
   })
   // Hesap kullanımı: OpenRouter GET /key (60 sn önbellek), Claude aboneliği son gözlenen kota + CodePartner payı
   let orAccountCache: { at: number; key: string; value: AccountUsageReport['openrouter'] } | null = null
@@ -497,7 +498,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
       installUrl: CLAUDE_INSTALL_URL,
       hasKey: secrets.has(secretNameFor('anthropic')),
       authMode: cfg.authMode,
-      subscription: { enabled: cfg.authMode === 'subscription' && c.allowed, allowed: c.allowed, reason: SUBSCRIPTION_DISABLED_REASON, checks: c.checks },
+      subscription: { enabled: cfg.authMode === 'subscription' && c.allowed, allowed: c.allowed, reason: cfg.authMode === 'subscription' && c.allowed ? '' : SUBSCRIPTION_DISABLED_REASON, checks: c.checks },
       encryptionAvailable: secrets.available
     }
   })

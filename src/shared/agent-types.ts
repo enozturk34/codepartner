@@ -544,7 +544,7 @@ export interface UnifiedCostReport {
     unknownCalls: number
     freeCalls: number
   }
-  /** Claude aboneliği: her zaman devre dışı (claude.ai girişi kullanılmaz) */
+  /** Claude aboneliği: ayara göre (9.7); çalıştırma sayısı claude-subscription kayıtlarından */
   subscription: { enabled: boolean; reason: string; calls: number }
   claudeAgent: { calls: number; estimatedUsd: number }
   local: { calls: number; inputTokens: number; outputTokens: number; unknownUsageCalls: number }

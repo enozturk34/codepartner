@@ -21,8 +21,9 @@ import { createInterface } from 'node:readline'
 import type { ClaudeRateLimit, ClaudeRateWindow } from '@shared/types'
 
 export const CLAUDE_INSTALL_URL = 'https://code.claude.com/docs/en/setup'
+/** Abonelik modu kapalıyken gösterilen gerekçe (9.7: abonelik uygunluk kontrolüyle açılabilir) */
 export const SUBSCRIPTION_DISABLED_REASON =
-  "Abonelik (claude.ai girişi) modu devre dışı: Anthropic'in Agent SDK dokümanına göre önceden onay almamış üçüncü taraf ürünler claude.ai girişini veya abonelik limitlerini sunamaz; API anahtarı kimlik doğrulaması kullanılmalıdır. CodePartner bu nedenle Claude görevlerini yalnızca Anthropic API anahtarınızla (Windows DPAPI ile şifreli) çalıştırır."
+  "Abonelik modu kapalı: Claude görevleri Anthropic API anahtarınızla (Windows DPAPI ile şifreli) çalışır. Claude aboneliğinizi kullanmak için Ayarlar → Claude Agent'ta abonelik modunu seçin; yalnızca uygunluk kontrolü geçerse açılır (Anthropic imzalı resmi Claude Code, kendi aboneliğinizle resmi giriş, Ticari Koşullar ve bireysel kullanım beyanı). CodePartner Claude giriş bilgilerinizi (OAuth token) okumaz veya saklamaz."
 
 export type ExecFn = (file: string, args: string[], opts: { timeoutMs: number; env?: NodeJS.ProcessEnv }) => Promise<{ stdout: string; stderr: string; code: number }>
 
