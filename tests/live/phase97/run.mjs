@@ -65,18 +65,43 @@ function askHidden(question) {
   })
 }
 
+/** Yapıştırmada gelen tırnak, <>, boşluk ve satır sonlarını temizler */
+const clean = (k) => k.replace(/[\s"'<>`]/g, '')
+/** Anahtarı göstermeden biçimini tanılar; sorun varsa temizler veya yeniden sorulmak üzere siler */
+function checkKey(name, prefix) {
+  const value = env[name]
+  if (!value) return
+  const problems = []
+  if (!value.startsWith(prefix)) problems.push(`"${prefix}" ile başlamıyor`)
+  if (/\s/.test(value)) problems.push('boşluk veya satır sonu içeriyor')
+  if (/[<>"'`]/.test(value)) problems.push('tırnak veya <> işareti içeriyor')
+  if (/anahtar/i.test(value)) problems.push('yer tutucu metin gibi görünüyor')
+  if (!problems.length) return
+  const msg = `Ortamdaki ${name} geçerli anahtar biçiminde değil (${problems.join(', ')}; ${value.length} karakter).`
+  const fixed = clean(value)
+  if (fixed.startsWith(prefix) && !/anahtar/i.test(fixed)) {
+    console.log(`${msg} Fazla karakterler temizlendi (${fixed.length} karakter).`)
+    env[name] = fixed
+  } else {
+    console.log(`${msg} Yeni anahtar sorulacak.`)
+    delete env[name]
+  }
+}
+checkKey('OPENROUTER_API_KEY', 'sk-or-')
+checkKey('ANTHROPIC_API_KEY', 'sk-ant-')
+
 const needsOr = ['openrouter', 'cache', 'all'].includes(suite)
 const needsAnthropic = ['anthropic', 'claude', 'all'].includes(suite)
 if (process.stdin.isTTY) {
   if (needsOr && !env.OPENROUTER_API_KEY) {
-    const k = await askHidden('OpenRouter API anahtarını yapıştırıp Enter\'a basın (ekranda görünmez, kaydedilmez; atlamak için boş Enter): ')
+    const k = clean(await askHidden('OpenRouter API anahtarını yapıştırıp Enter\'a basın (ekranda görünmez, kaydedilmez; atlamak için boş Enter): '))
     if (k) {
       env.OPENROUTER_API_KEY = k
       console.log(k.startsWith('sk-or-') ? `Anahtar alındı (${k.length} karakter).` : 'Uyarı: anahtar "sk-or-" ile başlamıyor; yine de denenecek.')
     }
   }
   if (needsAnthropic && !env.ANTHROPIC_API_KEY) {
-    const k = await askHidden('Anthropic API anahtarını yapıştırıp Enter\'a basın (ekranda görünmez, kaydedilmez; atlamak için boş Enter): ')
+    const k = clean(await askHidden('Anthropic API anahtarını yapıştırıp Enter\'a basın (ekranda görünmez, kaydedilmez; atlamak için boş Enter): '))
     if (k) {
       env.ANTHROPIC_API_KEY = k
       console.log(k.startsWith('sk-ant-') ? `Anahtar alındı (${k.length} karakter).` : 'Uyarı: anahtar "sk-ant-" ile başlamıyor; yine de denenecek.')

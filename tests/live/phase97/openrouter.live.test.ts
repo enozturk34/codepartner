@@ -138,7 +138,8 @@ describe.skipIf(!ready)('OpenRouter gerçek API', () => {
       badKey = `${err instanceof ProviderHttpError ? err.status : '?'} ${(err as Error).message}`
     }
     const leaked = badModel.includes(KEY!) || badKey.includes(KEY!)
-    report.add({ id: 'errors', title: 'Hata durumları (geçersiz model 4xx, geçersiz anahtar 401) ve anahtar sızmaması', verdict: /^4\d\d/.test(badModel) && /^401/.test(badKey) && !leaked ? 'PASS' : 'FAIL', detail: `model: ${badModel.slice(0, 120)} | anahtar: ${badKey.slice(0, 120)}` })
+    // Geçersiz model testi geçerli anahtarla yapılır: 401 (kimlik hatası) model hatası sayılmaz
+    report.add({ id: 'errors', title: 'Hata durumları (geçersiz model 400/404, geçersiz anahtar 401) ve anahtar sızmaması', verdict: /^(400|404)/.test(badModel) && /^401/.test(badKey) && !leaked ? 'PASS' : 'FAIL', detail: `model: ${badModel.slice(0, 120)} | anahtar: ${badKey.slice(0, 120)}` })
   })
 })
 
