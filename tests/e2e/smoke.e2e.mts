@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:
 import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
-import { startMockServer } from '../mock-llm-server.mts'
+import { startMockServer, type ScriptedTurn } from '../mock-llm-server.mts'
 import { startTestApp, TEST_APP_TITLE } from '../fixtures/test-app.mts'
 
 const root = path.resolve(import.meta.dirname, '../..')
@@ -71,9 +71,30 @@ const web = await (async () => {
   await new Promise<void>((res) => srv.listen(0, '127.0.0.1', res))
   return { url: `http://127.0.0.1:${(srv.address() as { port: number }).port}/`, close: () => srv.close() }
 })()
+// Aşama 10.4: orchestrator istemleri (planlayıcı, alt ajanlar, sentez) ana betik sırasını bozmadan yanıtlanır
+const ORCH_PLAN = {
+  analysis: { taskType: 'research', complexity: 'complex', requiredCapabilities: ['code_read'], expectedOutput: 'Rapor', privacy: 'cloud_allowed' },
+  mode: 'delegate',
+  summary: 'ORCH-E2E: önce araştırma, sonra inceleme.',
+  tasks: [
+    { id: 'T1', title: 'README araştırması', description: 'ORCH-E2E README dosyasını incele ve projeyi özetle', agent: 'research', dependsOn: [], expectedOutput: 'Özet', completionCriteria: 'README okunmuş' },
+    { id: 'T2', title: 'Kod incelemesi', description: 'ORCH-E2E kaynak kodunu incele', agent: 'review', dependsOn: ['T1'], expectedOutput: 'Bulgular', completionCriteria: 'İnceleme raporu' },
+    { id: 'T3', title: 'Arka plan müziği', description: 'ORCH-E2E tanıtım için müzik üret', agent: 'creative', capability: 'music_generation', dependsOn: [], expectedOutput: 'Müzik dosyası', completionCriteria: 'Dosya üretilmiş' }
+  ]
+}
+const orchRoute = (b: Body): ScriptedTurn | null => {
+  const sys = String(b.messages?.[0]?.content ?? '')
+  if (!JSON.stringify(b.messages ?? []).includes('ORCH-E2E')) return null
+  if (sys.startsWith("Sen CodePartner'ın MERKEZİ ORCHESTRATOR")) return { text: JSON.stringify(ORCH_PLAN) }
+  if (sys.startsWith("Sen CodePartner'ın merkezi orchestrator modelisin")) return { text: 'ORCH-E2E sentez: araştırma ve inceleme tamamlandı; müzik üretimi bu kurulumda desteklenmiyor.' }
+  if (sys.startsWith("Sen CodePartner'ın araştırma ajanısın")) return { text: 'ORCH-E2E araştırma raporu: README bir demo projesi.' }
+  if (sys.startsWith("Sen CodePartner'ın inceleme ajanısın")) return { text: 'ORCH-E2E inceleme raporu: sorun yok.' }
+  return null
+}
 const mock = await startMockServer({
   delayMs: 30,
   openRouterKey: OR_KEY,
+  route: orchRoute,
   script: [
     { text: 'Merhaba, ben Gemma (sahte sunucu).' },
     { text: 'Önce README dosyasını okuyorum.', toolCalls: [{ name: 'read_file', args: { path: 'README.md' } }] },
@@ -797,6 +818,63 @@ try {
     assert.equal(await page.locator('[data-testid="video-enabled"] button').isDisabled(), true)
     await page.screenshot({ path: path.join(shots, '35-video-settings.png') })
     await page.getByRole('button', { name: 'Sohbete dön' }).click()
+  })
+
+  await step('Merkezi Orchestrator (10.4): ayarlar, yetenekler; plan onayı, bağımlı alt ajanlar, desteklenmeyen görev, Ajan Merkezi', async () => {
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'Merkezi Orchestrator', exact: true }).click()
+    await page.locator('#orch-enabled').click()
+    await page.getByTestId('orch-approval').getByRole('button', { name: 'Onay bekle' }).click()
+    // Yetenekler: kurulmayanlar "Yok" (müzik, ses üretimi, motion design, video modeli)
+    await page.getByTestId('orch-capabilities').waitFor({ timeout: 10000 })
+    for (const id of ['music_generation', 'audio_generation', 'motion_design', 'ai_video_model']) {
+      assert.equal(await page.locator(`[data-testid="orch-capabilities"] [data-cap="${id}"]`).getAttribute('data-available'), 'false', `${id} kullanılamaz görünmeli`)
+    }
+    assert.equal(await page.locator('[data-testid="orch-capabilities"] [data-cap="code_write"]').getAttribute('data-available'), 'true')
+    // Model listesi sağlayıcılardan dinamik; seçilen modelin yetenek bilgisi görünür, sonra oturum modeline dönülür
+    const sel = page.getByTestId('orch-central-model')
+    const values = await sel.locator('option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value).filter(Boolean))
+    assert.ok(values.length >= 2, 'merkezi model listesi sağlayıcılardan gelmeli')
+    assert.ok(values.some((v) => v.startsWith('claude-agent|')), 'Claude Agent listede olmalı')
+    const local = values.find((v) => v.startsWith('ollama|') || v.startsWith('lmstudio|'))!
+    await sel.selectOption(local)
+    await page.getByTestId('orch-model-info').waitFor({ timeout: 10000 })
+    assert.match(await page.getByTestId('orch-model-info').innerText(), /Bağlam:[\s\S]*Tool calling:[\s\S]*Vision:[\s\S]*Streaming:[\s\S]*Maliyet: Yerel/)
+    await page.screenshot({ path: path.join(shots, '36-orchestrator-settings.png') })
+    await sel.selectOption('')
+    await page.waitForFunction(async () => {
+      const r = await window.codepartner.invoke('settings:get')
+      return r.ok && r.data.orchestrator.enabled && r.data.orchestrator.centralModel === null && r.data.orchestrator.planApproval === 'ask'
+    })
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
+    const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
+    await box.fill('ORCH-E2E: Ürün tanıtım web sitesi için README ve kaynak kodu araştır ve ayrıca kod incelemesi yap, sonra tanıtım müziği de üret ve rapor hazırla.')
+    await box.press('Enter')
+    const card = page.locator('[data-testid="orchestration-card"][data-status="awaiting_approval"]')
+    await card.waitFor({ timeout: 30000 })
+    assert.equal(await card.locator('[data-testid="plan-task"]').count(), 3)
+    assert.equal(await card.locator('[data-testid="plan-task"][data-task="T3"]').getAttribute('data-status'), 'unsupported')
+    // Onay verilmeden hiçbir alt ajan isteği gitmez
+    const subBefore = mock.requests.filter((r) => /chat\/completions$/.test(r.url) && /^Sen CodePartner'ın (araştırma|inceleme) ajanısın/.test(String((r.body as Body | null)?.messages?.[0]?.content ?? '')) && JSON.stringify(r.body).includes('ORCH-E2E')).length
+    assert.equal(subBefore, 0)
+    await page.screenshot({ path: path.join(shots, '37-orchestrator-plan.png') })
+    await card.getByTestId('plan-approve').click()
+    await page.getByText('ORCH-E2E sentez: araştırma ve inceleme tamamlandı').first().waitFor({ timeout: 60000 })
+    // Bağımlılık sırası: inceleme isteği araştırma raporunu içerir
+    const reviewReq = mock.requests.find((r) => /^Sen CodePartner'ın inceleme ajanısın/.test(String((r.body as Body | null)?.messages?.[0]?.content ?? '')) && JSON.stringify(r.body).includes('ORCH-E2E'))
+    assert.ok(reviewReq && JSON.stringify(reviewReq.body).includes('ORCH-E2E araştırma raporu'), 'bağımlı görev önceki raporu almalı')
+    // Ajan Yönetim Merkezi: ana ajan + 2 alt ajan, plan kartı tamamlanmış görevlerle (müzik desteklenmiyor → kısmi)
+    await page.getByTestId('nav-agents').click()
+    await page.getByTestId('agents-tab-agents').click()
+    await page.locator('[data-testid="agent-row"][data-role="main"]').filter({ hasText: 'ORCH-E2E' }).first().click()
+    const detailCard = page.getByTestId('agent-detail').getByTestId('orchestration-card')
+    await detailCard.waitFor({ timeout: 10000 })
+    assert.equal(await detailCard.getAttribute('data-status'), 'failed')
+    assert.equal(await detailCard.locator('[data-testid="plan-task"][data-status="completed"]').count(), 2)
+    assert.match(await detailCard.getByTestId('orchestration-total').innerText(), /Toplam:/)
+    await page.screenshot({ path: path.join(shots, '38-orchestrator-agents.png') })
+    await page.getByTestId('nav-agents').click()
+    await page.evaluate(() => window.codepartner.invoke('settings:update', { orchestrator: { enabled: false } }))
   })
 
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {

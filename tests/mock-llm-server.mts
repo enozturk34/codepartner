@@ -23,6 +23,8 @@ export interface MockOptions {
   script?: Array<ScriptedTurn | ((body: { messages?: Array<{ role: string; content: unknown }> }) => ScriptedTurn)>
   /** OpenRouter benzeri uç noktalar için geçerli API anahtarı (/api/v1/key, /api/v1/chat/completions) */
   openRouterKey?: string
+  /** İsteğe göre yanıt (ör. orchestrator planlayıcı/alt ajan istemleri); null → betikteki sıradaki tur. Betik sırasını tüketmez. */
+  route?: (body: { messages?: Array<{ role: string; content: unknown }> }) => ScriptedTurn | null
 }
 
 /** OpenRouter /models yanıtının küçük ama gerçekçi bir kopyası */
@@ -51,6 +53,7 @@ export const OR_MODELS = [
 export async function startMockServer(opts: MockOptions = {}): Promise<MockServer> {
   const requests: MockServer['requests'] = []
   let chatCount = 0
+  let routedCount = 0
   // Aşama 10.1 model yöneticisi: indirilen ve bellekte yüklü sahte Ollama modelleri
   const pulled = new Set<string>()
   const loaded = new Set<string>()
@@ -141,9 +144,10 @@ export async function startMockServer(opts: MockOptions = {}): Promise<MockServe
           if (opts.failChat) return json(500, { error: { message: 'model yüklenemedi' } })
           res.writeHead(200, { 'Content-Type': 'text/event-stream' })
           const send = (o: unknown): boolean => res.write(`data: ${JSON.stringify(o)}\n\n`)
-          if (opts.script) {
-            const idx = Math.min(chatCount++, opts.script.length - 1)
-            const entry = opts.script[idx]!
+          const routed = opts.route?.(b as { messages?: Array<{ role: string; content: unknown }> }) ?? null
+          if (routed || opts.script) {
+            const idx = routed ? 10_000 + routedCount++ : Math.min(chatCount++, opts.script!.length - 1)
+            const entry = routed ?? opts.script![idx]!
             const turn = typeof entry === 'function' ? entry(b as { messages?: Array<{ role: string; content: unknown }> }) : entry
             if (turn.text) {
               // Metni iki parçada akıt (streaming'i sınamak için)
