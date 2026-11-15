@@ -130,6 +130,15 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - Tüm sayılar `usage_records`'tan tek geçişte türetilir; birleşik toplam = oturum toplamı = kök ajanın alt ağaç toplamı (çift sayım yok, testle doğrulandı). Her kayıt fiyat anlık görüntüsüne (`pricing_id`) bağlıdır; fiyat değişse de geçmiş maliyet değişmez, kullanılan fiyat sürümü sayısı gösterilir.
 - Testler: `tests/unified-cost.test.ts` (3), E2E'ye birleşik maliyet adımı.
 
+## Aşama 9.7'de yapılanlar (Üretim sertleştirmesi ve gerçek sağlayıcı doğrulaması)
+- **Claude Code izin köprüsü:** Claude Agent → CodePartner MCP Tool Bridge (127.0.0.1, görev başına belirteç) → `runTool` → Zod → Permission Engine → dosya kilidi → araç yürütme. CLI yerleşik araçları `--tools ""` ile kapalı, yalnızca `mcp__codepartner__*` izinli (`dontAsk`). Ask modunda onay CodePartner arayüzünde istenir.
+- **Kapatılan açık:** proje `.claude/settings.json` `env` bloğu (ör. `ANTHROPIC_BASE_URL` ile anahtar yönlendirme) `claude -p`'de `--bare` ile bile uygulanıyordu; artık `--setting-sources user`, kancalar kapalı, `--strict-mcp-config`.
+- **Denetim günlükleri (migration 9):** `file_changes` ajan kimliği ve önceki/yeni içerik SHA-256'sı; `command_log` (komut, çalışma dizini, çıkış kodu, zaman aşımı/iptal, çıktı). Yerleşik ajan için de geçerli.
+- **Abonelik/API ayrımı:** iki ayrı seçenek; abonelik yalnızca uygunluk kontrolüyle (Anthropic imzalı ikili, kullanıcının resmi girişi, Ticari Koşullar ve bireysel kullanım beyanı); abonelik kullanımı `cost_source = subscription` ($0 API) ile ayrı raporlanır.
+- **Önbellek eşiği düzeltmesi:** `minCacheTokens` model başına doküman değerleri (Haiku 5.5/Opus 5.5/Sonnet 5.5 512; Opus 4.7 2048; Opus 4.6/Haiku 4.5 4096).
+- **Gerçek sağlayıcı test düzeneği:** `npm run test:real -- openrouter|cache|anthropic|claude|all` (bütçe ön kontrolü, anahtar yalnızca ortamdan).
+- **Paketleme:** 0.2.0 installer; `tests/e2e/upgrade.e2e.mts` ile 0.1.0 → 0.2.0 yükseltme, migration, ayar/veri korunması, paneller, yeniden açma ve kaldırma.
+
 ## Bilinen sınırlamalar / sonraki adımlar
 - **Aşama 9 gerçek sağlayıcı doğrulaması yapılmadı:** Usage/Cost Engine, prompt önbelleği, yönlendirici ve benchmark sahte sağlayıcı (gerçek OpenRouter/OpenAI biçiminde SSE) ile test edildi. Gerçek OpenRouter anahtarı, Anthropic API anahtarı ve çalışan yerel model bu makinede yok. Ayrıntı: `CODEPARTNER_PHASE_9_REPORT.md`.
 - **Claude Agent:** CLI'ın kendi araçları (Read/Edit/Write…) CodePartner izin motorundan geçmez; bu yüzden Bash hiç verilmez ve Edit/Write yalnızca Auto/Bypass + kod rolünde açılır. Bu düzenlemeler CodePartner değişiklik günlüğünde görünmez (Git checkpoint ile geri alınır) ve dosya kilitlerine tabi değildir. Kullanım çağrı başına değil CLI çalıştırması (model) başına kaydedilir; maliyet CLI'ın istemci tarafı tahminidir.

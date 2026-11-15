@@ -1,0 +1,131 @@
+# CodePartner — Aşama 9.7 Raporu: Üretim Sertleştirmesi ve Gerçek Sağlayıcı Doğrulaması
+
+Tarih: 2026-11-15 · Dal: `main` · Sürüm: 0.2.0
+
+İşaretler: **PASS** (doğrulandı) · **FAIL** (başarısız) · **NOT TESTED** (gerekli erişim/veri yok) · **BLOCKED** (kural/uygunluk gereği bilinçli olarak çalıştırılmadı).
+Sahte (mock) doğrulamalar gerçek sağlayıcı testlerinden ayrı tablolarda gösterilmiştir.
+
+## Commit'ler
+| Commit | Kapsam |
+|---|---|
+| `631d66f` | 9.7a — Claude Agent MCP izin köprüsü, denetim günlükleri (migration 9), abonelik/API ayrımı, proje ayarlarından anahtar sızdırma açığının kapatılması |
+| `9c0ae3f` | 9.7b — Gerçek sağlayıcı test düzeneği (bütçeli), önbellek eşiği (minCacheTokens) düzeltmesi |
+| (bu commit) | 9.7c — 0.2.0 installer, kurulum/yükseltme/kaldırma testi, dokümanlar ve bu rapor |
+
+## Depo olayı (bildirim)
+Çalışma sırasında `.git/refs/heads/main` dosyası tamamen sıfır baytla dolmuş halde bulundu (dosya sistemi düzeyinde bozulma; büyük olasılıkla ani kapanma/çökme). Git nesneleri sağlamdı (`git fsck` yalnızca bu ref'i bildirdi). Bozuk dosya yedeklendi ve dal, reflog'daki son commit'e (`631d66f`) geri bağlandı; veri kaybı yok, `git fsck` temiz. Aynı anda klasörde iki canlı test dosyası (`cache.live.test.ts`, `anthropic.live.test.ts`) bulundu; içerikleri incelendi, tasarımla uyumlu ve doğru oldukları için olduğu gibi kullanıldı.
+
+## 1. Claude Code Permission Bridge
+Mimari: **Claude Agent → CodePartner MCP Tool Bridge → Permission Engine → Tool Execution Engine**
+
+| Madde | Sonuç | Kanıt |
+|---|---|---|
+| Yerleşik araçlar (Read/Edit/Write/Bash…) kapalı, yalnızca köprü araçları | PASS (mock CLI) | `--tools ""`, `--allowedTools mcp__codepartner__*`, `--permission-mode dontAsk` (resmi CLI/permissions dokümanı) |
+| Dosya okuma/yazma/düzenleme/silme/taşıma, terminal, Git → köprü → izin motoru | PASS (mock CLI, gerçek MCP istemcisiyle) | `tests/claude-agent.test.ts` |
+| Ask modu: yazma ve komut CodePartner arayüzünde onay ister; onay/ret uygulanır | PASS (mock CLI) | onayla dosya oluşur, retle oluşmaz ve Claude reddi araç sonucu olarak alır |
+| Auto modu: proje içi yazma onaysız; güvenli listede olmayan komut onay ister | PASS (mock CLI) | |
+| Role kapalı araç (ör. araştırma ajanında silme) listelenmez, çağrılırsa reddedilir | PASS (mock CLI) | |
+| Değişiklik günlüğü: Agent ID, Session ID, yol, önceki hash, yeni hash, zaman, işlem | PASS (mock + E2E) | migration 9; ajan detayında "Değişiklik günlüğü" |
+| Komut günlüğü: komut, çalışma dizini, çıkış kodu, sonuç | PASS (mock + E2E) | `command_log` |
+| Köprü güvenliği: belirteçsiz/yanlış belirteç 401, tarayıcı Origin 403, yalnızca 127.0.0.1 | PASS | |
+| Proje `.claude/settings.json` `env` bloğu ile API anahtarının başka sunucuya yönlendirilmesi | PASS (açık kapatıldı) | `--setting-sources user`, `--settings '{"disableAllHooks":true}'`, `--strict-mcp-config` |
+| Gerçek Claude Code ile köprü | NOT TESTED | Anthropic API anahtarı yok (aşağıda §6) |
+
+**Claude Agent'ın CodePartner kontrolünden kaçabileceği yerler (kalan riskler):**
+- Kullanıcının kendi `~/.claude/settings.json` dosyasındaki `env` bloğu ve kurumsal (managed) politikalar uygulanır — kullanıcının/kurumun kendi yapılandırmasıdır, CodePartner değiştirmez.
+- Abonelik modunda `--bare` kullanılmaz (bare OAuth girişini okumaz); kullanıcı düzeyindeki skill/plugin/CLAUDE.md yüklenebilir. Araçlar yine yalnızca köprüden geçer; plugin'lerin MCP sunucuları `--strict-mcp-config` ile yüklenmez.
+- CLI init olayında yerleşik bir araç bildirilirse veya köprü dışı bir `tool_use` görülürse ajan olayına uyarı yazılır (kanıt toplamak için); gerçek CLI ile bu durum gözlenmedi çünkü gerçek görev çalıştırılamadı.
+- Önceki sürümde (9.2) Claude'un Edit/Write araçları izin motorunu, değişiklik günlüğünü ve dosya kilitlerini atlıyordu — 9.7a ile giderildi.
+
+## 2. Claude Code Authentication
+İncelenen resmi belgeler: code.claude.com/docs/en/legal-and-compliance, /headless, /cli-reference, /permissions, /mcp, /agent-sdk/cost-tracking.
+
+Özet: OAuth (abonelik) Claude Code ve Anthropic uygulamaları içindir; üçüncü taraf geliştiriciler claude.ai girişini sunamaz, kimlik bilgilerini/oturum token'larını toplayamaz/saklayamaz, abonelik kullanımına aracılık edemez. Son kullanıcının değiştirilmemiş Claude Code ikili dosyasına kendi aboneliğiyle Anthropic'in akışıyla giriş yapması engellenmez. Claude Code'u ürün içinde çalıştırmak Ticari Koşulların kabulünü ve ikili dosyanın değiştirilmemesini, yerleşik kimlik doğrulama yöntemlerinin kaldırılmamasını gerektirir.
+
+| Madde | Sonuç |
+|---|---|
+| Abonelik ve API anahtarı ayrı seçenekler | PASS |
+| OAuth token okunmaz/dışa aktarılmaz/veritabanına kopyalanmaz (kaynak taraması, auth status'tan yalnızca genel alanlar, alt sürece OAuth değişkeni aktarılmaz) | PASS |
+| Değiştirilmemiş resmi ikili dosya: Authenticode imzası (gerçek CLI) | PASS — `Valid`, `CN="Anthropic, PBC"` |
+| Uygunluk kontrolü (imza + kullanıcının resmi girişi + Ticari Koşullar ve bireysel kullanım beyanı) | PASS (mock); gerçek ortamda kontrol çalıştı |
+| Abonelik modu bu makinede | **BLOCKED** — kullanıcı giriş yapmamış (`authMethod: none`) ve beyanlar verilmemiş; uygunluk geçmeden etkinleşmez (E2E'de denendi, reddedildi) |
+| Dağıtım için ticari koşul uygunluğu | **BLOCKED / kullanıcı kararı** — CodePartner'ı dağıtan tarafın Anthropic Ticari Koşullarını kabul edip etmediğini yazılım doğrulayamaz; beyan olmadan abonelik kapalı kalır |
+
+Not: API anahtarı modunda `--bare` (resmi, belgelenmiş bayrak) kullanılır; bu, ikili dosyayı değiştirmez ve abonelik yöntemi üründen kaldırılmamıştır (ayrı seçenek olarak mevcuttur). Bu yorum dağıtım öncesi Anthropic ile teyit edilmelidir.
+
+## 3. OpenRouter gerçek API testi
+Düzenek: `npm run test:real -- openrouter --model <düşük maliyetli model> --max-usd 0.02` (anahtar: `OPENROUTER_API_KEY` ortam değişkeni). Kapsam: gerçek HTTP, gerçek streaming, tool calling, input/output token, gerçek maliyet (`usage.cost`), sağlayıcı metadatası (`/generation`), hata durumları (geçersiz model, geçersiz anahtar), kullanım kaydı, anahtarın loglara/sonuç dosyasına yazılmaması. Her istekten önce en kötü durum maliyeti bütçeyle denetlenir.
+
+| Madde | Sonuç |
+|---|---|
+| Tüm gerçek OpenRouter maddeleri | **NOT TESTED** — `OPENROUTER_API_KEY` ve model seçimi bekleniyor |
+| Düzeneğin anahtarsız çalışması (NOT TESTED raporu, anahtar yok kontrolü) | PASS |
+
+## 4. Prompt caching gerçek testi
+Düzenek: `npm run test:real -- cache --model <model> --max-usd 0.03`. Aynı model/sağlayıcı, sabit önek, aynı `session_id` ile iki ardışık istek; 1. istekte cache write, 2. istekte cache read sağlayıcı yanıtından okunur (cached tokens, cache write tokens, normal input, output, maliyetler, `cache_discount`). Cache hit yoksa neden belirlenir (minimum token, TTL, değişen önek, sağlayıcı değişimi, model desteği, eksik yanıt alanı). Gerçek isabet kanıtlanmadan tasarruf hesaplanmaz.
+
+| Madde | Sonuç |
+|---|---|
+| Gerçek cache write / read / tasarruf | **NOT TESTED** — anahtar bekleniyor |
+| İstek gövdesinde yalnızca belgelenmiş alanlar, desteksiz modelde `cache_control` yok, sabit `session_id` | PASS (mock, gerçek HTTP gövdesi; E2E'de sahte OpenRouter'a giden gerçek istek) |
+| Önbellek eşiği (minCacheTokens) doküman değerleriyle | PASS (düzeltildi: Haiku 5.5/Opus 5.5/Sonnet 5.5 → 512; önceki kod Haiku için 4096 kullanıyordu) |
+
+## 5. Gerçek Anthropic API testi (abonelikten ayrı)
+Düzenek: `npm run test:real -- anthropic --model claude-haiku-5-5 --max-usd 0.05` (resmi `@anthropic-ai/sdk`, `ANTHROPIC_API_KEY`). System bloğunda `cache_control`; `cache_creation_input_tokens` / `cache_read_input_tokens` / `input_tokens` / `output_tokens` API yanıtından.
+
+| Madde | Sonuç |
+|---|---|
+| Bağlantı, kullanım metrikleri, önbellek yazma/okuma | **NOT TESTED** — `ANTHROPIC_API_KEY` bekleniyor |
+
+## 6. Gerçek Claude Code testi
+Düzenek: `npm run test:real -- claude --max-usd 0.10` (API anahtarı yolu; görev resmi CLI + köprü + gerçek AgentRuntime ile).
+
+| Madde | Sonuç |
+|---|---|
+| Resmi CLI kurulumu ve sürümü | **PASS (gerçek)** — 2.1.291, `%USERPROFILE%\.local\bin\claude.exe` |
+| Değiştirilmemiş ikili dosya imzası | **PASS (gerçek)** — Anthropic, PBC |
+| Giriş durumu okunması (token okunmadan) | **PASS (gerçek)** — `loggedIn=false` |
+| Abonelikle görev | **BLOCKED** — giriş/uygunluk yok |
+| API anahtarıyla görev: başlatma, streaming olayları, köprü araç çağrıları, dosya değişikliği, izin denetimi, işlem kaydı, iptal, kullanım metrikleri | **NOT TESTED** — `ANTHROPIC_API_KEY` bekleniyor (aynı akış sahte CLI ile PASS) |
+
+## 7. Paketlenmiş uygulama
+`npm run dist` → `release/CodePartner-Setup-0.2.0.exe` (imzasız, ≈122 MB). Kurulum testi geliştirme ortamından ayrıdır: ayrı geçici kurulum klasörü ve ayrı kullanıcı verisi (`CODEPARTNER_USER_DATA`); gerçek `%APPDATA%\CodePartner` kullanılmadı. Görünmeyen masaüstünde çalıştırıldı.
+
+`tests/e2e/upgrade.e2e.mts` (0.1.0 installer → 0.2.0 installer):
+
+| Madde | Sonuç |
+|---|---|
+| Kurulum (sessiz, eski sürüm) ve ilk açılış | PASS |
+| Eski sürümde gerçek veri (ayarlar, DPAPI şifreli anahtar, proje, oturum, sohbet, hafıza) | PASS |
+| Yükseltme kurulumu (aynı klasör) | PASS |
+| İlk açılış: sürüm 0.2.0, SQLite migration 5 → 9 | PASS |
+| Eski ayarların ve verilerin korunması; yeni ayarların varsayılanlarla eklenmesi | PASS |
+| Sağlayıcı bağlantıları (şifreli anahtar yükseltme sonrası çözülür, yerel sağlayıcı bağlanır) | PASS (sahte sağlayıcı) |
+| Agent Control Center (yeni sohbet → ajan kaydı, kullanım, panel) | PASS |
+| Model performans paneli, önbellek ayarları, Claude Code yapılandırması | PASS |
+| Kapatma ve yeniden açma | PASS |
+| Kaldırma (program dosyaları, kayıt defteri girdisi, masaüstü kısayolu; kullanıcı verisi korunur) | PASS |
+
+Kurulu 0.2.0 exe üzerinde tam E2E (`CP_E2E_EXE`, 30 adım): **PASS — 30/30** (ayrı kurulum klasörü; ardından sessiz kaldırma: exe, kayıt defteri girdisi, masaüstü ve Başlat menüsü kısayolları temizlendi).
+
+Not: Sessiz kurulum, kurulum boyunca kullanıcının masaüstüne ve Başlat menüsüne kısayol ekler; kaldırmada silinir (testle doğrulandı).
+
+## 8. Test özeti (mock doğrulamaları)
+| Kontrol | Sonuç |
+|---|---|
+| `npm run typecheck` | PASS |
+| Birim/entegrasyon (`npm run isolated -- npx vitest run`) | PASS — 18 dosya, 236/236 (önceki 227 + 9 yeni) |
+| E2E geliştirme yapısı (`tests/e2e/smoke.e2e.mts`) | PASS — 30/30 (önceki 29 + 9.7 güvenlik adımı) |
+| Yükseltme/kurulum E2E | PASS — 9/9 |
+
+## Kullanıcıdan beklenenler
+Gerçek sağlayıcı testleri ücretli istek gerektirir ve anahtarlarınız sohbete yazılmamalıdır. Kendi terminalinizde:
+```powershell
+$env:OPENROUTER_API_KEY = "<anahtar>"
+npm run test:real -- openrouter --model <düşük maliyetli model id> --max-usd 0.02
+npm run test:real -- cache --model <önbellek destekli model id> --max-usd 0.03
+$env:ANTHROPIC_API_KEY = "<anahtar>"
+npm run test:real -- anthropic --model claude-haiku-5-5 --max-usd 0.05
+npm run test:real -- claude --max-usd 0.10
+```
+Sonuçlar `tests/live/phase97/results/*.json` dosyalarına yazılır (anahtar içermez); bu rapor o sonuçlarla güncellenecektir. Abonelik yolu için önce `claude auth login` ile kendi aboneliğinize giriş yapmanız ve Ayarlar → Claude Agent'taki beyanları vermeniz gerekir; ticari dağıtım koşulu sizin kararınızdır.

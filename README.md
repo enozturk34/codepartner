@@ -2,12 +2,14 @@
 
 Windows 11 için masaüstü AI kodlama ajanı. Yerel modellerle (Ollama, LM Studio; hedef Gemma 4 12B) ve bulut modellerle (OpenRouter, OpenAI uyumlu özel sağlayıcılar) çalışır. Arayüz Türkçedir.
 
-> **Durum (0.1.0 + Aşama 9):** Aşama 0–9.6 tamamlandı. Aşama 9: Ajan Yönetim Merkezi (canlı ajan durumu, hiyerarşi, olaylar), token/maliyet motoru ve bütçeler, Model Performansı ve kontrollü benchmark, Claude Agent arka ucu (resmi Claude Code CLI, yalnızca Anthropic API anahtarıyla; abonelik modu kapalı), sağlayıcı prompt önbelleği, yerel bağlam ve yanıt önbelleği, akıllı model yönlendirici, birleşik maliyet panosu. Aşama 9 özellikleri sahte sağlayıcıyla test edildi; gerçek sağlayıcı doğrulaması için bkz. [CODEPARTNER_PHASE_9_REPORT.md](CODEPARTNER_PHASE_9_REPORT.md).
+> **Durum (0.2.0):** Aşama 0–9.7 tamamlandı. Aşama 9.7 (üretim sertleştirmesi): Claude Agent'ın tüm dosya/terminal/Git işlemleri CodePartner MCP izin köprüsünden ve izin motorundan geçer; değişiklikler SHA-256 özetleriyle, komutlar çıkış koduyla günlüklenir; Claude aboneliği ve API anahtarı ayrı seçeneklerdir (abonelik yalnızca uygunluk kontrolüyle); yeni installer kurulum/yükseltme/kaldırma testinden geçti. Gerçek sağlayıcı testleri hazır, kullanıcının API anahtarını bekliyor: [CODEPARTNER_PHASE_9_7_REPORT.md](CODEPARTNER_PHASE_9_7_REPORT.md).
+>
+> Aşama 0–9.6: Aşama 9: Ajan Yönetim Merkezi (canlı ajan durumu, hiyerarşi, olaylar), token/maliyet motoru ve bütçeler, Model Performansı ve kontrollü benchmark, Claude Agent arka ucu (resmi Claude Code CLI, yalnızca Anthropic API anahtarıyla; abonelik modu kapalı), sağlayıcı prompt önbelleği, yerel bağlam ve yanıt önbelleği, akıllı model yönlendirici, birleşik maliyet panosu. Aşama 9 özellikleri sahte sağlayıcıyla test edildi; gerçek sağlayıcı doğrulaması için bkz. [CODEPARTNER_PHASE_9_REPORT.md](CODEPARTNER_PHASE_9_REPORT.md).
 >
 > Aşama 0–8 özeti: Aşama 2'deki uygulama içinden model indirme/silme yapılmadı. Ajan proje dosyalarını okur, oluşturur, düzenler; terminal ve Git komutları çalıştırır; isteğe bağlı olarak tarayıcıyı (Playwright) ve Windows uygulamalarını (UI Automation) kullanır. Büyük görevleri alt ajanlara bölebilir, proje hafızası tutar, uzun konuşmaları özetler ve MCP araçlarını kullanır. Tüm ajan akışları sahte model sunucusuyla, paketlenmiş ve kurulmuş uygulamada uçtan uca test edildi. **Gerçek Gemma 4 ile ajan testi henüz yapılmadı** (bkz. [Canlı model testi](#canlı-model-testi)).
 
 ## Kurulum (kullanıcı)
-1. `release/CodePartner-Setup-0.1.0.exe` dosyasını çalıştırın. Kurulum kullanıcı başınadır (yönetici izni gerekmez); klasör seçilebilir; masaüstü ve Başlat menüsü kısayolu oluşturulur.
+1. `release/CodePartner-Setup-0.2.0.exe` dosyasını çalıştırın (0.1.0 üzerine kurulursa veriler ve ayarlar korunarak yükseltilir). Kurulum kullanıcı başınadır (yönetici izni gerekmez); klasör seçilebilir; masaüstü ve Başlat menüsü kısayolu oluşturulur.
 2. Installer imzalı değildir; Windows SmartScreen "Bilinmeyen yayımcı" uyarısı gösterebilir → **Ek bilgi → Yine de çalıştır**.
 3. Kaldırma: **Ayarlar → Uygulamalar → CodePartner → Kaldır**. Oturumlar, ayarlar ve şifreli anahtarlar `%APPDATA%\CodePartner` altında kalır; tamamen silmek için bu klasörü elle silin.
 
@@ -40,8 +42,10 @@ npm 11, yükleme betiklerini yalnızca `package.json → allowScripts` içindeki
 ## Testler
 ```bash
 npm run typecheck          # main/preload, renderer ve e2e için TypeScript
-npm test                   # Vitest birim/entegrasyon testleri (227 test)
-npm run build && npm run test:e2e        # gerçek Electron penceresiyle uçtan uca test (29 adım)
+npm test                   # Vitest birim/entegrasyon testleri (236 test)
+npm run build && npm run test:e2e        # gerçek Electron penceresiyle uçtan uca test (30 adım)
+npm run isolated -- node tests/e2e/upgrade.e2e.mts --old <eski-setup.exe> --new release/CodePartner-Setup-0.2.0.exe   # kurulum/yükseltme/kaldırma (9 adım)
+npm run test:real -- openrouter --model <model> --max-usd 0.02   # gerçek sağlayıcı testleri (anahtar ortam değişkeninden; bkz. 9.7 raporu)
 npm run dist:dir && npm run test:e2e:packaged   # aynı E2E, paketlenmiş CodePartner.exe ile
 npm run test:live          # gerçek yerel modelle canlı test (Ollama/LM Studio çalışıyorsa)
 npm run test:validate      # gerçek modelle tam doğrulama — LM Studio (varsayılan)
@@ -49,6 +53,7 @@ npm run test:validate -- --provider ollama --model gemma4:12b   # aynı doğrula
 ```
 - **Birim/entegrasyon:** yol güvenliği, kalıcılık, sağlayıcılar, araçlar, izin motoru, geri alma, checkpoint, ajan döngüsü, terminal (node-pty), gerçek WinForms test uygulamasında UI Automation, gerçek Edge'de Playwright, alt ajanlar, hafıza, sıkıştırma, gerçek stdio MCP sunucusu.
 - **E2E:** ayrı geçici veri klasörü (`CODEPARTNER_USER_DATA`) ve sahte OpenAI uyumlu sunucu kullanır, gerçek verinize dokunmaz. Ekran görüntüleri `tests/e2e/screenshots/`. Herhangi bir exe'yi test etmek için `CP_E2E_EXE=<yol>`.
+- **Installer doğrulaması (0.2.0):** 0.1.0 kur → veri oluştur → 0.2.0'ı üzerine kur → migration 5→9, ayarlar/şifreli anahtar/veriler korunur → kapat/aç → sessiz kaldır: 9/9. Kurulu 0.2.0 exe'de tam E2E ayrıca çalıştırıldı (sonuç 9.7 raporunda).
 - **Installer doğrulaması (0.1.0):** `CodePartner-Setup-0.1.0.exe /S /D=<klasör>` ile sessiz kurulum → kurulu exe üzerinde E2E 23/23 → sessiz kaldırma (dosyalar, kısayollar ve kayıt defteri girdisi temizlendi).
 
 ### Görünmeyen masaüstünde çalıştırma
