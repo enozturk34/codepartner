@@ -91,7 +91,8 @@ checkKey('OPENROUTER_API_KEY', 'sk-or-')
 checkKey('ANTHROPIC_API_KEY', 'sk-ant-')
 
 const needsOr = ['openrouter', 'cache', 'all'].includes(suite)
-const needsAnthropic = ['anthropic', 'claude', 'all'].includes(suite)
+// Abonelik modunda Claude Code testi API anahtarı kullanmaz (alt süreç ortamından da temizlenir)
+const needsAnthropic = suite === 'anthropic' || suite === 'all' || (suite === 'claude' && env.CP_CLAUDE_AUTH !== 'subscription')
 if (process.stdin.isTTY) {
   if (needsOr && !env.OPENROUTER_API_KEY) {
     const k = clean(await askHidden('OpenRouter API anahtarını yapıştırıp Enter\'a basın (ekranda görünmez, kaydedilmez; atlamak için boş Enter): '))

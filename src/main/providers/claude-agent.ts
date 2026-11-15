@@ -23,11 +23,11 @@ export const CLAUDE_INSTALL_URL = 'https://code.claude.com/docs/en/setup'
 export const SUBSCRIPTION_DISABLED_REASON =
   "Abonelik (claude.ai girişi) modu devre dışı: Anthropic'in Agent SDK dokümanına göre önceden onay almamış üçüncü taraf ürünler claude.ai girişini veya abonelik limitlerini sunamaz; API anahtarı kimlik doğrulaması kullanılmalıdır. CodePartner bu nedenle Claude görevlerini yalnızca Anthropic API anahtarınızla (Windows DPAPI ile şifreli) çalıştırır."
 
-export type ExecFn = (file: string, args: string[], opts: { timeoutMs: number }) => Promise<{ stdout: string; stderr: string; code: number }>
+export type ExecFn = (file: string, args: string[], opts: { timeoutMs: number; env?: NodeJS.ProcessEnv }) => Promise<{ stdout: string; stderr: string; code: number }>
 
 export const defaultExec: ExecFn = (file, args, opts) =>
   new Promise((resolve) => {
-    execFile(file, args, { timeout: opts.timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(file, args, { timeout: opts.timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024, ...(opts.env ? { env: opts.env } : {}) }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? ((err as { code: number }).code as number) : 1) : 0
       resolve({ stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), code })
     })
@@ -78,7 +78,9 @@ export async function claudeCliStatus(exec: ExecFn = defaultExec, configured?: s
   const v = await exec(p, ['--version'], { timeoutMs: 15000 }).catch((e: unknown) => ({ stdout: '', stderr: String(e), code: 1 }))
   const version = parseVersion(v.stdout)
   let auth: ClaudeCliStatus['auth'] = null
-  const a = await exec(p, ['auth', 'status'], { timeoutMs: 15000 }).catch(() => null)
+  // Ortamdaki ANTHROPIC_*/CLAUDE_* değişkenleri (ör. ANTHROPIC_API_KEY) CLI'ın bildirdiği giriş yöntemini değiştirir;
+  // abonelik görevi bunları temizleyerek çalıştığı için kontrol de aynı temiz ortamla yapılır (kayıtlı resmi giriş okunur).
+  const a = await exec(p, ['auth', 'status'], { timeoutMs: 15000, env: buildClaudeEnv(process.env, null) }).catch(() => null)
   if (a) {
     try {
       const j = JSON.parse(a.stdout) as { loggedIn?: unknown; authMethod?: unknown; apiProvider?: unknown }

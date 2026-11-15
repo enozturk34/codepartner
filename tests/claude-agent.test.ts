@@ -68,6 +68,32 @@ describe('CLI algılama, giriş durumu ve imza', () => {
     if (process.platform === 'win32' && !existsSync(path.join(os.homedir(), '.local', 'bin', 'claude.exe'))) expect(await findClaudeCli(none)).toBeNull()
   })
 
+  it('giriş durumu ANTHROPIC_*/CLAUDE_* değişkenleri temizlenmiş ortamla okunur (abonelik görevinin ortamıyla aynı)', async () => {
+    const saved = { k: process.env.ANTHROPIC_API_KEY, t: process.env.CLAUDE_CODE_OAUTH_TOKEN }
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-ortam-anahtari'
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = 'ortam-token'
+    let authEnv: NodeJS.ProcessEnv | undefined
+    const exec: ExecFn = async (file, args, opts) => {
+      if (file === 'where.exe') return { stdout: `${process.execPath}\r\n`, stderr: '', code: 0 }
+      if (args[0] === '--version') return { stdout: '2.1.291 (Claude Code)\n', stderr: '', code: 0 }
+      authEnv = opts.env
+      // Gerçek CLI gibi: ortamda anahtar varsa api_key bildirir
+      return { stdout: JSON.stringify({ loggedIn: true, authMethod: (opts.env ?? process.env).ANTHROPIC_API_KEY ? 'api_key' : 'claude.ai' }), stderr: '', code: 0 }
+    }
+    try {
+      const st = await claudeCliStatus(exec)
+      expect(authEnv).toBeDefined()
+      expect(Object.keys(authEnv!).filter((k) => /^(ANTHROPIC_|CLAUDE_)/i.test(k))).toEqual([])
+      expect(authEnv!.PATH ?? authEnv!.Path).toBeTruthy()
+      expect(st.auth?.authMethod).toBe('claude.ai')
+    } finally {
+      if (saved.k === undefined) delete process.env.ANTHROPIC_API_KEY
+      else process.env.ANTHROPIC_API_KEY = saved.k
+      if (saved.t === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN
+      else process.env.CLAUDE_CODE_OAUTH_TOKEN = saved.t
+    }
+  })
+
   it.skipIf(process.platform !== 'win32')('gerçek CLI (kuruluysa): kurulum, sürüm, giriş durumu ve Anthropic imzası okunur', async () => {
     const st = await claudeCliStatus()
     if (!st.installed) return
