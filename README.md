@@ -86,7 +86,7 @@ Gerçek model doğrulama raporu: [CODEPARTNER_REAL_MODEL_VALIDATION.md](CODEPART
 | Alt ajanlar (araştırma / kod / test / inceleme), dosya kilidiyle çakışma kontrolü | ✅ (sahte modelle) |
 | Proje hafızası, otomatik ve elle bağlam sıkıştırma, ilgili dosya önerisi | ✅ |
 | MCP sunucuları (stdio / HTTP), şifreli sırlar, izin motoru entegrasyonu | ✅ |
-| Windows NSIS installer | ✅ (kuruldu, test edildi, kaldırıldı; imzasız; Aşama 9 sonrası yeniden paketlenmedi) |
+| Windows NSIS installer | ✅ 0.3.0 (Aşama 10.1–10.4 dahil; 0.2.1 → 0.3.0 yükseltme 9/9, kurulu exe'de E2E 39/39, sessiz kaldırma temiz; imzasız) |
 | **Ajan Yönetim Merkezi** (kenar çubuğu → Ajanlar): canlı ajan listesi, gerçek olaylardan durumlar, hiyerarşi, detay, Pause/Resume/Cancel/Retry | ✅ (sahte modelle) |
 | Token Usage Engine + Cost Calculation Engine (sağlayıcı maliyeti öncelikli, fiyat anlık görüntüsü, yerel $0, usage yoksa tahmin yok) | ✅ (sahte sağlayıcıyla) |
 | Bütçeler (oturum/proje/ajan/günlük; uyarı, aşımda onay) | ✅ |

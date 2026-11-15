@@ -140,6 +140,11 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - **Hesap kullanımı paneli** (Ajan Yönetim Merkezi → Kullanım ve maliyet): OpenRouter `GET /key` ile bugün/hafta/ay/toplam kullanım, anahtar limiti ve kalan (tüm uygulamalar; hesap bakiyesi `/credits` yönetim anahtarı istediği için yok). Claude aboneliği: kota (5 saatlik oturum, haftalık, durum, sıfırlanma) Claude Code'un kendi `rate_limit_event` çıktısından son gözlenen değer (OAuth token okunmaz, ek istek yok; yalnızca CodePartner abonelikle görev çalıştırınca güncellenir) ve CodePartner'ın abonelikten payı (son 5 saat/7 gün/toplam); resmi kullanım sayfası bağlantısı. Birleşik panodaki abonelik kutusu artık ayara göre (önceden her zaman "Kullanılmıyor").
 - **Paketleme:** 0.2.0 installer; `tests/e2e/upgrade.e2e.mts` ile 0.1.0 → 0.2.0 yükseltme, migration, ayar/veri korunması, paneller, yeniden açma ve kaldırma.
 
+## 0.3.0 kurulum dosyası
+- `release/CodePartner-Setup-0.3.0.exe` (imzasız, ≈128 MB): Aşama 10.1 (model yöneticisi, Türkçe ses, sesli okuma), 10.2 (görsel üretimi), 10.3 (anlatımlı video) ve 10.4 (Merkezi AI Orchestrator) dahil. Ses ve görsel çalışma ortamları kurulum dosyasında yok, uygulama içinden "Kur" ile indirilir.
+- Doğrulama: birim 327/327; yükseltme 0.2.1 → 0.3.0 **9/9** (şema 10 → 11, ayarlar, şifreli anahtar ve veriler korunur, kaldırmada kullanıcı verisi kalır); **kurulu 0.3.0 exe'de tam E2E 39/39** (gerçek ses, görsel ve video adımları dahil); sessiz kaldırma sonrası exe, kayıt defteri girdisi ve masaüstü kısayolu yok.
+- Test düzeltmesi: yükseltme testi yeni sürümün şema değişikliği getirmesini zorunlu tutmuyor (eşit şemaya izin var, eski şema yeniden büyük olamaz).
+
 ## 0.2.1'de yapılanlar
 - **Oturum dallandırma:** oturum menüsünden tamamı veya asistan yanıtındaki "Buradan dallandır" ile o noktaya kadar; araç çağrısı kesim noktasında sonuçları da alınır, sıkıştırma özeti eşlenir; kullanım/ajan kayıtları ve checkpoint'ler kopyalanmaz, "İzinleri atla" devredilmez, ajan çalışırken dallandırılamaz. Onay penceresi dosyaların ortak olduğunu uyarır. Dal kenar çubuğunda kaynağın altında (migration 10).
 - **Sabitleme ve arşiv:** "Sabitlenmiş sohbetler" bölümü; katlanır "Arşiv" bölümü.

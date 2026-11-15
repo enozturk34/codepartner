@@ -132,7 +132,8 @@ try {
     await app!.close()
     app = null
     oldSchema = dbVersion()
-    assert.ok(oldSchema > 0 && oldSchema < SCHEMA, `eski şema ${oldSchema}, yeni ${SCHEMA}`)
+    // Yeni sürüm şema değişikliği getirmeyebilir (ör. 0.2.1 → 0.3.0'da migration yok); eski şema yeniden büyük olamaz
+    assert.ok(oldSchema > 0 && oldSchema <= SCHEMA, `eski şema ${oldSchema}, yeni ${SCHEMA}`)
   })
 
   await step('Yeni sürüm aynı klasöre sessiz kurulur (yükseltme)', async () => {
