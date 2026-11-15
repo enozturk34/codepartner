@@ -1,3 +1,4 @@
+import type { OperatingMode } from './mode-types'
 // Ajan Yönetim Merkezi, kullanım (token) ve maliyet tipleri — Aşama 9.0+.
 // Bu dosya Node veya DOM API'si içermez.
 import type { SubagentRole, ToolCallView, ToolStatus } from './types'
@@ -155,6 +156,10 @@ export interface AgentView {
   subtreeUsage: TokenTotals
   /** Model yönlendirme özeti (Aşama 10.5): kategori, seçim kaynağı, gerekçe, tahmin */
   routing?: AgentRoutingInfo | null
+  /** Aşama 10.6: görevin çalışma modu (10.6 öncesi görevlerde null) */
+  operatingMode?: OperatingMode | null
+  /** Aşama 10.6: kullanım kayıtlarına göre bu ajanın gerçekten çağırdığı modeller */
+  usedModels?: Array<{ providerId: string; modelId: string; calls: number }>
 }
 
 export interface AgentEventRecord {

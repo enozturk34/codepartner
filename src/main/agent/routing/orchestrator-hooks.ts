@@ -7,7 +7,7 @@ import type { AppSettings, ModelRef } from '@shared/types'
 import type { RoutingDecision } from '@shared/routing-types'
 import type { RoutingRow } from '../../persistence/routing-repo'
 import type { OrchestrationRecord } from '../orchestrator/engine'
-import type { ModelRouter } from './service'
+import type { DecideInput, ModelRouter } from './service'
 import { pickFallback } from './fallback'
 import { sameRef } from './select'
 
@@ -68,6 +68,14 @@ export interface HookContext {
   systemCaps: () => CapabilityStatus[]
   estimateComplexity: (text: string) => 'simple' | 'moderate' | 'complex'
   emit: (type: string, data: Record<string, unknown>) => void
+  /** Aşama 10.6 — Manual modda görev başına yönlendirme yapılmaz (tüm görevler kullanıcının seçtiği modelle) */
+  routingOff?: boolean
+  /** Aşama 10.6 — Free Mode seçimi (yalnızca yerel/doğrulanmış $0 adaylar); yoksa yönlendiricinin kendi kararı */
+  decide?: (i: DecideInput) => Promise<RoutingDecision>
+  /** Aşama 10.6 — rolün etkin arka ucu (Manual/Free modda Claude Agent kullanılmaz) */
+  backendFor?: (role: PlanTask['role']) => 'native' | 'claude-agent'
+  /** Aşama 10.6 — sağlayıcı yedeği için ek uygunluk süzgeci (Free Mode: yalnızca doğrulanmış $0 adaylar) */
+  fallbackAllowed?: (ref: ModelRef) => boolean
 }
 
 export interface OrchestrationRoutingState {
@@ -96,9 +104,10 @@ const MAIN_STATUS = (s: OrchestrationStatus): RoutingRow['status'] => (s === 'co
 export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingState) {
   const route = async (t: PlanTask, analysis: TaskAnalysis, reservedUsd: number, manual: ModelRef | null): Promise<RoutingDecision> => {
     const s = c.settings()
-    const claudeBackend = s.claudeAgent.backends[t.role] === 'claude-agent'
+    const claudeBackend = (c.backendFor ? c.backendFor(t.role) : s.claudeAgent.backends[t.role]) === 'claude-agent'
     const text = `${t.title}\n${t.description}`
-    const d = await c.router.decide({
+    const decide = c.decide ?? ((i: DecideInput) => c.router.decide(i))
+    const d = await decide({
       text,
       role: t.role,
       capability: t.requiredCapability,
@@ -136,7 +145,8 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
 
   return {
     async routeTasks(orchestrationId: string, tasks: PlanTask[], analysis: TaskAnalysis): Promise<void> {
-      if (!c.settings().routing.enabled) return
+      // Free Mode (c.decide) yönlendirmeyi her zaman uygular: planlayıcının önerdiği model doğrulanmadan kullanılmaz
+      if (c.routingOff || (!c.settings().routing.enabled && !c.decide)) return
       state.orchestrationId = orchestrationId
       state.analysis = analysis
       await c.router.registry(false)
@@ -154,7 +164,7 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
       const id = t.routing?.decisionId
       const row = id ? c.router.find(id) : null
       if (!row || !failed || !row.decision) return null
-      const fb = pickFallback(row.decision, failed, { tried: row.fallbacks.map((f) => f.from) })
+      const fb = pickFallback(row.decision, failed, { tried: row.fallbacks.map((f) => f.from), isAvailable: c.fallbackAllowed })
       const ev = { from: failed, to: fb.action === 'switch' ? fb.to.ref : null, reason: fb.reason, at: Date.now() }
       c.router.update(row.id, { fallback: ev, ...(fb.action === 'switch' ? { chosen: fb.to.ref, estimatedCostUsd: fb.to.estimatedCostUsd } : {}) })
       t.routing = { ...t.routing!, fallbacks: [...t.routing!.fallbacks, ev] }
@@ -204,7 +214,7 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
 
     /** Merkezi model kararı (Orchestrator rol profili); seçim kaynağı sabit/manuel/otomatik */
     async recordCentral(task: string, historyTokens: number, source: RoutingDecision['source'], mainAgentId: string): Promise<RoutingRow | null> {
-      if (!c.settings().routing.enabled) return null
+      if (c.routingOff || !c.settings().routing.enabled) return null
       const d = await c.router.decide({
         text: task,
         historyTokens,

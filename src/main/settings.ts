@@ -94,6 +94,12 @@ export const routingSchema = z.object({
     .max(200)
 })
 
+export const operatingModeSchema = z.enum(['manual', 'intelligent', 'free'])
+export const modesSchema = z.object({
+  default: operatingModeSchema,
+  free: z.object({ allowCloud: z.boolean(), cloudAck: z.boolean(), allowMcp: z.boolean() })
+})
+
 export const settingsSchema = z.object({
   ui: z.object({ fontSize: z.number().int().min(12).max(20) }),
   claudeAgent: claudeAgentSchema,
@@ -125,6 +131,7 @@ export const settingsSchema = z.object({
   video: z.object({ enabled: z.boolean(), format: z.enum(['16:9', '9:16', '1:1']), subtitles: z.boolean(), motion: z.boolean() }),
   orchestrator: orchestratorSchema,
   routing: routingSchema,
+  modes: modesSchema,
   terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number().int().min(10).max(24) }),
   providers: z.object({
     ollama: z.object({ enabled: z.boolean(), baseUrl: httpUrl }),
@@ -164,6 +171,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   orchestrator: { enabled: false, centralModel: null, cloudAck: false, planApproval: 'ask', maxDepth: 1, maxAgents: 8, maxConcurrent: 3, maxTasks: 12, taskBudgetUsd: null },
   // Yönlendirici yalnızca orchestrator açıkken alt görevlerde devreye girer; otomatik bulut geçişi yapmaz.
   routing: { enabled: true, quality: 'balanced', latency: 'balanced', pins: {}, weights: { ...DEFAULT_ROUTING_WEIGHTS }, overrides: [] },
+  // Varsayılan Manual: önceki sürümlerin davranışı (oturum modeli sabit, otomatik geçiş yok)
+  modes: { default: 'manual', free: { allowCloud: false, cloudAck: false, allowMcp: false } },
   terminal: { defaultShell: 'powershell', fontSize: 13 },
   providers: {
     ollama: { enabled: true, baseUrl: 'http://localhost:11434' },

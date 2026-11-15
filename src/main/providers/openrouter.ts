@@ -11,7 +11,7 @@ interface OrModel {
   description?: string
   context_length?: number
   /** USD/token (metin). Önbellek/akıl yürütme alanları yalnızca sağlayıcı bildirirse bulunur. */
-  pricing?: { prompt?: string; completion?: string; input_cache_read?: string; input_cache_write?: string; internal_reasoning?: string }
+  pricing?: { prompt?: string; completion?: string; input_cache_read?: string; input_cache_write?: string; internal_reasoning?: string } & Record<string, unknown>
   architecture?: { input_modalities?: string[]; output_modalities?: string[] }
   supported_parameters?: string[]
   top_provider?: { max_completion_tokens?: number | null }
@@ -22,6 +22,23 @@ function price(v: string | undefined): number | null {
   const n = Number(v)
   // Yönlendiriciler fiyatı -1 (değişken) olarak bildirir
   return Number.isFinite(n) && n >= 0 ? n : null
+}
+
+/**
+ * Free Mode (10.6): sağlayıcının bildirdiği TÜM fiyat alanları (prompt, completion, request, image, web_search,
+ * internal_reasoning, önbellek, ses …) sayısal olarak tam 0 mı. Ad (`:free`) dikkate alınmaz; alan yoksa, -1 (değişken)
+ * veya sayı değilse doğrulanmış sayılmaz. `discount` bir fiyat değildir, yok sayılır.
+ */
+export function pricingAllZero(pricing: Record<string, unknown> | undefined | null): boolean {
+  if (!pricing || typeof pricing !== 'object') return false
+  if (pricing.prompt === undefined || pricing.completion === undefined) return false
+  for (const [k, v] of Object.entries(pricing)) {
+    if (k === 'discount') continue
+    if (v === null || v === undefined || v === '') return false
+    const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN
+    if (!Number.isFinite(n) || n !== 0) return false
+  }
+  return true
 }
 
 const has = (list: string[] | undefined, x: string): Capability => (list ? (list.includes(x) ? 'yes' : 'no') : 'unknown')
@@ -57,6 +74,7 @@ export function mapOpenRouterModel(m: OrModel, fetchedAt = Date.now()): ModelInf
       ? { modalities: { ...(m.architecture.input_modalities ? { input: m.architecture.input_modalities } : {}), ...(m.architecture.output_modalities ? { output: m.architecture.output_modalities } : {}) } }
       : {}),
     free: m.id.endsWith(':free') || (pricing ? pricing.prompt === 0 && pricing.completion === 0 : false),
+    zeroPriceVerified: pricingAllZero(m.pricing),
     capabilities: {
       text: true,
       streaming: 'yes',
@@ -74,6 +92,31 @@ export async function fetchOpenRouterCatalog(baseUrl: string, signal?: AbortSign
   if (!Array.isArray(data)) throw new Error('OpenRouter model listesi beklenen biçimde değil')
   const now = Date.now()
   return data.filter((m) => typeof m.id === 'string').map((m) => mapOpenRouterModel(m, now))
+}
+
+export interface OpenRouterEndpoint {
+  name: string
+  providerName: string
+  pricing: Record<string, unknown> | null
+  status: number | null
+}
+
+/**
+ * GET /models/{id}/endpoints — modeli sunan uç noktalar ve her birinin fiyatı (anahtar gerekmez). Free Mode bir OpenRouter
+ * modelini ancak isteğin yönlendirilebileceği TÜM uç noktaların fiyatı $0 ise kullanır.
+ */
+export async function fetchOpenRouterEndpoints(baseUrl: string, modelId: string, signal?: AbortSignal): Promise<OpenRouterEndpoint[]> {
+  const [author, ...rest] = modelId.split('/')
+  if (!author || rest.length === 0) throw new Error(`Geçersiz OpenRouter model kimliği: ${modelId}`)
+  const path = `${encodeURIComponent(author)}/${rest.map((p) => encodeURIComponent(p)).join('/')}`
+  const r = await fetchJson<{ data?: { endpoints?: Array<{ name?: string; provider_name?: string; pricing?: Record<string, unknown>; status?: number }> } }>(`${baseUrl}/models/${path}/endpoints`, {
+    signal,
+    timeoutMs: 15_000,
+    headers: OPENROUTER_HEADERS
+  })
+  const list = r.data?.endpoints
+  if (!Array.isArray(list)) throw new Error('OpenRouter uç nokta listesi beklenen biçimde değil')
+  return list.map((e) => ({ name: e.name ?? '', providerName: e.provider_name ?? '', pricing: e.pricing ?? null, status: typeof e.status === 'number' ? e.status : null }))
 }
 
 /** GET /key — anahtarın geçerliliğini ve kullanım/limit bilgisini döndürür. */

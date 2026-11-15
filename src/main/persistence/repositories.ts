@@ -25,6 +25,7 @@ import { transaction, type Db } from './db'
 import { AgentEventRepo, AgentRepo, BudgetRepo, CommandLogRepo, PricingRepo, UsageRepo } from './agent-repos'
 import { OrchestrationRepo } from './orchestration-repo'
 import { RoutingDecisionRepo } from './routing-repo'
+import { ModeRepo } from './mode-repo'
 import { ContextCache } from '../agent/context-cache'
 import { ResponseCache } from '../agent/response-cache'
 
@@ -828,6 +829,7 @@ export interface Repos {
   agents: AgentRepo
   orchestrations: OrchestrationRepo
   routing: RoutingDecisionRepo
+  modes: ModeRepo
   agentEvents: AgentEventRepo
   usage: UsageRepo
   pricing: PricingRepo
@@ -854,6 +856,7 @@ export function createRepos(db: Db): Repos {
     agents: new AgentRepo(db),
     orchestrations: new OrchestrationRepo(db),
     routing: new RoutingDecisionRepo(db),
+    modes: new ModeRepo(db),
     agentEvents: new AgentEventRepo(db),
     usage: new UsageRepo(db),
     pricing: new PricingRepo(db),

@@ -1,3 +1,4 @@
+import type { ModesSettings, OperatingMode } from './mode-types'
 // Main, preload ve renderer arasında paylaşılan veri tipleri.
 // Bu dosya Node veya DOM API'si içermez.
 export * from './agent-types'
@@ -355,6 +356,8 @@ export interface AppSettings {
   orchestrator: OrchestratorSettings
   /** Akıllı model yönlendirici ve uzman model seçimi (Aşama 10.5) */
   routing: RoutingSettings
+  /** Birleşik çalışma modları: Manual / Intelligent / Free (Aşama 10.6) */
+  modes: ModesSettings
   terminal: { defaultShell: ShellId; fontSize: number }
   providers: {
     ollama: ProviderEndpointSettings
@@ -440,6 +443,8 @@ export interface ModelInfo {
   /** Fiyat değişken (OpenRouter yönlendiricileri -1 bildirir) */
   pricingVariable?: boolean
   free?: boolean
+  /** Sağlayıcının bildirdiği tüm fiyat alanları tam $0 (ada bakılmaz; Aşama 10.6 Free Mode) */
+  zeroPriceVerified?: boolean
   description?: string
   /** Sağlayıcının bildirdiği giriş/çıkış modaliteleri (OpenRouter architecture.*_modalities); bilinmiyorsa yok */
   modalities?: { input?: string[]; output?: string[] }
@@ -488,6 +493,8 @@ export type ChatStreamEvent =
   | Ev<'state', { state: AgentRunState; step: number; maxSteps: number }>
   /** Model yönlendirici (9.5): otomatik geçiş yapıldı (applied) veya yalnızca öneri (bulut onayı gerekiyor) */
   | Ev<'route', { from: ModelRef | null; to: ModelRef; applied: boolean; reason: string }>
+  /** Çalışma modu (10.6): görev başında uygulanan mod, kullanılan model (Manual/Free) ve kullanıcıya notlar */
+  | Ev<'mode', { mode: OperatingMode; model: ModelRef | null; notes: string[] }>
   | Ev<'done', { message: Message | null }>
   | Ev<'error', { error: string; message: Message | null }>
 

@@ -451,6 +451,35 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     return next
   })
 
+  // ---------- Birleşik çalışma modları (Aşama 10.6) ----------
+  const modeView = (sessionId?: string) => {
+    const s = settings.get()
+    const eff = sessionId ? agent.effectiveMode(sessionId) : { mode: s.modes.default, source: 'global' as const, global: s.modes.default, project: null, session: null }
+    return { ...eff, running: sessionId ? agent.runningMode(sessionId) : null, settings: s.modes }
+  }
+  router.handle('modes:get', S['modes:get'], ({ sessionId }) => modeView(sessionId))
+  router.handle('modes:set', S['modes:set'], ({ scope, id, mode, sessionId }) => {
+    if (scope === 'global') settings.update({ modes: { default: mode! } })
+    else if (scope === 'project') repos.modes.setProjectMode(id!, mode)
+    else repos.modes.setSessionMode(id!, mode)
+    // Intelligent = Merkezi Orchestrator + model yönlendirici birlikte (ayrıntılar Intelligent panelinden değiştirilebilir)
+    if (mode === 'intelligent') settings.update({ orchestrator: { enabled: true }, routing: { enabled: true }, router: { mode: 'auto' } })
+    agent.router.invalidate()
+    return modeView(sessionId ?? (scope === 'session' ? id : undefined))
+  })
+  router.handle('modes:setFree', S['modes:setFree'], (p) => {
+    const cur = settings.get().modes.free
+    const next = { ...cur, ...p }
+    // Bulut modellerine izin yalnızca açık veri paylaşımı onayıyla; izin kapatılırsa onay da sıfırlanır
+    if (next.allowCloud && !next.cloudAck) throw Object.assign(new Error('Ücretsiz bulut modelleri için veri paylaşımı onayı gerekli.'), { code: 'CLOUD_ACK_REQUIRED' })
+    if (!next.allowCloud) next.cloudAck = false
+    agent.guard.invalidate()
+    return settings.update({ modes: { free: next } }).modes
+  })
+  router.handle('modes:freeCatalog', S['modes:freeCatalog'], ({ verify }) => agent.freeCatalog(verify !== false))
+  router.handle('modes:usage', S['modes:usage'], (f) => repos.modes.report(f))
+  router.handle('modes:guardEvents', S['modes:guardEvents'], (f) => repos.modes.guardEvents(f))
+
   // ---------- Model Performansı (Aşama 9.1) ----------
   const bench = new BenchmarkRunner(repos, agent, providers, catalog)
   router.handle('performance:report', S['performance:report'], ({ filters }) => computePerformance(repos, filters, (p) => (providers.isCloud(p) ? 'cloud' : 'local')))

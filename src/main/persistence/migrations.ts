@@ -393,5 +393,36 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX idx_routing_session ON routing_decisions(session_id, created_at);
   CREATE INDEX idx_routing_agent ON routing_decisions(agent_id);
   CREATE INDEX idx_routing_orchestration ON routing_decisions(orchestration_id);
+  `,
+  // 13 — Birleşik çalışma modları (Aşama 10.6): görev başına mod (maliyet raporu usage_records.run_id ile birleştirir),
+  // oturum/proje mod tercihi ve Free Mode güvenlik katmanının engellediği çağrılar
+  `
+  CREATE TABLE run_modes (
+    request_id TEXT PRIMARY KEY,
+    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('manual','intelligent','free')),
+    source TEXT NOT NULL CHECK (source IN ('global','project','session')),
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_run_modes_session ON run_modes(session_id, created_at);
+  CREATE TABLE cost_guard_events (
+    id TEXT PRIMARY KEY,
+    at INTEGER NOT NULL,
+    request_id TEXT,
+    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    agent_id TEXT,
+    kind TEXT NOT NULL CHECK (kind IN ('llm','claude','media','tool')),
+    stage TEXT NOT NULL CHECK (stage IN ('call','retry','fallback','route','media','tool')),
+    provider_id TEXT,
+    model_id TEXT,
+    endpoint TEXT,
+    reason TEXT NOT NULL,
+    verdict TEXT NOT NULL CHECK (verdict IN ('blocked','violation'))
+  );
+  CREATE INDEX idx_guard_time ON cost_guard_events(at);
+  CREATE INDEX idx_guard_request ON cost_guard_events(request_id);
+  ALTER TABLE sessions ADD COLUMN operating_mode TEXT CHECK (operating_mode IN ('manual','intelligent','free'));
+  ALTER TABLE projects ADD COLUMN operating_mode TEXT CHECK (operating_mode IN ('manual','intelligent','free'));
   `
 ]

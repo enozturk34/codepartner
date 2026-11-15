@@ -45,6 +45,9 @@ export function buildAgentViews(repos: Repos, records: AgentRecord[], plans: (se
   for (const r of records) byId.set(r.id, r)
   const totals = repos.usage.totalsByAgent([...byId.keys()])
   const routing = repos.routing.byAgents(records.map((r) => r.id))
+  // Aşama 10.6: görevin çalışma modu ve kullanım kayıtlarına göre GERÇEKTEN çağrılan modeller
+  const modes = repos.modes.modesFor(records.map((r) => r.requestId))
+  const used = repos.modes.usedModelsByAgents(records.map((r) => r.id))
   const kids = new Map<string, string[]>()
   for (const a of byId.values()) {
     if (!a.parentAgentId) continue
@@ -71,7 +74,15 @@ export function buildAgentViews(repos: Repos, records: AgentRecord[], plans: (se
       nextAction = steps.find((s) => s.status === 'pending')?.title ?? null
     }
     const rt = routing.get(r.id)
-    return { ...r, nextAction, usage: totals.get(r.id) ?? { ...EMPTY_TOTALS }, subtreeUsage: subtree(r.id), routing: rt ? routingInfo(rt) : null }
+    return {
+      ...r,
+      nextAction,
+      usage: totals.get(r.id) ?? { ...EMPTY_TOTALS },
+      subtreeUsage: subtree(r.id),
+      routing: rt ? routingInfo(rt) : null,
+      operatingMode: modes.get(r.requestId) ?? null,
+      usedModels: used.get(r.id) ?? []
+    }
   })
 }
 

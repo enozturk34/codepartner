@@ -259,6 +259,15 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'routing:preview': z.object({ sessionId: id, task: z.string().min(1).max(20_000) }),
   'routing:setTaskModel': z.object({ id, taskId: z.string().min(1).max(20), model: modelRefSchema, confirmCloud: z.boolean() }),
   'routing:setPin': z.object({ role: z.enum(['senior_coder', 'routine_coder', 'researcher', 'creative_director', 'tester']), model: modelRefSchema.nullable() }),
+  'modes:get': z.object({ sessionId: id.optional() }),
+  'modes:set': z
+    .object({ scope: z.enum(['global', 'project', 'session']), id: id.optional(), mode: z.enum(['manual', 'intelligent', 'free']).nullable(), sessionId: id.optional() })
+    .refine((v) => v.scope === 'global' || !!v.id, 'Proje/oturum kapsamında kimlik gerekli')
+    .refine((v) => v.scope !== 'global' || v.mode !== null, 'Genel varsayılan mod boş olamaz'),
+  'modes:setFree': z.object({ allowCloud: z.boolean().optional(), cloudAck: z.boolean().optional(), allowMcp: z.boolean().optional() }).strict(),
+  'modes:freeCatalog': z.object({ verify: z.boolean().optional() }),
+  'modes:usage': z.object({ since: z.number().int().min(0).optional(), projectId: id.optional() }),
+  'modes:guardEvents': z.object({ sessionId: id.optional(), limit: z.number().int().min(1).max(500).optional() }),
   'performance:report': z.object({
     filters: z
       .object({

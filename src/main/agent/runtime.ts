@@ -91,6 +91,15 @@ import { ModelRouter } from './routing/service'
 import { autoCloudFor, createRoutingHooks, summarizeDecision } from './routing/orchestrator-hooks'
 import { estimateComplexity, matchCategories } from './orchestrator/classify'
 import type { RegistryEntry, RoutingDecision, RoutingDecisionRecord } from '@shared/routing-types'
+import { FREE_NO_MODEL_MESSAGE, type EffectiveMode, type FreeCatalogView, type GuardStage, type OperatingMode } from '@shared/mode-types'
+import { FreeModeGuard, FreeModeBlockedError, type GuardContext } from '../modes/free-guard'
+import { freeDecide, freeRegistry } from '../modes/free-select'
+import { buildFreeCatalog } from '../modes/free-catalog'
+import { manualCapabilityNotes } from '../modes/manual'
+import { analyzeTask } from './routing/analyze'
+import type { OpenRouterEndpoint } from '../providers/openrouter'
+import type { StreamChatOptions } from '../providers/openai-compatible'
+import type { DecideInput } from './routing/service'
 
 const log = createLogger('agent')
 
@@ -136,6 +145,14 @@ interface Run {
   hardLimit?: { limitUsd: number | null; exceeded: () => string | null; label?: string }
   /** Ana ajanın model geçersiz kılması (orchestrator merkezi modeli; görev başındaki anlık görüntü) */
   model?: ModelRef
+  /** Aşama 10.6: görevin çalışma modu (görev başındaki anlık görüntü; mod değişikliği çalışan görevi etkilemez) */
+  mode: OperatingMode
+  /** Free Mode: model görev için otomatik seçildi (oturum/merkezi model doğrulanamadı) */
+  modeAuto?: boolean
+  /** Kullanıcının yeniden denemesi ('retry') — Free Mode denetim kaydında aşama olarak görünür */
+  stageHint: GuardStage
+  /** Orchestrator sağlayıcı yedeğinin seçtiği modeller (Free Mode denetiminde aşama 'fallback') */
+  fallbackModels: Set<string>
   /** Bu görevde oluşturulan alt ajan sayısı (yeniden kullanılan ajan sayılmaz) */
   agentCount: number
   /** Şu an çalışan alt ajan sayısı ve sıra bekleyenler (eşzamanlılık sınırı) */
@@ -217,11 +234,13 @@ export interface AgentDeps {
   backups: BackupStore
   providers: ProviderRegistry
   /** Türkçe ses (Aşama 10.1); yoksa veya ayar kapalıysa text_to_speech sunulmaz */
-  voice?: { installed(): boolean; speak: VoiceContext['speak'] }
+  voice?: { installed(): boolean; speak: VoiceContext['speak']; describe?: () => MediaEngineInfo }
   /** Görsel üretimi (Aşama 10.2); yoksa veya ayar kapalıysa generate_image sunulmaz */
-  image?: { installed(): boolean; generate: ImageContext['generate'] }
+  image?: { installed(): boolean; generate: ImageContext['generate']; describe?: () => MediaEngineInfo }
   /** Anlatımlı video (Aşama 10.3); available: FFmpeg ve ses ortamı hazır mı */
-  video?: { available(): boolean; create: VideoContext['create'] }
+  video?: { available(): boolean; create: VideoContext['create']; describe?: () => MediaEngineInfo }
+  /** Aşama 10.6: OpenRouter uç nokta fiyatları (testlerde sahte; yoksa gerçek HTTP) */
+  freeEndpoints?: (baseUrl: string, modelId: string, signal?: AbortSignal) => Promise<OpenRouterEndpoint[]>
   /** Bilgisayar kontrolü altyapısı (yoksa ilgili araçlar devre dışı) */
   computer?: {
     uia: UiaHost
@@ -252,6 +271,15 @@ export interface AgentDeps {
 }
 
 const estimateTokensOf = (s: string): number => estimateTextTokens(s)
+
+/** Medya motorunun nerede çalıştığı (Free Mode medya denetimi) */
+export interface MediaEngineInfo {
+  engine: string
+  /** Ağ uç noktası (yerel süreçse null veya 127.0.0.1) */
+  endpoint: string | null
+  local: boolean
+}
+const refKeyOf = (r: ModelRef): string => `${r.providerId}/${r.modelId}`
 
 /** İsteğe özgü bağlamı (ilgili dosyalar) son kullanıcı metin mesajına ekler; sistem öneki sabit kalır (9.3) */
 function withRequestContext<T extends { messages: ChatMessageIn[] }>(h: T, ctx: string | null): T {
@@ -289,8 +317,27 @@ export class AgentRuntime {
   /** Plan onayı bekleyen/çalışan orchestration'lar: görev modeli elle değiştirilebilsin diye canlı kayıt + kancalar */
   private readonly routingLive = new Map<string, { rec: OrchestrationRecord; hooks: ReturnType<typeof createRoutingHooks>; save: () => void }>()
 
+  /** Free Mode güvenlik katmanı (Aşama 10.6) — her model/medya çağrısından önce backend'de çalışır */
+  readonly guard: FreeModeGuard
+
   constructor(private readonly d: AgentDeps) {
     this.stream = d.stream ?? streamChat
+    this.guard = new FreeModeGuard({
+      settings: () => d.settings.get(),
+      provider: (id) => {
+        const p = d.providers.resolve(id)
+        return { id: p.id, name: p.name, locality: p.locality, enabled: p.enabled, chatBaseUrl: p.chatBaseUrl, kind: p.kind }
+      },
+      openRouterCatalog: async (refresh) => (typeof d.catalog.openRouterCatalog === 'function' ? d.catalog.openRouterCatalog(refresh) : []),
+      fetchEndpoints: d.freeEndpoints,
+      record: (e) => {
+        try {
+          d.repos.modes.addGuardEvent(e)
+        } catch (err) {
+          log.warn(`Free Mode olayı kaydedilemedi: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+    })
     this.tracker = new AgentTracker(d.repos, (ev) => d.emitAgent?.(ev), (sid) => this.getPlan(sid))
     this.usage = new UsageEngine(d.repos)
     this.budgets = new BudgetService(d.repos)
@@ -320,6 +367,208 @@ export class AgentRuntime {
       },
       perf: () => computePerformance(d.repos, {}, (p) => (d.providers.isCloud(p) ? 'cloud' : 'local'))
     })
+  }
+
+  // ---------------- Çalışma modları (Aşama 10.6) ----------------
+
+  /** Etkin mod: oturum tercihi → proje tercihi → genel varsayılan */
+  effectiveMode(sessionId: string): EffectiveMode {
+    const { repos, settings } = this.d
+    const global = settings.get().modes.default
+    let session: OperatingMode | null = null
+    let project: OperatingMode | null = null
+    try {
+      session = repos.modes.sessionMode(sessionId)
+      const s = repos.sessions.get(sessionId)
+      project = s.projectId ? repos.modes.projectMode(s.projectId) : null
+    } catch {
+      /* oturum yoksa genel varsayılan */
+    }
+    const mode = session ?? project ?? global
+    return { mode, source: session ? 'session' : project ? 'project' : 'global', global, project, session }
+  }
+
+  /** Çalışan görevin modu (mod değişikliği bunu etkilemez) */
+  runningMode(sessionId: string): OperatingMode | null {
+    return this.runFor(sessionId)?.mode ?? null
+  }
+
+  /** Rolün etkin arka ucu: Manual ve Free modda Claude Agent kullanılmaz (Manual: tek model; Free: ücretli kaynak) */
+  private backendFor(run: Run, role: SubagentRole): 'native' | 'claude-agent' {
+    if (run.mode !== 'intelligent') return 'native'
+    return this.d.settings.get().claudeAgent.backends[role]
+  }
+
+  private guardCtx(run: Run, h: AgentHandle | null | undefined, ref: ModelRef | null): GuardContext {
+    const stage: GuardStage = ref && run.fallbackModels.has(refKeyOf(ref)) ? 'fallback' : run.stageHint
+    return { requestId: run.requestId || null, sessionId: run.sessionId, agentId: h?.id ?? (run.agentId || null), stage }
+  }
+
+  /**
+   * Tüm LLM çağrılarının tek geçiş noktası. Free Mode'da çağrıdan ÖNCE güvenlik katmanı (fiyat, uç nokta, sağlayıcı)
+   * çalışır; ilk deneme, yeniden deneme ve yedek model aynı noktadan geçtiği için her denemede tekrarlanır.
+   * Ayrıca OpenRouter isteğine sunucu tarafı $0 fiyat tavanı eklenir ve yanıttaki maliyet $0'dan farklıysa ihlal kaydedilir.
+   */
+  private async *modelStream(run: Run, h: AgentHandle | null | undefined, ref: ModelRef, opts: StreamChatOptions): AsyncGenerator<ProviderChatEvent> {
+    const free = run.mode === 'free'
+    const ctx = this.guardCtx(run, h, ref)
+    if (free) {
+      await this.guard.assertLlm(ref, ctx, opts.signal)
+      const extra = this.guard.extraBody(ref.providerId)
+      if (extra) opts = { ...opts, extraBody: { ...(opts.extraBody ?? {}), ...extra } }
+    }
+    try {
+      for await (const ev of this.stream(opts)) {
+        if (free && ev.type === 'usage') this.guard.postCall(ref, ev.costUsd, ctx)
+        yield ev
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      // OpenRouter: hesabın veri politikası modeli engelliyorsa (10.5.1 R5) model bu oturumda Free Mode'da kullanılmaz
+      if (free && /data policy|guardrail|training violation/i.test(msg)) this.guard.markUnavailable(ref, `Hesabın veri politikası bu modeli engelliyor (${msg.slice(0, 160)})`)
+      throw err
+    }
+  }
+
+  /**
+   * Görev başında modun uygulanması: model seçimi (Manual: oturum modeli; Free: doğrulanmış $0 model, önce yerel),
+   * kullanıcı bilgilendirmesi ('mode' olayı + Ajan Merkezi olayı). Free Mode'da uygun model yoksa görev ücretliye
+   * geçmeden kontrollü olarak durur.
+   */
+  private async applyMode(run: Run, h: AgentHandle, task: string): Promise<void> {
+    const { repos, settings, catalog } = this.d
+    const notes: string[] = []
+    if (run.mode === 'intelligent') {
+      this.d.emit({ type: 'mode', sessionId: run.sessionId, requestId: run.requestId, mode: run.mode, model: null, notes })
+      this.tracker.event(h.id, 'ModeApplied' as AgentEventType, { mode: run.mode })
+      return
+    }
+    const mm = await this.modeModel(run, task)
+    if (!mm) {
+      if (run.mode === 'free') {
+        this.tracker.event(h.id, 'ModeApplied' as AgentEventType, { mode: run.mode, model: null, blocked: true })
+        this.d.emit({ type: 'mode', sessionId: run.sessionId, requestId: run.requestId, mode: run.mode, model: null, notes: [FREE_NO_MODEL_MESSAGE] })
+        throw new AgentError(FREE_NO_MODEL_MESSAGE, 'FREE_NO_MODEL')
+      }
+      throw new AgentError('Manual mod: önce bir model seçin.', 'NO_MODEL')
+    }
+    run.model = mm.ref
+    const s = repos.sessions.get(run.sessionId)
+    run.modeAuto = run.mode === 'free' && !(s.providerId === mm.ref.providerId && s.modelId === mm.ref.modelId) && !(settings.get().orchestrator.centralModel && settings.get().orchestrator.centralModel!.providerId === mm.ref.providerId && settings.get().orchestrator.centralModel!.modelId === mm.ref.modelId)
+    if (mm.note) notes.push(mm.note)
+    if (run.mode === 'manual') {
+      const info = await catalog.find(mm.ref).catch(() => null)
+      const analysis = analyzeTask({
+        text: task,
+        role: null,
+        capability: null,
+        historyTokens: 0,
+        preferLocal: false,
+        quality: settings.get().routing.quality,
+        latency: settings.get().routing.latency,
+        budgetUsd: null,
+        toolsEnabled: settings.get().agent.toolsEnabled
+      })
+      notes.push(...manualCapabilityNotes({ analysis, model: info, modelLabel: info?.displayName ?? mm.ref.modelId, toolsEnabled: settings.get().agent.toolsEnabled, media: { tts: this.voiceOn(), image: this.imageOn(), video: this.videoOn() } }))
+    }
+    this.tracker.update(h.id, { providerId: mm.ref.providerId, modelId: mm.ref.modelId })
+    this.tracker.event(h.id, 'ModeApplied' as AgentEventType, { mode: run.mode, model: refKeyOf(mm.ref), notes })
+    this.d.emit({ type: 'mode', sessionId: run.sessionId, requestId: run.requestId, mode: run.mode, model: mm.ref, notes })
+  }
+
+  /** Görev için mod bazlı model: Manual → oturum modeli; Free → doğrulanmış $0 model (önce yerel); Intelligent → null (mevcut davranış) */
+  private async modeModel(run: Run, task: string, profile?: RoutingDecision['profile']): Promise<{ ref: ModelRef; note: string | null } | null> {
+    const session = this.d.repos.sessions.get(run.sessionId)
+    const sessionRef = session.providerId && session.modelId ? { providerId: session.providerId, modelId: session.modelId } : null
+    if (run.mode === 'manual') return sessionRef ? { ref: sessionRef, note: null } : null
+    if (run.mode !== 'free') return null
+    const s = this.d.settings.get()
+    // Kullanıcının açık seçimi (merkezi model ayarı, sonra oturum modeli) doğrulanırsa korunur
+    for (const cand of [s.orchestrator.enabled ? s.orchestrator.centralModel : null, sessionRef]) {
+      if (!cand) continue
+      const v = await this.guard.verify(cand, run.controller.signal)
+      if (v.ok) return { ref: cand, note: null }
+    }
+    const history = this.d.repos.messages.list(run.sessionId).reduce((n, m) => n + estimateTextTokens(m.content), 0)
+    const d = await this.freeDecide(
+      {
+        text: task,
+        historyTokens: history,
+        systemCaps: await this.capabilities(),
+        autoCloudProviders: [],
+        current: null,
+        budget: { limitUsd: null, label: null },
+        ...(profile ? { profile } : {})
+      },
+      run.controller.signal
+    )
+    if (!d.chosen) return null
+    const why = sessionRef ? `Oturum modeli (${sessionRef.providerId}/${sessionRef.modelId}) Free Mode doğrulamasından geçmedi; ` : ''
+    return { ref: d.chosen, note: `${why}Free Mode bu görev için ${d.chosenLabel ?? d.chosen.modelId} (${d.chosenLocality === 'local' ? 'yerel' : 'doğrulanmış ücretsiz bulut'}) modelini kullanıyor.` }
+  }
+
+  private freeDecide(i: DecideInput, signal?: AbortSignal): Promise<RoutingDecision> {
+    return freeDecide(
+      {
+        router: this.router,
+        guard: this.guard,
+        orCatalog: async () => (typeof this.d.catalog.openRouterCatalog === 'function' && this.d.settings.get().providers.openrouter.enabled ? this.d.catalog.openRouterCatalog(false) : []),
+        allowCloud: () => {
+          const f = this.d.settings.get().modes.free
+          return f.allowCloud && f.cloudAck
+        }
+      },
+      i,
+      signal
+    )
+  }
+
+  /** Free Mode kataloğu: yerel modeller, doğrulanmış ücretsiz bulut modelleri, reddedilenler (gerekçeli), medya, görev önerileri */
+  async freeCatalog(verifyCloud = true): Promise<FreeCatalogView> {
+    const reg = await this.router.registry(false)
+    let orCatalog: ModelInfo[] = []
+    let catalogError: string | null = null
+    try {
+      orCatalog = typeof this.d.catalog.openRouterCatalog === 'function' && this.d.settings.get().providers.openrouter.enabled ? await this.d.catalog.openRouterCatalog(false) : []
+    } catch (err) {
+      catalogError = err instanceof Error ? err.message : String(err)
+    }
+    const allowCloud = (): boolean => this.d.settings.get().modes.free.allowCloud && this.d.settings.get().modes.free.cloudAck
+    const filtered = await freeRegistry({ router: this.router, guard: this.guard, orCatalog: async () => orCatalog, allowCloud }, reg)
+    const caps = await this.capabilities()
+    return buildFreeCatalog({
+      settings: this.d.settings.get(),
+      registry: filtered,
+      orCatalog,
+      catalogError,
+      guard: this.guard,
+      verifyCloud,
+      media: {
+        tts: { enabled: this.d.settings.get().voice.enabled, installed: !!this.d.voice?.installed(), info: this.mediaInfo('tts') },
+        image: { enabled: this.d.settings.get().image.enabled, installed: !!this.d.image?.installed(), info: this.mediaInfo('image') },
+        video: { enabled: this.d.settings.get().video.enabled, installed: !!this.d.video?.available(), info: this.mediaInfo('video') }
+      },
+      decide: (text) => this.freeDecide({ text, historyTokens: 0, systemCaps: caps, autoCloudProviders: [], budget: { limitUsd: null, label: null } })
+    })
+  }
+
+  /** Medya motorunun nerede çalıştığı (bağımlılık bildirmezse yerleşik yerel motorlar) */
+  private mediaInfo(kind: 'tts' | 'image' | 'video'): MediaEngineInfo {
+    if (kind === 'tts') return this.d.voice?.describe?.() ?? { engine: `yerel TTS (${this.d.settings.get().voice.engine === 'ema' ? 'EMA Lightning' : 'Ahenk Cep'})`, endpoint: null, local: true }
+    if (kind === 'image') return this.d.image?.describe?.() ?? { engine: 'Z-Image Turbo (ComfyUI, 127.0.0.1)', endpoint: 'http://127.0.0.1', local: true }
+    return this.d.video?.describe?.() ?? { engine: 'FFmpeg + yerel görsel/ses', endpoint: null, local: true }
+  }
+
+  /** Medya çağrısı öncesi Free Mode denetimi (ToolContext sarmalayıcıları kullanır) */
+  private assertMedia(run: Run, h: AgentHandle, kind: 'tts' | 'image' | 'video'): void {
+    if (run.mode !== 'free') return
+    const info = this.mediaInfo(kind)
+    this.guard.assertMedia({ kind, engine: info.engine, endpoint: info.endpoint, local: info.local }, { ...this.guardCtx(run, h, null), stage: 'media' })
+  }
+
+  /** Mod açısından araç kullanılabilir mi (Free Mode: MCP araçları maliyeti doğrulanamadığı için izin yoksa sunulmaz) */
+  private modeAllowsTool(run: Run, t: { category: string }): boolean {
+    return !(run.mode === 'free' && t.category === 'mcp' && !this.d.settings.get().modes.free.allowMcp)
   }
 
   // ---------------- Dış API ----------------
@@ -356,6 +605,7 @@ export class AgentRuntime {
       repos.sessions.rename(sessionId, content.replace(/\s+/g, ' ').trim().slice(0, 60) || DEFAULT_TITLE)
     }
     const run = this.newRun(sessionId)
+    if (opts.retryOf) run.stageHint = 'retry'
     const agent = this.tracker.create({
       requestId: run.requestId,
       rootSessionId: sessionId,
@@ -385,8 +635,19 @@ export class AgentRuntime {
   }
 
   private newRun(sessionId: string): Run {
+    const eff = this.effectiveMode(sessionId)
+    const requestId = randomUUID()
+    try {
+      const session = this.d.repos.sessions.get(sessionId)
+      this.d.repos.modes.setRunMode({ requestId, sessionId, projectId: session.projectId, mode: eff.mode, source: eff.source, createdAt: Date.now() })
+    } catch (err) {
+      log.warn(`görev modu kaydedilemedi: ${err instanceof Error ? err.message : String(err)}`)
+    }
     return {
-      requestId: randomUUID(),
+      requestId,
+      mode: eff.mode,
+      stageHint: 'call',
+      fallbackModels: new Set(),
       sessionId,
       controller: new AbortController(),
       paused: false,
@@ -428,6 +689,8 @@ export class AgentRuntime {
   /** Oturumda görev başlatılabilir mi (proje, model, sağlayıcı, anahtar) */
   private assertRunnable(session: ReturnType<Repos['sessions']['get']>): void {
     if (!session.projectId) throw new AgentError('Oturum bir projeye bağlı değil.', 'NO_PROJECT')
+    // Free Mode modeli görev başında kendisi seçer ve doğrular (oturum modeli kullanılamıyor olabilir: anahtar yok, ücretli…)
+    if (this.effectiveMode(session.id).mode === 'free') return
     if (!session.providerId || !session.modelId) throw new AgentError('Önce bir model seçin.', 'NO_MODEL')
     let provider: ResolvedProvider
     try {
@@ -590,6 +853,7 @@ export class AgentRuntime {
     const role = a.role
     const userMessage = repos.messages.add(sessionId, 'user', `Alt ajanı yeniden dene (${ROLE_LABEL[role]}): ${a.task}`, { retryOfAgent: a.id })
     const run = this.newRun(sessionId)
+    run.stageHint = 'retry'
     run.agentId = a.parentAgentId ?? ''
     this.runs.set(run.requestId, run)
     this.d.emit({ type: 'start', sessionId, requestId: run.requestId, userMessage })
@@ -773,6 +1037,8 @@ export class AgentRuntime {
     this.tracker.start(run.agentId)
     try {
       const lastUser = [...repos.messages.list(sessionId)].reverse().find((m) => m.role === 'user')
+      // Aşama 10.6: görevin çalışma modu uygulanır (Manual: seçili model; Free: doğrulanmış $0 model; Intelligent: yönlendirici)
+      await this.applyMode(run, h, lastUser?.content ?? '')
       // Merkezi AI Orchestrator (Aşama 10.4): açıksa görev önce analiz edilir; basit iş yine aynı döngüyle yapılır
       if (settings.get().orchestrator.enabled && settings.get().agent.toolsEnabled) {
         const r = await this.orchestrate(run, h, lastUser?.content ?? '', owner)
@@ -781,7 +1047,7 @@ export class AgentRuntime {
         this.d.emit({ type: 'done', sessionId, requestId, message: r.final })
         return
       }
-      await this.autoRoute(run, lastUser?.content ?? '')
+      if (run.mode === 'intelligent') await this.autoRoute(run, lastUser?.content ?? '')
       const { final } = await this.agentLoop(run, {
         historySessionId: sessionId,
         recordSessionId: sessionId,
@@ -789,7 +1055,8 @@ export class AgentRuntime {
         maxSteps: settings.get().agent.maxSteps,
         task: lastUser?.content ?? '',
         lockOwner: owner,
-        agent: h
+        agent: h,
+        model: run.model
       })
       const maxed = final?.meta?.finishReason === 'max_steps'
       status = signal.aborted || final?.meta?.cancelled ? 'cancelled' : maxed ? 'failed' : 'completed'
@@ -848,7 +1115,7 @@ export class AgentRuntime {
     const files = new ProjectFiles(root)
     const cu = settings.get().computerUse
     const computerOn = main && cu.enabled && !!this.d.computer
-    const specs = registry.toOpenAI((t) => this.toolAvailable(t, scope.role, h.depth))
+    const specs = registry.toOpenAI((t) => this.toolAvailable(t, scope.role, h.depth) && this.modeAllowsTool(run, t))
     const vision = model?.capabilities.vision === 'yes'
     if (main) run.cloud = provider.locality === 'cloud'
 
@@ -974,7 +1241,7 @@ export class AgentRuntime {
           ? (async function* (evs: ProviderChatEvent[]) {
               for (const e of evs) yield e
             })(freshReplay(rcHit.events))
-          : this.stream({
+          : this.modelStream(run, h, { providerId, modelId }, {
           baseUrl: provider.chatBaseUrl,
           model: modelId,
           messages: history.messages,
@@ -1019,7 +1286,8 @@ export class AgentRuntime {
           }
         }
       } catch (err) {
-        this.recordUsage(h, { ...usageBase, respondedAt: Date.now(), status: signal.aborted ? 'cancelled' : 'error', finishReason: null, usage })
+        // Free Mode engeli: sağlayıcıya istek gitmedi → kullanım kaydı yok (olay cost_guard_events'te)
+        if (!(err instanceof FreeModeBlockedError)) this.recordUsage(h, { ...usageBase, respondedAt: Date.now(), status: signal.aborted ? 'cancelled' : 'error', finishReason: null, usage })
         const msg = err instanceof Error ? err.message : String(err)
         // Model native tool calling'i desteklemiyorsa metin protokolüne geç ve adımı tekrarla
         if (protocol === 'native' && !signal.aborted && !text && /does not support tools|tools? (?:is|are) not supported|tool_choice|function calling/i.test(msg)) {
@@ -1121,9 +1389,34 @@ export class AgentRuntime {
         o.computerOn && this.d.computer
           ? { uia: this.d.computer.uia, browser: this.d.computer.browser, saveImage: (png) => this.d.computer!.attachments.save(png), vision: o.vision }
           : undefined,
-      voice: this.voiceOn() ? { settings: settings.get().voice, speak: (r) => this.d.voice!.speak(r) } : undefined,
-      image: this.imageOn() ? { settings: settings.get().image, generate: (r, sig) => this.d.image!.generate(r, sig) } : undefined,
-      video: this.videoOn() ? { settings: settings.get().video, create: (r, out, sig) => this.d.video!.create(r, out, sig) } : undefined,
+      // Free Mode medya denetimi: her üretimden hemen önce motorun yerel olduğu doğrulanır (ücretli medya API'si engellenir)
+      voice: this.voiceOn()
+        ? {
+            settings: settings.get().voice,
+            speak: (r) => {
+              this.assertMedia(run, scope.agent, 'tts')
+              return this.d.voice!.speak(r)
+            }
+          }
+        : undefined,
+      image: this.imageOn()
+        ? {
+            settings: settings.get().image,
+            generate: (r, sig) => {
+              this.assertMedia(run, scope.agent, 'image')
+              return this.d.image!.generate(r, sig)
+            }
+          }
+        : undefined,
+      video: this.videoOn()
+        ? {
+            settings: settings.get().video,
+            create: (r, out, sig) => {
+              this.assertMedia(run, scope.agent, 'video')
+              return this.d.video!.create(r, out, sig)
+            }
+          }
+        : undefined,
       memory: {
         save: (kind, content) => repos.memory.add({ projectId: project.id, kind, content, source: 'agent', sessionId: scope.recordSessionId })
       },
@@ -1219,9 +1512,10 @@ export class AgentRuntime {
       const blocked = this.reserveAgent(run)
       if (blocked) return { output: blocked, isError: true, agentId: '', childSessionId: '', cancelled: false }
     }
-    const backend = settings.get().claudeAgent.backends[a.role]
+    const backend = this.backendFor(run, a.role)
     let child = o.reuseSessionId ? repos.sessions.get(o.reuseSessionId) : repos.sessions.createChild(parent, a.role, `${ROLE_LABEL[a.role]}: ${a.task.replace(/\s+/g, ' ').slice(0, 60)}`)
-    const model = o.model ?? run.model ?? null
+    // Manual: alt ajanlar da yalnızca kullanıcının seçtiği modelle çalışır (planlayıcı önerisi yok sayılır)
+    const model = run.mode === 'manual' ? (run.model ?? null) : (o.model ?? run.model ?? null)
     if (model && backend === 'native' && (child.providerId !== model.providerId || child.modelId !== model.modelId)) child = repos.sessions.setModel(child.id, model.providerId, model.modelId)
     o.onChild?.(child.id)
     repos.messages.add(child.id, 'user', [a.task, a.instruction].filter(Boolean).join('\n\n'))
@@ -1407,6 +1701,9 @@ export class AgentRuntime {
   ): Promise<{ final: Message | null; steps: number }> {
     const { repos, settings, registry } = this.d
     const cfg = settings.get().claudeAgent
+    // Free Mode: Claude (abonelik veya API anahtarı) ücretli kaynak → süreç hiç başlatılmaz
+    if (run.mode === 'free') this.guard.assertClaude(this.guardCtx(run, h, null))
+    if (run.mode === 'manual' && a.role) throw new AgentError('Manual modda alt ajanlar yalnızca seçili modelle çalışır; Claude Agent arka ucu kullanılmaz.', 'MANUAL_MODEL_ONLY')
     const { claude, st, auth, key } = await this.claudePrepare()
     // Rol null: ana ajan (Claude merkezi model doğrudan yürütme) — ana ajanın araç kümesi, yine köprü + izin motoru
     const label = a.role ? ROLE_LABEL[a.role] : 'Ana ajan'
@@ -1436,7 +1733,7 @@ export class AgentRuntime {
     }
     const files = new ProjectFiles(root)
     const base = this.toolContextFor(run, scope, project, root, files, { computerOn: false, vision: false })
-    const specs = registry.toOpenAI((x) => this.toolAvailable(x, a.role, h.depth))
+    const specs = registry.toOpenAI((x) => this.toolAvailable(x, a.role, h.depth) && this.modeAllowsTool(run, x))
     const reg = await this.bridge.register({
       tools: specs.map((x) => ({ name: x.function.name, description: x.function.description, inputSchema: x.function.parameters as Record<string, unknown> })),
       call: async (name, args) => {
@@ -1659,6 +1956,13 @@ export class AgentRuntime {
     const t = live.rec.tasks.find((x) => x.id === taskId)
     if (!t) throw new AgentError(`Görev bulunamadı: ${taskId}`, 'NOT_FOUND')
     if (t.status !== 'pending' && !(t.status === 'unsupported' && t.routing?.blocked)) throw new AgentError('Bu görevin modeli değiştirilemez.', 'NOT_EDITABLE')
+    const mode = this.runs.get(live.rec.requestId)?.mode
+    if (mode === 'manual') throw new AgentError('Manual modda tüm görevler seçili modelle çalışır; görev başına model seçilmez.', 'MANUAL_MODEL_ONLY')
+    if (mode === 'free') {
+      const v = await this.guard.verify(model)
+      if (!v.ok) throw new AgentError(`Free Mode: bu model kullanılamaz — ${v.reason}`, 'FREE_MODE_BLOCKED')
+      confirmCloud = true
+    }
     try {
       await live.hooks.setTaskModel(t, model, confirmCloud)
     } catch (err) {
@@ -1744,12 +2048,16 @@ export class AgentRuntime {
   }
 
   /** Görev başında merkezi modelin anlık görüntüsü; kullanılamıyorsa kontrollü hata (oturum bozulmaz) */
-  private async resolveCentral(sessionId: string): Promise<CentralModel> {
+  private async resolveCentral(sessionId: string, run?: Run): Promise<CentralModel> {
     const { repos, settings, catalog, providers } = this.d
     const o = settings.get().orchestrator
     const preferLocal = settings.get().router.preferLocal
     const session = repos.sessions.get(sessionId)
-    const ref = o.centralModel ?? { providerId: session.providerId!, modelId: session.modelId! }
+    // Aşama 10.6: Manual → merkezi model = kullanıcının seçtiği model; Free → applyMode'un doğruladığı $0 model.
+    // Bu modlarda model kullanıcı seçimi (Manual) veya Free Mode doğrulaması/onayı (Free) ile gelir; orchestrator bulut onayı aranmaz.
+    const modeRef = run && run.mode !== 'intelligent' ? (run.model ?? null) : null
+    const pinnedCentral = modeRef ? null : o.centralModel
+    const ref = modeRef ?? o.centralModel ?? { providerId: session.providerId!, modelId: session.modelId! }
     if (ref.providerId === 'claude-agent') {
       if (preferLocal) throw new AgentError('Gizlilik tercihi "yalnızca yerel modeller" açıkken Claude merkezi model kullanılamaz.', 'PRIVACY')
       if (!settings.get().claudeAgent.dataAck) throw new AgentError('Claude merkezi model için bulut veri paylaşımı onayı verilmemiş (Ayarlar → Claude Agent).', 'CLOUD_ACK_REQUIRED')
@@ -1763,12 +2071,12 @@ export class AgentRuntime {
     }
     if (!provider.enabled) throw new AgentError(`${provider.name} ayarlarda devre dışı (merkezi model ${ref.modelId}).`, 'PROVIDER_DISABLED')
     if (provider.requiresKey && !providers.hasKey(provider.id)) throw new AgentError(`${provider.name} API anahtarı ayarlanmamış (merkezi model ${ref.modelId}).`, 'NO_KEY')
-    if (o.centralModel && provider.locality === 'cloud') {
+    if (pinnedCentral && provider.locality === 'cloud') {
       if (preferLocal) throw new AgentError('Gizlilik tercihi "yalnızca yerel modeller" açıkken bulut merkezi model kullanılamaz.', 'PRIVACY')
       if (!o.cloudAck) throw new AgentError('Merkezi model bulutta ama veri paylaşımı onayı verilmemiş (Ayarlar → Merkezi Orchestrator). Yerelden buluta onaysız geçilmez.', 'CLOUD_ACK_REQUIRED')
     }
     const info = await catalog.find(ref).catch(() => null)
-    if (o.centralModel && !info) {
+    if (pinnedCentral && !info) {
       throw new AgentError(`Merkezi model bulunamadı veya şu an kullanılamıyor: ${ref.providerId}/${ref.modelId}. Ayarlar → Merkezi Orchestrator'dan başka bir model seçin.`, 'CENTRAL_UNAVAILABLE')
     }
     return { ref, kind: 'native', info, locality: provider.locality, contextLength: info?.capabilities.contextLength ?? null }
@@ -1800,7 +2108,7 @@ export class AgentRuntime {
       model: central.info
     }
     try {
-      for await (const ev of this.stream({
+      for await (const ev of this.modelStream(run, h, central.ref, {
         baseUrl: provider.chatBaseUrl,
         model: central.ref.modelId,
         messages: [
@@ -1822,7 +2130,7 @@ export class AgentRuntime {
       }
       this.recordUsage(h, { ...base, respondedAt: Date.now(), status: h.signal.aborted ? 'cancelled' : 'ok', finishReason, usage })
     } catch (err) {
-      this.recordUsage(h, { ...base, respondedAt: Date.now(), status: h.signal.aborted ? 'cancelled' : 'error', finishReason: null, usage })
+      if (!(err instanceof FreeModeBlockedError)) this.recordUsage(h, { ...base, respondedAt: Date.now(), status: h.signal.aborted ? 'cancelled' : 'error', finishReason: null, usage })
       throw err
     }
     return text
@@ -1835,6 +2143,7 @@ export class AgentRuntime {
   private async claudeComplete(run: Run, h: AgentHandle, system: string, user: string): Promise<string> {
     const { repos, settings } = this.d
     const cfg = settings.get().claudeAgent
+    if (run.mode === 'free') this.guard.assertClaude(this.guardCtx(run, h, null))
     const { claude, st, auth, key } = await this.claudePrepare()
     const session = repos.sessions.get(run.sessionId)
     const project = repos.projects.get(session.projectId!)
@@ -1916,10 +2225,10 @@ export class AgentRuntime {
     const { repos, settings } = this.d
     const cfg = settings.get().orchestrator
     const before = repos.sessions.get(run.sessionId)
-    if (!cfg.centralModel) await this.autoRoute(run, task)
+    if (run.mode === 'intelligent' && !cfg.centralModel) await this.autoRoute(run, task)
     const after = repos.sessions.get(run.sessionId)
     const autoSwitched = before.providerId !== after.providerId || before.modelId !== after.modelId
-    const central = await this.resolveCentral(run.sessionId)
+    const central = await this.resolveCentral(run.sessionId, run)
     if (central.kind === 'native') run.model = central.ref
     run.cloud = central.locality === 'cloud'
     this.tracker.update(h.id, central.kind === 'claude' ? { providerId: 'anthropic', modelId: settings.get().claudeAgent.model || null, backend: 'claude-agent' } : { providerId: central.ref.providerId, modelId: central.ref.modelId })
@@ -1947,12 +2256,17 @@ export class AgentRuntime {
         central: { ref: central.ref, kind: central.kind, locality: central.locality },
         systemCaps: () => capabilityStatus({ toolEnabled: (t) => this.toolEnabled(t), vision: central.info?.capabilities.vision ?? 'unknown' }),
         estimateComplexity: (t) => estimateComplexity(t, matchCategories(t)),
-        emit: (type, data) => this.tracker.event(h.id, type as AgentEventType, data)
+        emit: (type, data) => this.tracker.event(h.id, type as AgentEventType, data),
+        // Aşama 10.6: Manual → görev başına yönlendirme yok (tüm görevler seçili modelle); Free → yalnızca doğrulanmış $0 adaylar
+        routingOff: run.mode === 'manual',
+        decide: run.mode === 'free' ? (i) => this.freeDecide(i, h.signal) : undefined,
+        backendFor: (role) => this.backendFor(run, role),
+        fallbackAllowed: run.mode === 'free' ? (ref) => this.guard.precheck(ref, undefined).ok || ref.providerId === 'openrouter' : undefined
       },
       routingState
     )
     const historyTokens = repos.messages.list(run.sessionId).reduce((n, m) => n + estimateTextTokens(m.content), 0)
-    const mainRow = await hooks.recordCentral(task, historyTokens, cfg.centralModel ? 'pinned' : autoSwitched ? 'automatic' : 'manual', h.id).catch((err) => {
+    const mainRow = await hooks.recordCentral(task, historyTokens, run.mode === 'free' ? (run.modeAuto ? 'automatic' : 'manual') : cfg.centralModel ? 'pinned' : autoSwitched ? 'automatic' : 'manual', h.id).catch((err) => {
       log.warn(`merkezi model kararı kaydedilemedi: ${err instanceof Error ? err.message : String(err)}`)
       return null
     })
@@ -1978,7 +2292,11 @@ export class AgentRuntime {
         }
       },
       routeTasks: (id, tasks, analysis) => hooks.routeTasks(id, tasks, analysis),
-      routeFallback: (t, failed, error) => hooks.routeFallback(t, failed, error),
+      routeFallback: (t, failed, error) => {
+        const fb = hooks.routeFallback(t, failed, error)
+        if (fb && 'model' in fb) run.fallbackModels.add(refKeyOf(fb.model))
+        return fb
+      },
       routeLink: (t, agentId) => hooks.routeLink(t, agentId),
       routeFinalize: (rec) => {
         hooks.routeFinalize(rec)
@@ -2009,7 +2327,7 @@ export class AgentRuntime {
       },
       runAgent: (a, o) => this.runSubagentCore(run, a, { parentAgentId: h.id, toolCallId: null, retryOf: null, parentDepth: 0, model: o.model, reuseSessionId: o.reuseSessionId, onAgent: o.onAgent }),
       budgetGate: async (role) => {
-        const cloud = settings.get().claudeAgent.backends[role] === 'claude-agent' || central.locality === 'cloud'
+        const cloud = this.backendFor(run, role) === 'claude-agent' || central.locality === 'cloud'
         if ((await this.checkBudget(run, h, cloud ? 'cloud' : 'local', 'spawn')) === 'stop') return `Bütçe sınırı aşıldı (${run.hardLimit?.exceeded() ?? 'bütçe'}); alt ajan başlatılmadı`
         return null
       },
@@ -2085,8 +2403,11 @@ export class AgentRuntime {
       requestedAt,
       model
     }
+    // Free Mode denetimi sıkıştırma çağrısında da geçerli (görev dışı elle sıkıştırmada oturumun etkin modu)
+    const owner = h ? this.runs.get(h.requestId) : undefined
+    const pseudo = owner ?? ({ mode: this.effectiveMode(sessionId).mode, stageHint: 'call', fallbackModels: new Set<string>(), requestId: '', sessionId, agentId: '' } as unknown as Run)
     try {
-    for await (const ev of this.stream({
+    for await (const ev of this.modelStream(pseudo, h, { providerId: session.providerId!, modelId: session.modelId! }, {
       baseUrl: provider.chatBaseUrl,
       model: session.modelId!,
       messages: [
@@ -2108,7 +2429,7 @@ export class AgentRuntime {
     }
     this.recordUsage(h ?? null, { ...base, respondedAt: Date.now(), status: 'ok', usage })
     } catch (err) {
-      this.recordUsage(h ?? null, { ...base, respondedAt: Date.now(), status: signal?.aborted ? 'cancelled' : 'error', usage })
+      if (!(err instanceof FreeModeBlockedError)) this.recordUsage(h ?? null, { ...base, respondedAt: Date.now(), status: signal?.aborted ? 'cancelled' : 'error', usage })
       throw err
     }
     const summary = text.trim()
@@ -2270,6 +2591,13 @@ export class AgentRuntime {
     if (!this.toolEnabled(tool)) {
       return finish('denied', `"${call.name}" aracı kapalı: bilgisayar kontrolü (Computer Use) Ayarlar'dan etkinleştirilmemiş.`, true)
     }
+    if (!this.modeAllowsTool(run, tool)) {
+      try {
+        this.guard.assertTool(tool.name, this.guardCtx(run, h, null))
+      } catch (err) {
+        return finish('denied', err instanceof Error ? err.message : String(err), true)
+      }
+    }
     if (!this.toolAvailable(tool, scope.role, h.depth)) {
       if (call.name === 'spawn_subagent' && scope.role) {
         const max = settings.get().orchestrator.maxDepth
@@ -2397,7 +2725,7 @@ export class AgentRuntime {
       if (h.depth + 1 > maxDepth) return finish('denied', maxDepth <= 1 ? 'Alt ajanlar başka alt ajan başlatamaz.' : `Alt ajan derinlik sınırına (${maxDepth}) ulaşıldı.`, true)
       // Bütçe aşıldıysa yeni ajan görevlendirilmez (kullanıcı onayı olmadan)
       const spawnRole = (args as { role: SubagentRole }).role
-      const spawnCloud = settings.get().claudeAgent.backends[spawnRole] === 'claude-agent' || this.d.providers.isCloud(run.model?.providerId ?? repos.sessions.get(run.sessionId).providerId ?? '')
+      const spawnCloud = this.backendFor(run, spawnRole) === 'claude-agent' || this.d.providers.isCloud(run.model?.providerId ?? repos.sessions.get(run.sessionId).providerId ?? '')
       if ((await this.checkBudget(run, h, spawnCloud ? 'cloud' : 'local', 'spawn')) === 'stop') {
         return finish('denied', 'Bütçe sınırı aşıldığı için alt ajan başlatılmadı.', true)
       }

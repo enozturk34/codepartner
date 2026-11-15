@@ -37,6 +37,8 @@ export interface DecideInput {
   budget: { limitUsd: number | null; label: string | null }
   /** Rol profili zorlaması (ör. merkezi model için 'orchestrator') */
   profile?: RoutingDecision['profile']
+  /** Aşama 10.6: sabit model bu modda kullanılamıyorsa gerekçe (ör. Free Mode'da ücretli sabit model) → sabitleme yok sayılır */
+  pinFilter?: (ref: ModelRef) => string | null
 }
 
 const REGISTRY_TTL_MS = 30_000
@@ -101,7 +103,10 @@ export class ModelRouter {
     } catch {
       perf = null
     }
-    return selectModel({
+    let pin = pinFor(profile, s)
+    const pinNote = pin && i.pinFilter ? i.pinFilter(pin) : null
+    if (pinNote) pin = null
+    const d = selectModel({
       analysis,
       profile,
       registry: registry ?? (await this.registry()),
@@ -109,12 +114,14 @@ export class ModelRouter {
       benchmark: this.d.repos.routing.benchmarkStats(),
       weights: s.routing.weights,
       autoCloudProviders: s.router.preferLocal ? [] : i.autoCloudProviders,
-      pin: pinFor(profile, s),
+      pin,
       manual: i.manual ?? null,
       preferred: [...(i.suggested ? [i.suggested] : []), ...s.router.preferredModels],
       current: i.current ?? null,
       budget: i.budget
     })
+    if (pinNote) d.rationale.push(`Rolün sabit modeli kullanılmadı: ${pinNote}`)
+    return d
   }
 
   /**

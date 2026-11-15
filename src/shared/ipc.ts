@@ -71,6 +71,7 @@ import type {
   TerminalInfo
 } from './types'
 import type { PinnableRole, RegistryEntry, RoutingDecision, RoutingDecisionRecord } from './routing-types'
+import type { EffectiveMode, FreeCatalogView, GuardEventView, ModeUsageReport, ModesSettings, OperatingMode } from './mode-types'
 
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string }
 
@@ -231,6 +232,16 @@ export interface InvokeMap {
   'routing:preview': { in: { sessionId: string; task: string }; out: RoutingDecision }
   'routing:setTaskModel': { in: { id: string; taskId: string; model: ModelRef; confirmCloud: boolean }; out: OrchestrationView }
   'routing:setPin': { in: { role: PinnableRole; model: ModelRef | null }; out: AppSettings }
+  // ---------- Aşama 10.6: birleşik çalışma modları ----------
+  /** Etkin mod (oturum → proje → genel), çalışan görevin modu ve Free Mode ayarları */
+  'modes:get': { in: { sessionId?: string }; out: EffectiveMode & { running: OperatingMode | null; settings: ModesSettings } }
+  /** Mod tercihi: genel varsayılan, proje veya oturum (mode null → üst kapsamdan devral). Çalışan görev etkilenmez. */
+  'modes:set': { in: { scope: 'global' | 'project' | 'session'; id?: string; mode: OperatingMode | null; sessionId?: string }; out: EffectiveMode & { running: OperatingMode | null; settings: ModesSettings } }
+  /** Free Mode ayarları; bulut modellerine izin için `cloudAck: true` (veri paylaşımı onayı) zorunlu */
+  'modes:setFree': { in: { allowCloud?: boolean; cloudAck?: boolean; allowMcp?: boolean }; out: ModesSettings }
+  'modes:freeCatalog': { in: { verify?: boolean }; out: FreeCatalogView }
+  'modes:usage': { in: { since?: number; projectId?: string }; out: ModeUsageReport }
+  'modes:guardEvents': { in: { sessionId?: string; limit?: number }; out: GuardEventView[] }
 
   // ---------- Model Performansı (Aşama 9.1) ----------
   'performance:report': { in: { filters: PerfFilters }; out: PerformanceReport }
@@ -412,6 +423,12 @@ export const INVOKE_CHANNELS = [
   'routing:preview',
   'routing:setTaskModel',
   'routing:setPin',
+  'modes:get',
+  'modes:set',
+  'modes:setFree',
+  'modes:freeCatalog',
+  'modes:usage',
+  'modes:guardEvents',
   'performance:report',
   'benchmark:tasks',
   'benchmark:start',
