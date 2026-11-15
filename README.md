@@ -2,7 +2,9 @@
 
 Windows 11 için masaüstü AI kodlama ajanı. Yerel modellerle (Ollama, LM Studio; hedef Gemma 4 12B) ve bulut modellerle (OpenRouter, OpenAI uyumlu özel sağlayıcılar) çalışır. Arayüz Türkçedir.
 
-> **Durum (0.1.0):** Aşama 0–8 tamamlandı. Aşama 2'deki uygulama içinden model indirme/silme yapılmadı. Ajan proje dosyalarını okur, oluşturur, düzenler; terminal ve Git komutları çalıştırır; isteğe bağlı olarak tarayıcıyı (Playwright) ve Windows uygulamalarını (UI Automation) kullanır. Büyük görevleri alt ajanlara bölebilir, proje hafızası tutar, uzun konuşmaları özetler ve MCP araçlarını kullanır. Tüm ajan akışları sahte model sunucusuyla, paketlenmiş ve kurulmuş uygulamada uçtan uca test edildi. **Gerçek Gemma 4 ile ajan testi henüz yapılmadı** (bkz. [Canlı model testi](#canlı-model-testi)).
+> **Durum (0.1.0 + Aşama 9):** Aşama 0–9.6 tamamlandı. Aşama 9: Ajan Yönetim Merkezi (canlı ajan durumu, hiyerarşi, olaylar), token/maliyet motoru ve bütçeler, Model Performansı ve kontrollü benchmark, Claude Agent arka ucu (resmi Claude Code CLI, yalnızca Anthropic API anahtarıyla; abonelik modu kapalı), sağlayıcı prompt önbelleği, yerel bağlam ve yanıt önbelleği, akıllı model yönlendirici, birleşik maliyet panosu. Aşama 9 özellikleri sahte sağlayıcıyla test edildi; gerçek sağlayıcı doğrulaması için bkz. [CODEPARTNER_PHASE_9_REPORT.md](CODEPARTNER_PHASE_9_REPORT.md).
+>
+> Aşama 0–8 özeti: Aşama 2'deki uygulama içinden model indirme/silme yapılmadı. Ajan proje dosyalarını okur, oluşturur, düzenler; terminal ve Git komutları çalıştırır; isteğe bağlı olarak tarayıcıyı (Playwright) ve Windows uygulamalarını (UI Automation) kullanır. Büyük görevleri alt ajanlara bölebilir, proje hafızası tutar, uzun konuşmaları özetler ve MCP araçlarını kullanır. Tüm ajan akışları sahte model sunucusuyla, paketlenmiş ve kurulmuş uygulamada uçtan uca test edildi. **Gerçek Gemma 4 ile ajan testi henüz yapılmadı** (bkz. [Canlı model testi](#canlı-model-testi)).
 
 ## Kurulum (kullanıcı)
 1. `release/CodePartner-Setup-0.1.0.exe` dosyasını çalıştırın. Kurulum kullanıcı başınadır (yönetici izni gerekmez); klasör seçilebilir; masaüstü ve Başlat menüsü kısayolu oluşturulur.
@@ -38,8 +40,8 @@ npm 11, yükleme betiklerini yalnızca `package.json → allowScripts` içindeki
 ## Testler
 ```bash
 npm run typecheck          # main/preload, renderer ve e2e için TypeScript
-npm test                   # Vitest birim/entegrasyon testleri (166 test)
-npm run build && npm run test:e2e        # gerçek Electron penceresiyle uçtan uca test (23 adım)
+npm test                   # Vitest birim/entegrasyon testleri (227 test)
+npm run build && npm run test:e2e        # gerçek Electron penceresiyle uçtan uca test (29 adım)
 npm run dist:dir && npm run test:e2e:packaged   # aynı E2E, paketlenmiş CodePartner.exe ile
 npm run test:live          # gerçek yerel modelle canlı test (Ollama/LM Studio çalışıyorsa)
 npm run test:validate      # gerçek modelle tam doğrulama — LM Studio (varsayılan)
@@ -79,7 +81,15 @@ Gerçek model doğrulama raporu: [CODEPARTNER_REAL_MODEL_VALIDATION.md](CODEPART
 | Alt ajanlar (araştırma / kod / test / inceleme), dosya kilidiyle çakışma kontrolü | ✅ (sahte modelle) |
 | Proje hafızası, otomatik ve elle bağlam sıkıştırma, ilgili dosya önerisi | ✅ |
 | MCP sunucuları (stdio / HTTP), şifreli sırlar, izin motoru entegrasyonu | ✅ |
-| Windows NSIS installer | ✅ (kuruldu, test edildi, kaldırıldı; imzasız) |
+| Windows NSIS installer | ✅ (kuruldu, test edildi, kaldırıldı; imzasız; Aşama 9 sonrası yeniden paketlenmedi) |
+| **Ajan Yönetim Merkezi** (kenar çubuğu → Ajanlar): canlı ajan listesi, gerçek olaylardan durumlar, hiyerarşi, detay, Pause/Resume/Cancel/Retry | ✅ (sahte modelle) |
+| Token Usage Engine + Cost Calculation Engine (sağlayıcı maliyeti öncelikli, fiyat anlık görüntüsü, yerel $0, usage yoksa tahmin yok) | ✅ (sahte sağlayıcıyla) |
+| Bütçeler (oturum/proje/ajan/günlük; uyarı, aşımda onay) | ✅ |
+| Model Performansı + kontrollü benchmark | ✅ (gerçek kayıtlardan; sahte modelle test) |
+| Claude Agent arka ucu (resmi Claude Code CLI, API anahtarı; abonelik kapalı) | 🟡 CLI algılama gerçek CLI ile; görev çalıştırma sahte CLI ile — gerçek görev API anahtarı bekliyor |
+| Prompt önbelleği (Anthropic/Gemini/OpenAI belgelenmiş yöntemleri, session_id), yerel bağlam ve yanıt önbelleği | ✅ (sahte sağlayıcıyla; gerçek önbellek isabeti doğrulanmadı) |
+| Akıllı model yönlendirici (Manuel/Öneri/Otomatik; yerelden buluta otomatik geçiş yok) | ✅ |
+| Birleşik maliyet panosu | ✅ |
 | Uygulama içinden model indirme/silme | ⬜ yapılmadı — modeller Ollama/LM Studio'dan indirilir |
 | Açık tema | ⬜ yalnızca koyu tema |
 
@@ -117,6 +127,8 @@ Ayrıntılar: [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md)
 
 ## Bilinen sınırlamalar
 - Gerçek Gemma 4 ile ajan davranışı (araç kullanma kalitesi) doğrulanmadı.
+- Aşama 9 gerçek sağlayıcılarla (OpenRouter, Anthropic API, yerel model) doğrulanmadı; ayrıntı [CODEPARTNER_PHASE_9_REPORT.md](CODEPARTNER_PHASE_9_REPORT.md).
+- Claude Agent'ın kendi araçlarıyla yaptığı düzenlemeler CodePartner değişiklik günlüğünde görünmez (Git checkpoint ile geri alınır); Bash verilmez.
 - Ollama'nın OpenAI uyumlu uç noktası `num_ctx` almaz; Ollama'nın varsayılan bağlamı küçükse uzun araç tanımları kırpılabilir.
 - Komut sınıflandırıcı desen tabanlı bir güvenlik ağıdır, kum havuzu değildir.
 - Installer kod imzalı değildir; otomatik güncelleme yoktur.

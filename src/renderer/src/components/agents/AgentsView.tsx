@@ -11,6 +11,7 @@ import { Badge, Input, Switch } from '../ui/primitives'
 import { Card, HBarChart, Legend, TimeStackChart } from './charts'
 import { AgentTree } from './AgentTree'
 import { BudgetApprovals } from './BudgetApprovals'
+import { UnifiedCost } from './UnifiedCost'
 
 export const STATUS_LABEL: Record<AgentStatus, string> = {
   queued: 'Sırada',
@@ -640,6 +641,7 @@ function UsageTab() {
           <HBarChart testId="chart-agent-cost" items={s.costByAgent.map((a) => ({ key: a.agentId, label: `${a.name} · ${a.agentId.slice(0, 6)}`, value: a.costUsd }))} format={formatCost} empty="Maliyet oluşturan ajan yok" />
         </Card>
       </div>
+      <UnifiedCost />
       <Card title={`Son kullanım kayıtları (${records.length})`} className="mt-3">
         <UsageTable records={records} />
       </Card>
@@ -689,7 +691,7 @@ export function UsageTable({ records }: { records: UsageRecordView[] }) {
               <td className="pr-2">
                 <Badge tone={r.usageSource === 'provider' ? 'ok' : r.usageSource === 'unavailable' ? 'warn' : 'neutral'}>{SOURCE_LABEL[r.usageSource]}</Badge>
               </td>
-              <td className="whitespace-nowrap pr-2" title={SOURCE_LABEL[r.costSource]}>
+              <td className="whitespace-nowrap pr-2" title={`${SOURCE_LABEL[r.costSource]}${r.pricingId ? ` · fiyat sürümü ${r.pricingId.slice(0, 8)}` : ''}`}>
                 {r.costUsd === null ? 'bilinmiyor' : formatCost(r.costUsd)} <span className="text-subtle">({SOURCE_LABEL[r.costSource]})</span>
               </td>
               <td className={cn(r.status === 'ok' ? 'text-muted' : 'text-danger')}>{r.status}</td>

@@ -572,6 +572,19 @@ try {
     await page.evaluate(() => window.codepartner.invoke('settings:update', { router: { mode: 'manual' } }))
   })
 
+  await step('Birleşik maliyet panosu: API maliyeti kaynaklarıyla, abonelik kullanılmıyor, yerel kullanım ve önbellek — Aşama 9.6', async () => {
+    await page.getByTestId('nav-agents').click()
+    await page.getByTestId('agents-tab-usage').click()
+    await page.getByTestId('unified-cost').waitFor({ timeout: 10000 })
+    assert.match(await page.getByTestId('uc-subscription').innerText(), /Kullanılmıyor/)
+    assert.match(await page.getByTestId('uc-api').innerText(), /\$0\.\d+[\s\S]*sağlayıcı bildirimi \$0\.\d+/)
+    assert.match(await page.getByTestId('uc-local').innerText(), /[1-9]\d* çağrı/)
+    await page.getByTestId('uc-tokens').waitFor()
+    await page.getByTestId('uc-cheapest').waitFor()
+    await page.screenshot({ path: path.join(shots, '24-unified-cost.png') })
+    await page.getByTestId('nav-agents').click()
+  })
+
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
     const rows = page.locator('.xterm-rows')

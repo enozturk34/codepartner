@@ -3,6 +3,7 @@
 // Preload yalnızca buradaki listelerde yer alan kanalları açar.
 
 import type {
+  UnifiedCostReport,
   RouteDecision,
   CacheAnalytics,
   ClaudeAgentStatus,
@@ -229,6 +230,8 @@ export interface InvokeMap {
   'localCache:clear': { in: { which: 'context' | 'response' }; out: void }
   // ---------- Model yönlendirici (Aşama 9.5) ----------
   'router:recommend': { in: { sessionId: string; task: string }; out: RouteDecision }
+  // ---------- Birleşik maliyet panosu (Aşama 9.6) ----------
+  'usage:unified': { in: { filters: UsageFilters }; out: UnifiedCostReport }
 }
 
 /** renderer → main, tek yönlü (yüksek frekanslı) mesajlar */
@@ -347,7 +350,8 @@ export const INVOKE_CHANNELS = [
   'cache:analytics',
   'localCache:stats',
   'localCache:clear',
-  'router:recommend'
+  'router:recommend',
+  'usage:unified'
 ] as const satisfies readonly InvokeChannel[]
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]

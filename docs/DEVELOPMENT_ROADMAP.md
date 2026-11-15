@@ -125,7 +125,18 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - Model değişince geçmiş yeni modelin bağlam penceresine göre kurulur; ajan kaydı ve kullanım kayıtları gerçekten kullanılan modelle yazılır.
 - Testler: `tests/router.test.ts` (7), E2E'ye yönlendirici adımı.
 
+## Aşama 9.6'da yapılanlar (Unified Cost Dashboard)
+- "Ajanlar → Kullanım ve maliyet" panosuna birleşik görünüm: toplam API maliyeti ve kaynaklarına göre dökümü (sağlayıcının bildirdiği / fiyat tablosundan hesaplanan / tahmini / bilinmeyen çağrı), Claude aboneliği ("Kullanılmıyor — abonelik modu devre dışı"; uydurma kullanım yok), Claude Agent (API) çalıştırmaları ve CLI tahmini maliyeti, yerel model çağrı sayısı ve tokenları ($0 API; donanım hariç), giriş token dökümü (normal / önbellek okuma / önbellek yazma / çıkış), önbellek tasarrufu (gerçek önbellek fiyatıyla ve tahmini ayrı), yanıt önbelleği isabetleri ve kaçınılan maliyet, en ekonomik model, görev türüne göre en başarılı model.
+- Tüm sayılar `usage_records`'tan tek geçişte türetilir; birleşik toplam = oturum toplamı = kök ajanın alt ağaç toplamı (çift sayım yok, testle doğrulandı). Her kayıt fiyat anlık görüntüsüne (`pricing_id`) bağlıdır; fiyat değişse de geçmiş maliyet değişmez, kullanılan fiyat sürümü sayısı gösterilir.
+- Testler: `tests/unified-cost.test.ts` (3), E2E'ye birleşik maliyet adımı.
+
 ## Bilinen sınırlamalar / sonraki adımlar
+- **Aşama 9 gerçek sağlayıcı doğrulaması yapılmadı:** Usage/Cost Engine, prompt önbelleği, yönlendirici ve benchmark sahte sağlayıcı (gerçek OpenRouter/OpenAI biçiminde SSE) ile test edildi. Gerçek OpenRouter anahtarı, Anthropic API anahtarı ve çalışan yerel model bu makinede yok. Ayrıntı: `CODEPARTNER_PHASE_9_REPORT.md`.
+- **Claude Agent:** CLI'ın kendi araçları (Read/Edit/Write…) CodePartner izin motorundan geçmez; bu yüzden Bash hiç verilmez ve Edit/Write yalnızca Auto/Bypass + kod rolünde açılır. Bu düzenlemeler CodePartner değişiklik günlüğünde görünmez (Git checkpoint ile geri alınır) ve dosya kilitlerine tabi değildir. Kullanım çağrı başına değil CLI çalıştırması (model) başına kaydedilir; maliyet CLI'ın istemci tarafı tahminidir.
+- **Token sayımı:** yalnızca sağlayıcının bildirdiği değerler kaydedilir; yerleşik bir tokenizer yok (`estimated` kaynağı tanımlı ama kullanılmıyor).
+- **Görev kategorisi** anahtar sözcük kurallarıyla atanır; yanlış sınıflandırma olabilir, belirlenemezse boş kalır.
+- **Yanıt önbelleği** yalnızca sıcaklık 0'da devreye girer (varsayılan sıcaklık 0.2 ve ayar varsayılan kapalı).
+- **Benchmark oturumları** kenar çubuğunda "[Benchmark]" önekiyle normal oturum olarak görünür.
 - **Uygulama içinden model indirme/silme (Aşama 2) yapılmadı:** modeller Ollama/LM Studio'nun kendi arayüzünden indirilir.
 - **Installer imzasız**, otomatik güncelleme yok.
 - **Gerçek modelle doğrulanmadı:** Ajan döngüsü senaryolu sahte modelle test edildi. Gemma 4'ün araçları ne kadar iyi kullandığı Ollama/LM Studio kurulunca denenmeli.

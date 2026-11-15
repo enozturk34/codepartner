@@ -29,6 +29,7 @@ import type { CustomProvider, ModelRef, ProviderStatus } from '@shared/types'
 import { agentDetail, buildSummary, listAgents } from '../usage/summary'
 import { computePerformance } from '../usage/performance'
 import { cacheAnalytics } from '../usage/cache-analytics'
+import { unifiedCost } from '../usage/unified'
 import { BENCHMARK_TASKS, BenchmarkRunner } from '../usage/benchmark'
 import { CLAUDE_INSTALL_URL, SUBSCRIPTION_DISABLED_REASON, openOfficialLogin, type ClaudeCliStatus } from '../providers/claude-agent'
 
@@ -437,6 +438,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     context: { entries: repos.contextCache.entries(), ...repos.contextCache.stats },
     response: repos.responseCache.stats()
   }))
+  router.handle('usage:unified', S['usage:unified'], ({ filters }) => unifiedCost(repos, filters, (p) => (providers.isCloud(p) ? 'cloud' : 'local')))
   router.handle('router:recommend', S['router:recommend'], ({ sessionId, task }) => agent.recommendModel(sessionId, task))
   router.handle('localCache:clear', S['localCache:clear'], ({ which }) => (which === 'context' ? repos.contextCache.clear() : repos.responseCache.clear()))
 

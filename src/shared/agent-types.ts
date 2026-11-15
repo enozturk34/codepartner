@@ -403,6 +403,10 @@ export interface CacheAnalytics {
   savingsUsd: number | null
   /** Önbellek fiyatı katalogda olmadığı için belgelenmiş çarpanla tahmin edildi */
   savingsEstimated: boolean
+  /** Katalog önbellek fiyatıyla hesaplanan tasarruf (gerçek fiyat) */
+  savingsActualUsd: number
+  /** Belgelenmiş çarpanla veya önbellek fiyatı olmadan hesaplanan tasarruf (tahmini) */
+  savingsEstimatedUsd: number
   savingsUnknownCalls: number
   /** Önbellekten okunan / giriş (yalnızca önbellek bilgisi bildiren çağrılar) */
   hitRate: number | null
@@ -425,4 +429,31 @@ export interface RouteDecision {
 export interface ModelRefLite {
   providerId: string
   modelId: string
+}
+
+// ---------- Birleşik maliyet panosu (Aşama 9.6) ----------
+export interface UnifiedCostReport {
+  calls: number
+  cost: {
+    totalUsd: number
+    /** Sağlayıcının yanıtta bildirdiği gerçek maliyet (OpenRouter usage.cost) */
+    providerReportedUsd: number
+    /** Katalog fiyat anlık görüntüsünden hesaplanan */
+    pricingUsd: number
+    /** Tahmini (eksik önbellek fiyatı, Claude CLI istemci tarafı tahmini) */
+    estimatedUsd: number
+    unknownCalls: number
+    freeCalls: number
+  }
+  /** Claude aboneliği: her zaman devre dışı (claude.ai girişi kullanılmaz) */
+  subscription: { enabled: false; reason: string; calls: number }
+  claudeAgent: { calls: number; estimatedUsd: number }
+  local: { calls: number; inputTokens: number; outputTokens: number; unknownUsageCalls: number }
+  tokens: { input: number; uncached: number; cachedRead: number; cacheWrite: number; output: number; reasoning: number }
+  cacheSavings: { actualUsd: number; estimatedUsd: number; unknownCalls: number }
+  responseCache: { hits: number; entries: number; savedInputTokens: number; savedOutputTokens: number; savedCostUsd: number }
+  /** Kayıtlarda kullanılan farklı fiyat anlık görüntüsü sayısı */
+  pricingVersions: number
+  cheapestModel: PerfHighlight | null
+  bestByCategory: Array<{ category: TaskCategory; best: PerfHighlight | null }>
 }

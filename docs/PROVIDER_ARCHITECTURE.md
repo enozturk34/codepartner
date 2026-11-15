@@ -65,3 +65,9 @@ Metin protokol adaptörü: sistem promptunda katı JSON blok formatı (```` ```t
 ## 5. Gizlilik kuralları
 - Aktif oturumun modeli yerelse, buluta geçiş için açık onay diyaloğu (otomatik fallback yok).
 - Sağlayıcı yanıt hataları loglanırken istek başlıkları maskeleme filtresinden geçer.
+
+## 6. Kullanım, maliyet ve önbellek (Aşama 9)
+- `streamChat` kullanım olayı: `prompt_tokens`, `completion_tokens`, `total_tokens`, `cost`, `prompt_tokens_details.cached_tokens` / `cache_write_tokens`, `completion_tokens_details.reasoning_tokens`, yanıt `id` (generation id). Token bildirilmezse olay üretilmez → kayıt `unavailable`.
+- OpenRouter fiyatları `/models` yanıtından (`prompt`, `completion`; varsa `input_cache_read`, `input_cache_write`, `internal_reasoning`) alınır; `-1` değişken fiyattır. Her kullanım kaydı fiyat anlık görüntüsüne bağlanır.
+- Prompt önbelleği (`src/main/providers/prompt-cache.ts`): Anthropic top-level `cache_control` (5 dk / `ttl: '1h'`), Gemini/Qwen sistem kırılma noktası, OpenAI vb. parametresiz; OpenRouter'da `session_id` ile yapışkan yönlendirme.
+- Claude Agent (`src/main/providers/claude-agent.ts`): resmi Claude Code CLI headless (`--bare -p --output-format stream-json --verbose`), yalnızca API anahtarı; alt ajan arka ucu olarak rol başına seçilir.

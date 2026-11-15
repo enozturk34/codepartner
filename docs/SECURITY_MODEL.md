@@ -83,3 +83,15 @@ Uygulama: `src/main/security/paths.ts` (birim testli).
 ## 6. Bulut veri aktarımı
 - Yerel modelden buluta geçiş açık kullanıcı onayı gerektirir; onay diyaloğu hangi verinin gideceğini belirtir.
 - Ekran görüntüleri ve dosya içerikleri bulut modele gönderilmeden önce uyarı gösterilir (oturum başına "hatırla" seçeneğiyle).
+- Model yönlendirici (Aşama 9.5) yerelden buluta asla otomatik geçmez; bulut önerisi mevcut onay akışından geçer. "Yalnızca yerel modeller" tercihi bulut adayları tamamen eler.
+- Claude Agent arka ucu (Aşama 9.2) ilk etkinleştirmede ayrı veri paylaşımı onayı ister; yerel oturumda bile alt ajan görevleri Anthropic'e gider.
+
+## 7. Claude Agent (resmi Claude Code CLI) — Aşama 9.2
+- Kimlik doğrulama yalnızca Anthropic API anahtarıdır (`provider:anthropic`, DPAPI). CLI `--bare` modunda çalışır; bu mod OAuth kimlik bilgilerini ve anahtar zincirini okumaz. claude.ai aboneliği kullanılmaz (Anthropic'in üçüncü taraf ürün kuralı).
+- Alt sürece `ANTHROPIC_`/`CLAUDE_` ile başlayan diğer ortam değişkenleri (OAuth token, auth token, base URL) aktarılmaz; anahtar komut satırına yazılmaz; stderr'de maskelenir.
+- CodePartner Claude'un OAuth token'larını okumaz, kopyalamaz, saklamaz (kaynak taraması testi). Giriş durumu yalnızca `claude auth status` JSON'undaki genel alanlardan okunur.
+- CLI araçları CodePartner izin motorundan geçmediği için: Bash hiçbir modda verilmez; Ask modunda ve yazmayan rollerde yalnızca Read/Grep/Glob (`--permission-mode dontAsk`); Auto/Bypass + kod rolünde Edit/Write (`acceptEdits`) ve öncesinde Git checkpoint. `bypassPermissions` kullanılmaz.
+
+## 8. Önbellekler — Aşama 9.3/9.4
+- Prompt önbelleği parametreleri yalnızca belgelenmiş yöntemi olan modellere gönderilir; yerel/özel sağlayıcıya gönderilmez.
+- Yanıt önbelleği yalnızca salt okunur bağlamlarda (sıcaklık 0, araştırma/inceleme alt ajanı veya araçsız sohbet) kullanılır; dosya, terminal, tarayıcı veya bilgisayar kontrolü araçlarına erişebilen ajanların yanıtları asla yeniden kullanılmaz. Yeniden oynatılan araç çağrıları yine izin motorundan geçer ve gerçekten çalışır.

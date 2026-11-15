@@ -30,6 +30,8 @@ export function cacheAnalytics(repos: Repos, f: UsageFilters): CacheAnalytics {
     readCost: 0,
     savingsUsd: 0,
     savingsEstimated: false,
+    savingsActualUsd: 0,
+    savingsEstimatedUsd: 0,
     savingsUnknownCalls: 0,
     hitRate: null,
     byStrategy: [],
@@ -53,6 +55,7 @@ export function cacheAnalytics(repos: Repos, f: UsageFilters): CacheAnalytics {
     }
     // Maliyet bileşenleri ve tasarruf
     let savings: number | null = 0
+    let estimatedRow = false
     const snap = priceOf(r.pricingId)
     const p = snap?.pricing
     if (read || write) {
@@ -61,6 +64,7 @@ export function cacheAnalytics(repos: Repos, f: UsageFilters): CacheAnalytics {
         let writePrice = p.cacheWrite
         if ((readPrice === undefined && read) || (writePrice === undefined && write)) {
           out.savingsEstimated = true
+          estimatedRow = true
           if (anthropicFamily(r)) {
             readPrice ??= p.prompt * 0.1
             writePrice ??= p.prompt * (r.cacheTtl === '1h' ? 2 : 1.25)
@@ -80,7 +84,11 @@ export function cacheAnalytics(repos: Repos, f: UsageFilters): CacheAnalytics {
     } else if (p) {
       out.normalCost += input * p.prompt
     }
-    if (savings !== null) out.savingsUsd = (out.savingsUsd ?? 0) + savings
+    if (savings !== null) {
+      out.savingsUsd = (out.savingsUsd ?? 0) + savings
+      if (estimatedRow) out.savingsEstimatedUsd += savings
+      else out.savingsActualUsd += savings
+    }
     const sk = `${r.cacheStrategy ?? 'kayıt yok'}|${r.cacheTtl ?? ''}`
     const s = strat.get(sk) ?? { strategy: r.cacheStrategy ?? 'kayıt yok', ttl: r.cacheTtl, calls: 0, promptTokens: 0, cachedRead: 0, cacheWrite: 0 }
     s.calls++
