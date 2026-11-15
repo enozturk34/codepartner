@@ -102,9 +102,15 @@ Mock doğrulamaları:
 ## 5. Gerçek Anthropic API testi (abonelikten ayrı)
 Düzenek: `npm run test:real -- anthropic --model claude-haiku-5-5 --max-usd 0.05` (resmi `@anthropic-ai/sdk`, `ANTHROPIC_API_KEY`). System bloğunda `cache_control`; `cache_creation_input_tokens` / `cache_read_input_tokens` / `input_tokens` / `output_tokens` API yanıtından.
 
-| Madde | Sonuç |
-|---|---|
-| Bağlantı, kullanım metrikleri, önbellek yazma/okuma | **NOT TESTED** — `ANTHROPIC_API_KEY` bekleniyor |
+Kullanıcı tarafından 2026-11-15 18:41'de kendi Console API anahtarıyla çalıştırıldı (anahtar gizli soruldu, kaydedilmedi; sonuç dosyasında anahtar yok). Bütçe $0.05, harcanan **$0.000587**.
+
+| Madde | Sonuç | Kanıt (API yanıtı) |
+|---|---|---|
+| Gerçek bağlantı | **PASS (gerçek)** | `msg_011Ch4y5…`, model `claude-haiku-5-5`, `stop_reason=end_turn` |
+| Kullanım metrikleri | **PASS (gerçek)** | 1. istek: giriş 34, önbellek yazma 4005 (`ephemeral_5m`), okuma 0, çıkış 43 (düşünme 40). 2. istek: giriş 34, yazma 0, okuma 4005, çıkış 36 (düşünme 33). `service_tier=standard` |
+| 1. istekte önbellek yazma | **PASS (gerçek)** | 4005 token |
+| 2. istekte önbellek okuma | **PASS (gerçek)** | 4005 token |
+| Önbellek tasarrufu | **PASS (gerçek, doküman fiyatlarıyla hesaplandı)** | 2. istekte ≈$0.000360; 1. istekteki yazma primi ≈$0.000100 |
 
 ## 6. Gerçek Claude Code testi
 Düzenek: `npm run test:real -- claude --auth subscription --max-usd 0.10` (abonelik) veya `--auth` olmadan (API anahtarı). Görev resmi CLI + MCP köprüsü + gerçek AgentRuntime ile; geçici demo projede.
@@ -125,7 +131,21 @@ Kullanıcı tarafından 2026-11-15 17:36'da **abonelik modu** ile çalıştırı
 | İşlem kaydı (tool_calls + agent_events) | **PASS (gerçek)** | 2 araç kaydı, 12 olay |
 | Kullanım metrikleri (CLI result mesajından) | **PASS (gerçek)** | giriş 21 519, çıkış 344, önbellek okuma 18 533, yazma 2 980; backend `claude-subscription`, maliyet 0 (`cost_source=subscription`, abonelik kotası) |
 | Görev iptali (CLI süreç ağacı sonlandırılır) | **PASS (gerçek)** | iptal çağrısı kabul edildi, durum `cancelled` |
-| API anahtarıyla görev | **NOT TESTED** | `ANTHROPIC_API_KEY` yok (aynı akış sahte CLI ile ve gerçek CLI'la abonelik modunda PASS) |
+| API anahtarıyla görev | **PASS (gerçek)** | 2026-11-15 18:41, `--auth` olmadan (API anahtarı). Ayrıntılar aşağıdaki tabloda |
+
+**API anahtarı yolu (2026-11-15 18:41, kullanıcının Console anahtarı, bütçe $0.10, harcanan $0.0312):**
+
+| Madde | Sonuç | Kanıt |
+|---|---|---|
+| Görev başlatma ve tamamlanma | **PASS (gerçek)** | durum `completed`, model `claude-opus-5-5` |
+| Olaylar, araçlar, izin denetimi | **PASS (gerçek)** | aynı 10 olay türü; `read_file`, `create_file` köprüden; köprü dışı 0, yerleşik araç uyarısı 0 |
+| Dosya ve değişiklik günlüğü | **PASS (gerçek)** | NOTES.md (tek Türkçe cümle); günlük `create NOTES.md b19de965` |
+| İşlem kaydı | **PASS (gerçek)** | 2 araç kaydı, 12 olay |
+| Kullanım ve maliyet | **PASS (gerçek)** | giriş 12 612, çıkış 393, önbellek okuma 8 269, yazma 4 335; backend `claude-agent` (abonelik değil), maliyet $0.0312208, `cost_source=estimated` (CLI'ın bildirdiği tutar) |
+| Görev iptali | **PASS (gerçek)** | durum `cancelled` |
+| Aynı çalıştırmadaki abonelik yolu | BLOCKED (beklenen) | Bu çalıştırmada iki beyan (`CP_ATTEST_*`) verilmedi; uygunluk 3/5. Abonelik modu beyan olmadan kapalı kaldı, görev API anahtarıyla yapıldı |
+
+Not: Kullanıcının Console hesabındaki $100 promosyon kredisi "API" ve "Agent SDK" için geçerli. Bu iki çalıştırmanın (≈$0.032) bu krediden düşüp düşmediği Console → Maliyet sayfasından teyit edilmeli; yazılım bunu göremez.
 
 Önceki çalıştırmalar: 17:04 BLOCKED (giriş yok, beyan yok). 17:31 BLOCKED: beyanlar verilmişti ama CLI o anda giriş yöntemini `api_key` bildirdi. Sonradan aynı durum yeniden üretilemedi; ortamda `ANTHROPIC_*` değişkeni yoktu ve sahte anahtarla da `claude.ai` bildirildi. Kesin neden bilinmiyor, büyük olasılıkla giriş akışı o anda tamamlanmamıştı. Önlem olarak giriş kontrolü artık abonelik göreviyle aynı temiz ortamda (`ANTHROPIC_*`/`CLAUDE_*` temizlenmiş) çalışıyor (`8bc0039`). Bu iki BLOCKED sonucu, uygunluk kontrolünün koşullar eksikken aboneliği gerçekten kapalı tuttuğunu da gösterir.
 
@@ -190,11 +210,8 @@ Not: Claude kotası Claude'un tüm kullanımını kapsar (sohbet, Claude Code, d
 ## Kullanıcıdan beklenenler
 - **OpenRouter ve prompt önbelleği:** tamamlandı, tüm maddeler PASS (gerçek). Kullanıcıdan beklenen bir şey yok.
 - **Gerçek Claude Code (abonelik):** tamamlandı, PASS (gerçek).
-- **Anthropic API ve Claude Code'un API anahtarı yolu:** Anthropic API anahtarı gerekir (abonelik API erişimi vermez). Anahtar sorulduğunda gizli olarak yapıştırılabilir (kaydedilmez):
-  ```powershell
-  npm run test:real -- anthropic --model claude-haiku-5-5 --max-usd 0.05
-  npm run test:real -- claude --max-usd 0.10
-  ```
+- **Anthropic API ve Claude Code'un API anahtarı yolu:** tamamlandı, PASS (gerçek), 2026-11-15 18:41. Toplam harcama ≈$0.032.
+- **Açık kalan:** Claude kota olayının (`rate_limit_event`) gerçek abonelik görevinde gözlenmesi ve kota çubuklarının dolu hali (§9). Bunun için beyanlarla bir abonelik görevi gerekir: `npm run test:real -- claude --auth subscription --max-usd 0.10`.
 - **Ticari dağıtım:** CodePartner başkalarına dağıtılacaksa Anthropic Ticari Koşulları beyanı dağıtan tarafın kararıdır; yazılım bunu doğrulayamaz.
 
 Sonuçlar `tests/live/phase97/results/*.json` dosyalarına yazılır (anahtar içermez).
