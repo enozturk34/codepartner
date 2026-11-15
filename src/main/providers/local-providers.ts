@@ -69,6 +69,8 @@ export const ollamaProvider: LocalProvider = {
         family: m.details?.family,
         parameterSize: m.details?.parameter_size,
         quantization: m.details?.quantization_level,
+        // Ollama yetenek listesinden giriş modaliteleri (yalnızca liste alınabildiyse)
+        ...(caps ? { modalities: { input: ['text', ...(caps.includes('vision') ? ['image'] : []), ...(caps.includes('audio') ? ['audio'] : [])] } } : {}),
         capabilities: {
           text: caps ? caps.includes('completion') : true,
           tools: cap(caps ? caps.includes('tools') : undefined),

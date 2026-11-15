@@ -5,6 +5,7 @@
 //   npm run test:real -- cache --model anthropic/claude-haiku-4.5 --max-usd 0.03
 //   npm run test:real -- anthropic --model claude-haiku-5-5 --max-usd 0.05
 //   npm run test:real -- claude --max-usd 0.10 [--model sonnet] [--auth subscription]
+//   npm run test:real -- router --max-usd 0.02   (Aşama 10.5: yönlendirici; Ollama + OpenRouter)
 //   npm run test:real -- all --model <openrouter model> --max-usd 0.05
 // Sonuçlar: tests/live/phase97/results/<suite>.json (anahtar içermez; yazılmadan önce denetlenir).
 import { spawnSync } from 'node:child_process'
@@ -19,10 +20,10 @@ const opt = (name) => {
   const i = args.indexOf(`--${name}`)
   return i >= 0 ? args[i + 1] : undefined
 }
-const FILES = { openrouter: 'openrouter.live.test.ts', cache: 'cache.live.test.ts', anthropic: 'anthropic.live.test.ts', claude: 'claude-code.live.test.ts' }
+const FILES = { openrouter: 'openrouter.live.test.ts', cache: 'cache.live.test.ts', anthropic: 'anthropic.live.test.ts', claude: 'claude-code.live.test.ts', router: 'router.live.test.ts' }
 const list = suite === 'all' ? Object.values(FILES) : [FILES[suite]]
 if (list.some((f) => !f)) {
-  console.error(`Bilinmeyen paket: ${suite} (openrouter | cache | anthropic | claude | all)`)
+  console.error(`Bilinmeyen paket: ${suite} (openrouter | cache | anthropic | claude | router | all)`)
   process.exit(2)
 }
 const model = opt('model')
@@ -90,7 +91,7 @@ function checkKey(name, prefix) {
 checkKey('OPENROUTER_API_KEY', 'sk-or-')
 checkKey('ANTHROPIC_API_KEY', 'sk-ant-')
 
-const needsOr = ['openrouter', 'cache', 'all'].includes(suite)
+const needsOr = ['openrouter', 'cache', 'router', 'all'].includes(suite)
 // Abonelik modunda Claude Code testi API anahtarı kullanmaz (alt süreç ortamından da temizlenir)
 const needsAnthropic = suite === 'anthropic' || suite === 'all' || (suite === 'claude' && env.CP_CLAUDE_AUTH !== 'subscription')
 if (process.stdin.isTTY) {

@@ -82,8 +82,27 @@ const ORCH_PLAN = {
     { id: 'T3', title: 'Arka plan müziği', description: 'ORCH-E2E tanıtım için müzik üret', agent: 'creative', capability: 'music_generation', dependsOn: [], expectedOutput: 'Müzik dosyası', completionCriteria: 'Dosya üretilmiş' }
   ]
 }
+// Aşama 10.5: uzman model seçimi — araştırma (orta) ve öncelikli kod görevi (karmaşık) farklı kademelere yönlendirilir
+const ROUTE_PLAN = {
+  analysis: { taskType: 'complex_engineering', complexity: 'complex', requiredCapabilities: ['code_read', 'code_write'], expectedOutput: 'Rapor ve kod', privacy: 'cloud_allowed' },
+  mode: 'delegate',
+  summary: 'ROUTE-E2E: araştırma, sonra kod.',
+  tasks: [
+    { id: 'T1', title: 'Proje araştırması', description: 'ROUTE-E2E README dosyasını incele ve projeyi özetle', agent: 'research', dependsOn: [], expectedOutput: 'Özet', completionCriteria: 'README okunmuş' },
+    { id: 'T2', title: 'Ödeme modülü', description: 'ROUTE-E2E ödeme modülünü tasarla ve yaz', agent: 'code', priority: 'high', dependsOn: ['T1'], expectedOutput: 'Kod', completionCriteria: 'Modül yazılmış' }
+  ]
+}
+const routeE2E = (b: Body, sys: string): ScriptedTurn | null => {
+  const model = String((b as { model?: string }).model)
+  if (sys.startsWith("Sen CodePartner'ın MERKEZİ ORCHESTRATOR")) return { text: JSON.stringify(ROUTE_PLAN) }
+  if (sys.startsWith("Sen CodePartner'ın merkezi orchestrator modelisin")) return { text: 'ROUTE-E2E sentez: araştırma ve kod görevleri tamamlandı.' }
+  if (sys.startsWith("Sen CodePartner'ın araştırma ajanısın")) return { text: 'ROUTE-E2E araştırma raporu (' + model + ').' }
+  if (sys.startsWith("Sen CodePartner'ın kod ajanısın")) return { text: 'ROUTE-E2E kod raporu (' + model + ').' }
+  return null
+}
 const orchRoute = (b: Body): ScriptedTurn | null => {
   const sys = String(b.messages?.[0]?.content ?? '')
+  if (JSON.stringify(b.messages ?? []).includes('ROUTE-E2E')) return routeE2E(b, sys)
   if (!JSON.stringify(b.messages ?? []).includes('ORCH-E2E')) return null
   if (sys.startsWith("Sen CodePartner'ın MERKEZİ ORCHESTRATOR")) return { text: JSON.stringify(ORCH_PLAN) }
   if (sys.startsWith("Sen CodePartner'ın merkezi orchestrator modelisin")) return { text: 'ORCH-E2E sentez: araştırma ve inceleme tamamlandı; müzik üretimi bu kurulumda desteklenmiyor.' }
@@ -876,6 +895,98 @@ try {
     await page.getByTestId('nav-agents').click()
     await page.evaluate(() => window.codepartner.invoke('settings:update', { orchestrator: { enabled: false } }))
   })
+
+  await step('Uzman model seçimi (10.5): yetenek kaydı kaynak etiketli; görev başına model, gerekçe ve alternatifler; manuel değişiklik; karar kaydı ve Ajan Merkezi', async () => {
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'Uzman model seçimi', exact: true }).click()
+    const reg = page.getByTestId('routing-registry')
+    await reg.locator('[data-testid="registry-row"][data-model="gemma4:12b"]').waitFor({ timeout: 15000 })
+    // Ollama /api/show'dan gelen tool calling "Provider Verified"
+    assert.equal(await reg.locator('[data-model="gemma4:12b"] [data-cap="tool_calling"] [data-source]').getAttribute('data-source'), 'provider_verified')
+    // Kurulu olmayan görsel motoru kayıtta var ama kullanılamaz
+    await page.getByText('Yalnızca kullanılabilir').click()
+    assert.equal(await reg.locator('[data-model="image:z-image-turbo"]').getAttribute('data-available'), 'false')
+    assert.ok((await page.getByTestId('routing-pin-senior_coder').locator('option').count()) >= 2, 'sabitleme listesi dinamik')
+    await page.screenshot({ path: path.join(shots, '39-routing-registry.png') })
+    const registry = await page.evaluate(async () => {
+      const r = await window.codepartner.invoke('routing:registry', {})
+      return r.ok ? r.data.map((e) => ({ id: `${e.ref.providerId}|${e.ref.modelId}`, kind: e.kind, available: e.available, locality: e.locality, tier: e.tier })) : []
+    })
+    assert.ok(!registry.some((e) => e.id.startsWith('local-media|') && e.available), 'medya motorları bu E2E kullanıcı verisinde kurulu değil')
+    await page.evaluate(() => window.codepartner.invoke('settings:update', { orchestrator: { enabled: true, planApproval: 'ask', centralModel: null }, routing: { enabled: true } }))
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
+    const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
+    await box.fill('ROUTE-E2E: Ödeme sistemi için şunları yap:\n- README ve kaynak kodu araştır\n- ödeme modülünü uçtan uca yaz\n- testlerini hazırla')
+    await box.press('Enter')
+    const card = page.locator('[data-testid="orchestration-card"][data-status="awaiting_approval"]').filter({ hasText: 'ROUTE-E2E' })
+    await card.waitFor({ timeout: 30000 })
+    // Her görevde seçilen model + seçim kaynağı; merkezi model kararı ayrıca görünür
+    assert.equal(await card.locator('[data-testid="routing-cell"]').count(), 2)
+    await card.getByTestId('central-routing').waitFor()
+    const t2 = card.locator('[data-testid="plan-task"][data-task="T2"]')
+    assert.equal(await t2.locator('[data-testid="routing-cell"]').getAttribute('data-source'), 'automatic')
+    await t2.getByRole('button', { name: 'Ödeme modülü' }).click()
+    const det = card.getByTestId('routing-details')
+    await det.waitFor()
+    assert.match(await det.getByTestId('routing-category').innerText(), /SOFTWARE · Complex Coding/)
+    assert.ok((await det.getByTestId('routing-rationale').locator('li').count()) >= 2, 'gerekçe listelenmeli')
+    assert.match(await det.getByTestId('routing-estimate').innerText(), /Tahmini: .*giriş .*çıkış token/)
+    assert.ok((await det.getByTestId('routing-alt').count()) >= 2, 'alternatifler maliyetleriyle listelenmeli')
+    // Karmaşık kod görevi en güçlü yerel kademeye gider (kayıttaki kademelerden hesaplanır)
+    const locals = registry.filter((e) => e.kind === 'llm' && e.available && e.locality === 'local')
+    const order = ['light', 'standard', 'strong', 'frontier']
+    const best = Math.max(...locals.map((e) => order.indexOf(e.tier ?? 'standard')))
+    const t2Model = await det.getByTestId('routing-model').innerText()
+    const t2Tier = registry.find((e) => e.id.endsWith(`|${t2Model}`))?.tier ?? 'standard'
+    assert.equal(order.indexOf(t2Tier), best, `T2 en güçlü yerel kademeye gitmeli (${t2Model})`)
+    await page.screenshot({ path: path.join(shots, '40-routing-plan.png') })
+    // Manuel değişiklik: T1'i farklı bir yerel modele al
+    await t2.getByRole('button', { name: 'Ödeme modülü' }).click()
+    const t1 = card.locator('[data-testid="plan-task"][data-task="T1"]')
+    await t1.getByRole('button', { name: 'Proje araştırması' }).click()
+    const sel = card.getByTestId('routing-change')
+    const t1Model = await card.getByTestId('routing-model').innerText()
+    const opts = await sel.locator('option').evaluateAll((os) => os.map((o) => ({ v: (o as HTMLOptionElement).value, t: o.textContent ?? '' })).filter((o) => o.v))
+    const cloudOpt = opts.find((o) => /onay gerekir/.test(o.t))
+    if (cloudOpt) {
+      // Bulut modeli seçimi açık onay ister (yerelden buluta izinsiz geçiş yok)
+      await sel.selectOption(cloudOpt.v)
+      await card.getByTestId('routing-apply').click()
+      await card.getByTestId('routing-cloud-confirm').waitFor({ timeout: 10000 })
+    }
+    const localOpt = opts.find((o) => !/onay gerekir/.test(o.t) && !o.v.endsWith(`|${t1Model}`))
+    assert.ok(localOpt, 'farklı bir yerel model seçeneği olmalı')
+    await sel.selectOption(localOpt.v)
+    await card.getByTestId('routing-apply').click()
+    await card.locator('[data-testid="plan-task"][data-task="T1"] [data-testid="routing-cell"][data-source="manual"]').waitFor({ timeout: 10000 })
+    const manualModel = localOpt.v.slice(localOpt.v.indexOf('|') + 1)
+    await card.getByTestId('plan-approve').click()
+    await page.getByText('ROUTE-E2E sentez: araştırma ve kod görevleri tamamlandı.').first().waitFor({ timeout: 60000 })
+    // Alt ajan istekleri seçilen modellerle yapıldı
+    const subReq = (re: RegExp) => mock.requests.find((r) => re.test(String((r.body as Body | null)?.messages?.[0]?.content ?? '')) && JSON.stringify(r.body).includes('ROUTE-E2E'))
+    assert.equal((subReq(/^Sen CodePartner'ın araştırma ajanısın/)!.body as { model?: string }).model, manualModel)
+    assert.equal((subReq(/^Sen CodePartner'ın kod ajanısın/)!.body as { model?: string }).model, t2Model)
+    // Karar kaydı: merkezi + 2 görev; ajan kimlikleri, kaynaklar ve durumlar
+    const recs = await page.evaluate(async () => {
+      const all = await window.codepartner.invoke('routing:decisions', { limit: 20 })
+      return all.ok ? all.data.map((d) => ({ task: d.taskId, source: d.source, status: d.status, agent: !!d.agentId, profile: d.profile, calls: d.actual?.calls ?? 0 })) : []
+    })
+    const tasks = recs.filter((r) => r.task === 'T1' || r.task === 'T2').slice(0, 2)
+    assert.deepEqual(tasks.map((r) => r.source).sort(), ['automatic', 'manual'])
+    assert.ok(tasks.every((r) => r.agent && r.status === 'completed' && r.calls >= 1), JSON.stringify(tasks))
+    assert.ok(recs.some((r) => r.profile === 'orchestrator' && r.status === 'completed'), 'merkezi model kararı kaydedilmeli')
+    // Ajan Yönetim Merkezi: alt ajanların seçim kaynağı listede ve ayrıntıda
+    await page.getByTestId('nav-agents').click()
+    await page.getByTestId('agents-tab-agents').click()
+    await page.locator('[data-testid="agent-routing-source"]', { hasText: 'Manual' }).first().waitFor({ timeout: 10000 })
+    await page.locator('[data-testid="agent-row"]').filter({ hasText: 'ROUTE-E2E ödeme' }).first().click()
+    const rc = page.getByTestId('agent-detail').getByTestId('agent-routing')
+    await rc.waitFor({ timeout: 10000 })
+    assert.match(await rc.innerText(), /Complex Coding[\s\S]*Automatic[\s\S]*Tahmini \/ gerçek/)
+    await page.screenshot({ path: path.join(shots, '41-routing-agents.png') })
+    await page.evaluate(() => window.codepartner.invoke('settings:update', { orchestrator: { enabled: false } }))
+  })
+
 
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
