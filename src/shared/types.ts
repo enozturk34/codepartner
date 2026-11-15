@@ -91,6 +91,8 @@ export interface MessageMeta {
   toolCallId?: string
   toolName?: string
   isError?: boolean
+  /** tool: araç çıktısına eklenen görsellerin kimlikleri */
+  attachments?: string[]
   /** user: ajan çalışırken araya giren mesaj */
   interjection?: boolean
   /** assistant: metin protokolüyle (tool calling olmadan) çalışıldı */
@@ -111,6 +113,12 @@ export interface ToolRisk {
   command?: string
   /** Komut, yan etkisi proje içiyle sınırlı bilinen bir geliştirme komutu mu (Auto modunda onaysız) */
   safe?: boolean
+  /** Masaüstü/tarayıcı: yalnızca okuma (listeleme, inceleme, ekran görüntüsü) */
+  readOnly?: boolean
+  /** Ekran görüntüsü gibi kişisel olabilecek veri bulut modele gidecek → her modda onay (kural yoksa) */
+  cloudData?: boolean
+  /** Hedef uygulama/sayfa (arayüzde gösterim için) */
+  target?: string
 }
 
 export interface ToolCallView {
@@ -130,6 +138,8 @@ export interface ToolCallView {
   reason?: string
   /** Kararın verildiği andaki izin modu */
   mode?: PermissionMode
+  /** Araç çıktısındaki görseller (ekran görüntüleri) — 'attachments:get' ile alınır */
+  attachments?: string[]
   /** Onaysız çalıştıysa nedeni (ör. "Otomatik modu", "kural (proje)"), kullanıcı onayladıysa "kullanıcı" */
   approvedBy?: string
 }
@@ -203,10 +213,29 @@ export interface PermissionSettings {
   deniedDirs: string[]
 }
 
+export interface ComputerUseSettings {
+  /** Ana anahtar: kapalıyken tarayıcı ve masaüstü araçları modele hiç sunulmaz */
+  enabled: boolean
+  browser: boolean
+  desktop: boolean
+  browserChannel: 'msedge' | 'chrome'
+  /** Ekran görüntülerinin bulut modele gönderilmesi: her oturumda sor / her zaman izin ver */
+  cloudScreenshots: 'ask' | 'allow'
+}
+
+export interface ComputerStatus {
+  enabled: boolean
+  platformSupported: boolean
+  browserOpen: boolean
+  /** Acil durdurma genel kısayolu kayıtlı mı */
+  stopShortcut: string | null
+}
+
 export interface AppSettings {
   ui: { fontSize: number }
   agent: AgentSettings
   permissions: PermissionSettings
+  computerUse: ComputerUseSettings
   terminal: { defaultShell: ShellId; fontSize: number }
   providers: {
     ollama: ProviderEndpointSettings

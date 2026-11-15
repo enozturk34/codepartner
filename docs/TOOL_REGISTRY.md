@@ -32,8 +32,8 @@ Yürütme hattı (`ToolExecutor.run`): `schema.parse` → `risk()` → `Permissi
 | start_terminal_session, read_terminal_output, send_terminal_input, stop_process, list_processes | terminal | exec | 3 |
 | git_status, git_diff, git_log | git | read | 3 |
 | git_branch, git_checkout, git_add, git_commit, git_restore | git | write | 3 |
-| open_url, browser_navigate, browser_screenshot, browser_click, browser_type, browser_fill, browser_select, browser_read_page, browser_wait, browser_close | browser | network/desktop | 6 |
-| desktop_list_windows, desktop_focus_window, desktop_find_element, desktop_invoke, desktop_type, desktop_screenshot, desktop_click | desktop | desktop | 6 |
+| open_url, browser_navigate, browser_screenshot, browser_click, browser_type, browser_fill, browser_select, browser_read_page, browser_wait, browser_close | browser | network/desktop | 6 ✅ |
+| desktop_list_windows, desktop_inspect, desktop_find, desktop_focus_window, desktop_invoke, desktop_set_value, desktop_click, desktop_type, desktop_key, desktop_screenshot | desktop | desktop (okuma: readOnly) | 6 ✅ |
 | update_plan | agent | none (onaysız) | 3 |
 | spawn_subagent | agent | — | 7 |
 | mcp:<sunucu>/<araç> | mcp | external (varsayılan onay) | 7 |

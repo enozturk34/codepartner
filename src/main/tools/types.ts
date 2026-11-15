@@ -2,6 +2,8 @@ import type { z } from 'zod'
 import type { AgentSettings, FileChange, PlanStep, ToolRisk } from '@shared/types'
 import type { PtyManager } from '../terminal/pty-manager'
 import type { ProjectFiles } from './project-files'
+import type { UiaHost } from '../computer/uia-host'
+import type { BrowserManager } from '../computer/browser'
 
 export interface ToolContext {
   /** Proje kökünün gerçek yolu (realpath) */
@@ -26,11 +28,25 @@ export interface ToolContext {
   /** İkili dosyayı silmeden önce yedekler; yedeğin yolunu döndürür */
   backupFile(abs: string): Promise<string>
   setPlan(steps: PlanStep[]): void
+  /** Bilgisayar kontrolü (Aşama 6) — yalnızca özellik açıkken dolu */
+  computer?: ComputerContext
+}
+
+export interface ComputerContext {
+  uia: UiaHost
+  browser: BrowserManager
+  /** PNG'yi ek olarak saklar, kimliğini döndürür */
+  saveImage(png: Buffer): string
+  /** Model görsel anlayabiliyor mu ve görsel gönderimi uygun mu */
+  vision: boolean
 }
 
 export interface RiskContext {
   projectRoot: string
   allowedDirs: readonly string[]
+  /** Oturumun modeli bulutta mı (ekran görüntüsü gizliliği için) */
+  cloud?: boolean
+  computer?: { uia: UiaHost; browser: BrowserManager; ownPids: ReadonlySet<number> }
 }
 
 export interface ToolResult {
@@ -38,15 +54,19 @@ export interface ToolResult {
   isError?: boolean
   diff?: string
   fileChangeId?: string
+  /** Ek görseller (attachment kimlikleri) */
+  attachments?: string[]
 }
 
 export interface ToolDefinition<S extends z.ZodType = z.ZodType> {
   name: string
   description: string
-  category: 'file' | 'terminal' | 'git' | 'agent'
+  category: 'file' | 'terminal' | 'git' | 'agent' | 'browser' | 'desktop'
   schema: S
   /** Permission Engine girdisi. Yol doğrulaması burada da yapılır; geçersiz yol hata fırlatır. */
   risk(args: z.infer<S>, ctx: RiskContext): ToolRisk
+  /** Hedefi sorgulaması gereken araçlar için (ör. masaüstünde hedef uygulama, parola alanı) asenkron risk */
+  riskAsync?(args: z.infer<S>, ctx: RiskContext): Promise<ToolRisk>
   /** Arayüzde "ne yapıyor" satırı */
   summarize(args: z.infer<S>): string
   execute(args: z.infer<S>, ctx: ToolContext): Promise<ToolResult>

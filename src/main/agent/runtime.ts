@@ -35,6 +35,9 @@ import { buildTextProtocolPrompt, parseTextToolCalls } from './text-protocol'
 import { MODE_LABEL } from '../permissions/permission-engine'
 import { createCheckpoint } from '../changes/checkpoints'
 import type { BackupStore } from '../changes/revert'
+import type { UiaHost } from '../computer/uia-host'
+import type { BrowserManager } from '../computer/browser'
+import type { AttachmentStore } from '../computer/attachments'
 import { createLogger } from '../logger'
 
 const log = createLogger('agent')
@@ -64,6 +67,8 @@ interface Run {
   step: number
   maxSteps: number
   checkpointTried: boolean
+  /** Oturumun modeli bulutta mı */
+  cloud: boolean
 }
 
 /** "Projede hep izin ver" için komut öneki: ilk sözcük + (seçenek değilse) ikinci sözcük. Ör. "npm test", "git commit" */
@@ -83,6 +88,14 @@ export interface AgentDeps {
   ptys: PtyManager
   backups: BackupStore
   providers: ProviderRegistry
+  /** Bilgisayar kontrolü altyapısı (yoksa ilgili araçlar devre dışı) */
+  computer?: {
+    uia: UiaHost
+    browser: BrowserManager
+    attachments: AttachmentStore
+    /** CodePartner'ın kendi süreçleri (kendi arayüzünü kontrol etmesini engellemek için) */
+    ownPids(): Set<number>
+  }
   emit: (ev: ChatStreamEvent) => void
   stream?: StreamFn
 }
@@ -153,7 +166,8 @@ export class AgentRuntime {
       approvals: new Map(),
       step: 0,
       maxSteps: settings.get().agent.maxSteps,
-      checkpointTried: false
+      checkpointTried: false,
+      cloud: false
     }
     this.runs.set(run.requestId, run)
     this.d.emit({ type: 'start', sessionId, requestId: run.requestId, userMessage })
@@ -237,7 +251,12 @@ export class AgentRuntime {
       const provider = this.d.providers.resolve(providerId)
       const model = await catalog.find({ providerId, modelId }).catch(() => null)
       const files = new ProjectFiles(root)
-      const specs = registry.toOpenAI()
+      // Bilgisayar kontrolü araçları yalnızca özellik açıkken modele sunulur
+      const cu = settings.get().computerUse
+      const computerOn = cu.enabled && !!this.d.computer
+      const specs = registry.toOpenAI((t) => this.toolEnabled(t))
+      const vision = model?.capabilities.vision === 'yes'
+      run.cloud = provider.locality === 'cloud'
 
       let protocol: 'native' | 'text' | 'none' = !agent.toolsEnabled
         ? 'none'
@@ -251,7 +270,12 @@ export class AgentRuntime {
       const systemFor = async (): Promise<string> =>
         protocol === 'none'
           ? CHAT_ONLY_PROMPT
-          : buildAgentPrompt({ projectName: project.name, files, textProtocol: protocol === 'text' ? buildTextProtocolPrompt(specs) : null })
+          : buildAgentPrompt({
+              projectName: project.name,
+              files,
+              textProtocol: protocol === 'text' ? buildTextProtocolPrompt(specs) : null,
+              computerUse: computerOn ? { browser: cu.browser, desktop: cu.desktop, vision } : null
+            })
       let system = await systemFor()
       const budget = Math.floor((model?.capabilities.contextLength ?? DEFAULT_CONTEXT) * 0.75)
 
@@ -269,6 +293,15 @@ export class AgentRuntime {
         backupFile: () => {
           throw new Error('bağlam hazırlanmadı')
         },
+        computer:
+          computerOn && this.d.computer
+            ? {
+                uia: this.d.computer.uia,
+                browser: this.d.computer.browser,
+                saveImage: (png) => this.d.computer!.attachments.save(png),
+                vision
+              }
+            : undefined,
         setPlan: (steps) => {
           this.plans.set(sessionId, steps)
           this.d.emit({ type: 'plan', sessionId, requestId, steps })
@@ -292,7 +325,10 @@ export class AgentRuntime {
         if (signal.aborted) break
         this.state(run, 'running')
 
-        const history = buildHistory(repos.messages.list(sessionId), protocol, system, budget)
+        const history = buildHistory(repos.messages.list(sessionId), protocol, system, budget, {
+          vision,
+          loadImage: (id) => this.d.computer?.attachments.read(id)?.toString('base64') ?? null
+        })
         let text = ''
         partial = ''
         let calls: ToolCallRef[] = []
@@ -380,6 +416,7 @@ export class AgentRuntime {
           const m = repos.messages.add(sessionId, 'tool', clipForModel(result.output), {
             toolCallId: call.id,
             toolName: call.name,
+            ...(result.attachments?.length ? { attachments: result.attachments } : {}),
             isError: result.isError
           })
           this.d.emit({ type: 'message', sessionId, requestId, message: m })
@@ -403,6 +440,22 @@ export class AgentRuntime {
       }
       this.d.emit({ type: 'error', sessionId, requestId, error, message })
     }
+  }
+
+  /** Araç şu an modele sunulabilir mi (bilgisayar kontrolü araçları ayara bağlı) */
+  toolEnabled(t: { category: string }): boolean {
+    const cu = this.d.settings.get().computerUse
+    if (t.category === 'desktop') return cu.enabled && cu.desktop && !!this.d.computer && process.platform === 'win32'
+    if (t.category === 'browser') return cu.enabled && cu.browser && !!this.d.computer
+    return true
+  }
+
+  /** Acil durdurma: tüm görevleri iptal eder ve masaüstü otomasyon sürecini sonlandırır */
+  emergencyStop(): number {
+    const n = this.runs.size
+    this.cancelAll()
+    this.d.computer?.uia.dispose()
+    return n
   }
 
   // ---------------- İzin politikası ----------------
@@ -447,7 +500,7 @@ export class AgentRuntime {
     call: ToolCallRef,
     messageId: string,
     base: Omit<ToolContext, 'toolCallId' | 'signal'>
-  ): Promise<{ output: string; isError: boolean }> {
+  ): Promise<{ output: string; isError: boolean; attachments?: string[] }> {
     const { repos, registry, permissions, settings } = this.d
     const { sessionId, requestId } = run
     const tool = registry.get(call.name)
@@ -472,7 +525,10 @@ export class AgentRuntime {
     }
 
     if (!tool) {
-      return finish('error', `Bilinmeyen araç: "${call.name}". Kullanılabilir araçlar: ${registry.list().map((t) => t.name).join(', ')}`, true)
+      return finish('error', `Bilinmeyen araç: "${call.name}". Kullanılabilir araçlar: ${registry.list((t) => this.toolEnabled(t)).map((t) => t.name).join(', ')}`, true)
+    }
+    if (!this.toolEnabled(tool)) {
+      return finish('denied', `"${call.name}" aracı kapalı: bilgisayar kontrolü (Computer Use) Ayarlar'dan etkinleştirilmemiş.`, true)
     }
     let raw: unknown
     try {
@@ -491,7 +547,16 @@ export class AgentRuntime {
 
     let risk: ToolRisk
     try {
-      risk = tool.risk(args, { projectRoot: base.projectRoot, allowedDirs: base.allowedDirs })
+      const cu = settings.get().computerUse
+      const riskCtx = {
+        projectRoot: base.projectRoot,
+        allowedDirs: base.allowedDirs,
+        // Ekran görüntüsü bulut modele gidecekse (ve kullanıcı "her zaman izin ver" demediyse) onay gerekir
+        cloud: run.cloud && cu.cloudScreenshots === 'ask',
+        computer: this.d.computer ? { uia: this.d.computer.uia, browser: this.d.computer.browser, ownPids: this.d.computer.ownPids() } : undefined
+      }
+      risk = tool.riskAsync ? await tool.riskAsync(args, riskCtx) : tool.risk(args, riskCtx)
+      if (risk.target) view.summary = `${view.summary} → ${risk.target}`
     } catch (err) {
       return finish('denied', `İzin verilmedi: ${(err as Error).message}`, true)
     }
@@ -566,7 +631,13 @@ export class AgentRuntime {
         new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }))
       ])
       view.durationMs = Date.now() - started
-      return finish(res.isError ? 'error' : 'done', res.output, !!res.isError, { diff: res.diff, fileChangeId: res.fileChangeId, durationMs: view.durationMs })
+      const out = finish(res.isError ? 'error' : 'done', res.output, !!res.isError, {
+        diff: res.diff,
+        fileChangeId: res.fileChangeId,
+        durationMs: view.durationMs,
+        attachments: res.attachments
+      })
+      return { ...out, attachments: res.attachments }
     } catch (err) {
       view.durationMs = Date.now() - started
       if (run.controller.signal.aborted) return finish('cancelled', 'İşlem iptal edildi.', true)

@@ -1,5 +1,8 @@
 import { useEffect } from 'react'
-import { MonitorOff, ShieldOff, ShieldAlert, Pause, PanelRight, SquareTerminal, Loader2, Circle, Cloud } from 'lucide-react'
+import { Monitor, MonitorOff, OctagonX, ShieldOff, ShieldAlert, Pause, PanelRight, SquareTerminal, Loader2, Circle, Cloud } from 'lucide-react'
+import { useComputer } from '../../stores/computer'
+
+const COMPUTER_TOOL = /^(desktop_|browser_|open_url$)/
 import { ModePicker } from '../permissions/ModePicker'
 import { useEditor } from '../../stores/editor'
 import { selectActiveProject, selectActiveSession, useApp } from '../../stores/app'
@@ -23,6 +26,13 @@ export function Header() {
   const toolsEnabled = useApp((s) => s.settings?.agent.toolsEnabled ?? false)
   const rightPanel = useEditor((s) => s.rightPanel)
   const toggleRight = useEditor((s) => s.toggleRight)
+  const openSettings = useApp((s) => s.openSettings)
+  const computerEnabled = useApp((s) => s.settings?.computerUse.enabled ?? false)
+  const stopComputer = useComputer((s) => s.stop)
+  // Herhangi bir oturumda çalışan/onay bekleyen bilgisayar kontrolü aracı var mı
+  const computerActive = useChat((s) =>
+    Object.keys(s.streams).some((sid) => Object.values(s.tools[sid] ?? {}).some((t) => COMPUTER_TOOL.test(t.name) && (t.status === 'running' || t.status === 'pending_approval')))
+  )
 
   const currentRef: ModelRef | null =
     session?.providerId && session.modelId
@@ -70,10 +80,34 @@ export function Header() {
           <ShieldOff className="size-3" /> Araçlar kapalı
         </Badge>
       )}
-      <Badge tone="neutral" title="Bilgisayar kontrolü (Computer Use) Aşama 6'da eklenecek. Şu anda kapalı.">
-        <MonitorOff className="size-3" /> <span className="hidden 2xl:inline">Bilgisayar kontrolü kapalı</span>
-        <span className="sr-only 2xl:hidden">Bilgisayar kontrolü kapalı</span>
-      </Badge>
+      {computerActive ? (
+        <button
+          data-testid="computer-stop"
+          onClick={() => void stopComputer()}
+          className="flex h-7 shrink-0 animate-pulse items-center gap-1.5 whitespace-nowrap rounded-md border border-danger/60 bg-danger/20 px-2 text-[12px] font-semibold text-danger"
+          title="Ajan şu anda tarayıcı veya masaüstü üzerinde işlem yapıyor. Durdurmak için tıklayın ya da Ctrl+Alt+Q'ya basın (CodePartner arka plandayken de çalışır)."
+        >
+          <OctagonX className="size-3.5" /> Bilgisayar kontrolü çalışıyor · Durdur
+        </button>
+      ) : computerEnabled ? (
+        <button
+          onClick={() => openSettings('computer')}
+          className="shrink-0"
+          title="Bilgisayar kontrolü açık: ajan izin moduna göre tarayıcı ve masaüstü uygulamalarını kullanabilir. Acil durdurma: Ctrl+Alt+Q"
+        >
+          <Badge tone="warn">
+            <Monitor className="size-3" /> <span className="hidden 2xl:inline">Bilgisayar kontrolü açık</span>
+            <span className="2xl:hidden">Açık</span>
+          </Badge>
+        </button>
+      ) : (
+        <button onClick={() => openSettings('computer')} className="shrink-0" title="Bilgisayar kontrolü kapalı. Ayarlar → Computer Use bölümünden etkinleştirilebilir.">
+          <Badge tone="neutral">
+            <MonitorOff className="size-3" /> <span className="hidden 2xl:inline">Bilgisayar kontrolü kapalı</span>
+            <span className="sr-only 2xl:hidden">Bilgisayar kontrolü kapalı</span>
+          </Badge>
+        </button>
+      )}
 
       {project && cloudName && (
         <Badge tone="warn" title={`Aktif model bulutta (${cloudName}). Konuşma ve araç çıktıları bu sağlayıcıya gönderilir.`}>

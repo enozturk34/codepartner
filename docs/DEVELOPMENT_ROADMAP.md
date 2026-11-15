@@ -10,7 +10,7 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 | 3 | Tool registry, dosya + terminal + Git araçları, Agent Runtime, Monaco + diff | 3, 4, 5, 6, 8, 9 | ✅ (sahte model sunucusuyla; 95 birim + 12 adımlı e2e) |
 | 4 | Permission Engine (Ask/Auto/Bypass), yedek/işlem günlüğü, geri alma, Git checkpoint | 7, 15 | ✅ (122 birim + 17 adımlı e2e) |
 | 5 | OpenRouter (katalog, fiyat, ücretsiz filtre, `openrouter/free`), özel sağlayıcı, safeStorage | 10, 11 | ✅ (sahte OpenRouter sunucusuyla e2e; katalog gerçek API'den de doğrulandı) |
-| 6 | Playwright tarayıcı araçları, Windows UI Automation, ekran görüntüsü + vision | 13 | ⬜ |
+| 6 | Playwright tarayıcı araçları, Windows UI Automation, ekran görüntüsü + vision | 13 | ✅ (gerçek Edge + gerçek WinForms test uygulaması; 152 birim + 20 adımlı e2e) |
 | 7 | Multi-agent, proje hafızası, context compression, MCP | — | ⬜ |
 | 8 | Birim/entegrasyon/E2E testleri, NSIS installer, README | tümü | ⬜ |
 
@@ -57,11 +57,21 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - Bulut geçiş onayı: yerel → bulut (veya başka bir buluta) geçiş arka uçta `cloudAck` olmadan reddedilir; arayüzde hangi verinin gideceğini anlatan diyalog ve üst çubukta "Bulut" göstergesi.
 - Oturum sırasında model değişimi, son kullanılan modeller, mesaj ve oturum bazında maliyet gösterimi.
 
+## Aşama 6'da yapılanlar
+- **Masaüstü (UI Automation):** Kalıcı bir PowerShell host süreci, Windows'un yerel UIA COM API'sini (UIAutomationCore) C# interop ile kullanır (`src/main/computer/uia-native.cs`, `uia-host.ps1`). Betik dosya olarak çalıştırılmaz, scriptblock olarak yüklenir — çalıştırma ilkesi değiştirilmez. Yönetilen `System.Windows.Automation` istemcisi bu Windows sürümünde Win32/WinForms kontrollerini "Pane" olarak gördüğü için yerel COM tercih edildi.
+- Araçlar: `desktop_list_windows`, `desktop_inspect` (erişilebilirlik ağacı, [eN] referansları), `desktop_find`, `desktop_focus_window`, `desktop_invoke` (Invoke/Toggle/Select/Expand), `desktop_set_value` (ValuePattern), `desktop_click` (son çare), `desktop_type`, `desktop_key`, `desktop_screenshot`.
+- **Tarayıcı (Playwright):** `playwright-core` + sistemde kurulu Edge/Chrome (tarayıcı indirilmez), CodePartner'a ait ayrı profil, indirmeler kapalı. Araçlar: `open_url`, `browser_navigate`, `browser_read_page` ([bN] referansları + güvenilmeyen içerik uyarısı), `browser_click`, `browser_fill`, `browser_type`, `browser_select`, `browser_wait`, `browser_screenshot`, `browser_close`.
+- **Güvenlik:** Hedef her eylemden önce sorgulanır (`riskAsync`); parola/OTP/kart alanları, güvenlik ve parola yöneticisi uygulamaları ve CodePartner'ın kendi penceresi korunan işlemdir. Yalnızca http/https adresleri. Ekran görüntüsü bulut modele gidecekse her modda onay (ayarla "her zaman izin ver" seçilebilir).
+- **Vision:** Ekran görüntüleri ek olarak saklanır; model görsel destekliyorsa son 2 görüntü araç sonuçlarından sonra kullanıcı mesajı olarak iletilir.
+- **Arayüz:** Ayarlar → Computer Use (açık onay diyaloğu), üst çubukta durum ve çalışırken yanıp sönen "Durdur" düğmesi, genel acil durdurma kısayolu **Ctrl+Alt+Q**, araç kartlarında hedef uygulama ve ekran görüntüsü önizlemesi.
+
 ## Bilinen sınırlamalar / sonraki adımlar
 - **Gerçek modelle doğrulanmadı:** Ajan döngüsü senaryolu sahte modelle test edildi. Gemma 4'ün araçları ne kadar iyi kullandığı Ollama/LM Studio kurulunca denenmeli.
 - **Ollama bağlam uzunluğu:** OpenAI uyumlu uç nokta `num_ctx` kabul etmez; Ollama'nın varsayılan bağlamı küçükse uzun araç tanımları kırpılabilir. Aşama 2 devamında Ollama yerel `/api/chat` istemcisi + `num_ctx` ayarı eklenecek.
 - Komut sınıflandırıcı desen tabanlı bir güvenlik ağıdır, kum havuzu değildir: Bypass modunda tanınmayan bir komutun proje dışında yan etkisi olabilir. Yasaklı dizin kontrolü dosya araçlarında kesin, komutlarda yalnızca çalışma klasörü düzeyindedir.
 - Git checkpoint izlenmeyen (untracked) dosyaları içermez; onlar değişiklik günlüğüyle geri alınır.
+- Masaüstü otomasyonu UIA desteği zayıf uygulamalarda (bazı oyunlar, özel çizimli arayüzler) yalnızca koordinat tıklamasıyla çalışabilir. Klavye/fare olayları odaktaki pencereye gider; kullanıcı aynı anda bilgisayarı kullanırsa çakışabilir.
+- Paketlenmiş uygulamada playwright-core'un asar içinden çalıştığı Aşama 8'de doğrulanacak.
 - `.gitignore` yalnızca proje kökündeki dosyadan okunur (alt klasör `.gitignore` dosyaları henüz yok).
 - `list_processes` yalnızca CodePartner'ın yönettiği terminalleri listeler (işletim sistemi süreç listesi değil).
 

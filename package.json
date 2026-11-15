@@ -15,7 +15,8 @@
     "dist": "npm run build && electron-builder --win"
   },
   "dependencies": {
-    "node-pty": "^1.1.0"
+    "node-pty": "^1.1.0",
+    "playwright-core": "^1.65.1"
   },
   "devDependencies": {
     "@monaco-editor/react": "^4.7.0",

@@ -290,7 +290,7 @@ describe('AgentRuntime', () => {
     expect(assistants[0]!.content).toBe('Okuyorum.')
     expect(assistants[0]!.meta?.protocol).toBe('text')
     // Sonuç kullanıcı mesajı olarak <tool_result> etiketiyle geri verildi
-    expect(e.calls[1]!.messages.some((m) => m.role === 'user' && m.content.startsWith('<tool_result name="read_file"'))).toBe(true)
+    expect(e.calls[1]!.messages.some((m) => m.role === 'user' && String(m.content).startsWith('<tool_result name="read_file"'))).toBe(true)
   })
 
   it('native tool calling reddedilirse otomatik olarak metin protokolüne geçer', async () => {

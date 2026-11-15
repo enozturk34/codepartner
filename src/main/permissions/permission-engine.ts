@@ -98,10 +98,24 @@ export class PermissionEngine {
     const allow = matched.find((r) => r.effect === 'allow')
     if (allow) return { decision: 'allow', via: `kural (${allow.scope})` }
 
-    // 4) Mod matrisi
+    // 4) Bulut modele kişisel veri (ekran görüntüsü) gönderimi: kural yoksa her modda onay
+    if (risk.cloudData) {
+      return { decision: 'ask', reason: 'ekran görüntüsü bulut modele gönderilecek (kişisel bilgi içerebilir)' }
+    }
+
+    // 5) Mod matrisi
     if (risk.kind === 'none') return { decision: 'allow' }
     const where = risk.scope === 'project' ? 'proje içi' : 'proje dışı'
     const ask = (extra = ''): Decision => ({ decision: 'ask', reason: `${KIND_TEXT[risk.kind]} (${where})${extra}` })
+
+    // Bilgisayar kontrolü: okuma (listeleme/inceleme/görüntü) Otomatik'te onaysız; eylemler ve gezinme yalnızca Bypass'ta onaysız
+    if (risk.kind === 'desktop' || risk.kind === 'network') {
+      const label = risk.kind === 'network' ? 'web sayfası açma' : risk.readOnly ? 'ekranı/uygulamayı okuma' : 'bilgisayar kontrolü'
+      const reason = `${label}${risk.target ? ` — ${risk.target}` : ''}`
+      if (mode === 'bypass') return { decision: 'allow' }
+      if (mode === 'auto' && risk.readOnly) return { decision: 'allow' }
+      return { decision: 'ask', reason }
+    }
 
     if (risk.scope === 'outside') {
       // İzinli dış dizinlerde okuma otomatik; yazma/silme/komut her modda onaylı

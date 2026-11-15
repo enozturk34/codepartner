@@ -3,6 +3,7 @@ import { defineTool, type ToolDefinition } from './types'
 import { FILE_TOOLS } from './file-tools'
 import { TERMINAL_TOOLS } from './terminal-tools'
 import { GIT_TOOLS } from './git-tools'
+import { BROWSER_TOOLS, DESKTOP_TOOLS } from './computer-tools'
 
 const updatePlan = defineTool({
   name: 'update_plan',
@@ -43,13 +44,14 @@ export class ToolRegistry {
     return this.tools.get(name)
   }
 
-  list(): ToolDefinition[] {
-    return [...this.tools.values()]
+  list(filter?: (t: ToolDefinition) => boolean): ToolDefinition[] {
+    const all = [...this.tools.values()]
+    return filter ? all.filter(filter) : all
   }
 
   /** Zod şemalarından modele gönderilecek JSON Schema tanımları */
-  toOpenAI(): OpenAIToolSpec[] {
-    return this.list().map((t) => {
+  toOpenAI(filter?: (t: ToolDefinition) => boolean): OpenAIToolSpec[] {
+    return this.list(filter).map((t) => {
       const schema = z.toJSONSchema(t.schema, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>
       delete schema.$schema
       return { type: 'function', function: { name: t.name, description: t.description, parameters: schema } }
@@ -58,5 +60,5 @@ export class ToolRegistry {
 }
 
 export function createDefaultRegistry(): ToolRegistry {
-  return new ToolRegistry([...FILE_TOOLS, ...TERMINAL_TOOLS, ...GIT_TOOLS, updatePlan as ToolDefinition])
+  return new ToolRegistry([...FILE_TOOLS, ...TERMINAL_TOOLS, ...GIT_TOOLS, updatePlan as ToolDefinition, ...BROWSER_TOOLS, ...DESKTOP_TOOLS])
 }

@@ -30,6 +30,14 @@ export const agentSettingsSchema = z.object({
 
 export const permissionModeSchema = z.enum(['ask', 'auto', 'bypass'])
 
+export const computerUseSchema = z.object({
+  enabled: z.boolean(),
+  browser: z.boolean(),
+  desktop: z.boolean(),
+  browserChannel: z.enum(['msedge', 'chrome']),
+  cloudScreenshots: z.enum(['ask', 'allow'])
+})
+
 export const settingsSchema = z.object({
   ui: z.object({ fontSize: z.number().int().min(12).max(20) }),
   agent: agentSettingsSchema,
@@ -38,6 +46,7 @@ export const settingsSchema = z.object({
     allowedDirs: z.array(z.string().min(3).max(1000)).max(50),
     deniedDirs: z.array(z.string().min(3).max(1000)).max(100)
   }),
+  computerUse: computerUseSchema,
   terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number().int().min(10).max(24) }),
   providers: z.object({
     ollama: z.object({ enabled: z.boolean(), baseUrl: httpUrl }),
@@ -63,6 +72,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     temperature: 0.2
   },
   permissions: { defaultMode: 'ask', allowedDirs: [], deniedDirs: [] },
+  computerUse: { enabled: false, browser: true, desktop: true, browserChannel: 'msedge', cloudScreenshots: 'ask' },
   terminal: { defaultShell: 'powershell', fontSize: 13 },
   providers: {
     ollama: { enabled: true, baseUrl: 'http://localhost:11434' },

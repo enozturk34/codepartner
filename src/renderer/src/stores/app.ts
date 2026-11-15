@@ -13,6 +13,7 @@ export type SettingsSection =
   | 'models'
   | 'openrouter'
   | 'agent'
+  | 'computer'
   | 'permissions'
   | 'project'
   | 'terminal'

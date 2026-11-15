@@ -29,6 +29,7 @@ import { CapabilityIcons } from '../chat/ModelPicker'
 import { Card, Row, Segmented, Title } from './parts'
 import { PermissionsSection, ProjectSection } from './PermissionsSections'
 import { CustomProvidersPanel, OpenRouterSection } from './CloudSections'
+import { ComputerSection } from './ComputerSection'
 
 interface NavItem {
   id: SettingsSection | string
@@ -45,7 +46,7 @@ const NAV: NavItem[] = [
   { id: 'openrouter', label: 'OpenRouter', icon: <Cloud /> },
   { id: 'agent', label: 'Agent ayarları', icon: <Bot /> },
   { id: 'permissions', label: 'İzinler', icon: <Shield /> },
-  { id: 'computer', label: 'Computer Use', icon: <Monitor />, phase: 6 },
+  { id: 'computer', label: 'Computer Use', icon: <Monitor /> },
   { id: 'terminal', label: 'Terminal', icon: <SquareTerminal /> },
   { id: 'project', label: 'Proje ayarları', icon: <FolderCog /> },
   { id: 'mcp', label: 'MCP', icon: <Plug />, phase: 7 },
@@ -86,6 +87,7 @@ export function SettingsView() {
           {settingsSection === 'providers' && <ProvidersSection />}
           {settingsSection === 'models' && <ModelsSection />}
           {settingsSection === 'openrouter' && <OpenRouterSection />}
+          {settingsSection === 'computer' && <ComputerSection />}
           {settingsSection === 'agent' && <AgentSection />}
           {settingsSection === 'permissions' && <PermissionsSection />}
           {settingsSection === 'project' && <ProjectSection />}
@@ -419,6 +421,7 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl + O', 'Proje klasörü aç'],
   ['Ctrl + `', 'Terminal panelini aç/kapat'],
   ['Ctrl + ,', 'Ayarlar'],
+  ['Ctrl + Alt + Q', 'Acil durdurma: tüm ajan görevlerini ve bilgisayar kontrolünü durdur (genel kısayol)'],
   ['Ctrl + B', 'Görev adımları / değişiklikler panelini aç/kapat'],
   ['Ctrl + S', 'Editördeki dosyayı kaydet'],
   ['Enter', 'Mesaj gönder'],

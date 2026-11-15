@@ -1,6 +1,6 @@
 import { z, type ZodType } from 'zod'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
-import { agentSettingsSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema } from '../settings'
+import { agentSettingsSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema } from '../settings'
 
 const id = z.string().uuid()
 const apiKeySchema = z
@@ -15,6 +15,8 @@ const partialSettings = z
   .object({
     ui: z.object({ fontSize: z.number() }).partial(),
     agent: agentSettingsSchema.partial(),
+    // Ana anahtar (enabled) yalnızca 'computer:setEnabled' ile, açık onayla değiştirilir
+    computerUse: computerUseSchema.omit({ enabled: true }).partial(),
     terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number() }).partial(),
     providers: z
       .object({
@@ -125,6 +127,11 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'permissions:removeDir': z.object({ list: z.enum(['allowed', 'denied']), path: z.string().min(1).max(1000) }),
   'permissions:history': z.object({ limit: z.number().int().min(1).max(1000) }),
   'permissions:reset': none,
+  'computer:setEnabled': z.object({ enabled: z.boolean(), acknowledged: z.boolean().optional() }),
+  'computer:status': none,
+  'computer:stop': none,
+  'computer:closeBrowser': none,
+  'attachments:get': z.object({ id: z.string().regex(/^[0-9a-f-]{36}$/) }),
   'checkpoints:list': z.object({ projectId: id }),
   'checkpoints:create': z.object({ projectId: id, label: z.string().trim().min(1).max(200).optional() }),
   'checkpoints:restore': z.object({ id }),

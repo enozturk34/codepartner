@@ -8,6 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import { startMockServer } from '../mock-llm-server.mts'
+import { startTestApp, TEST_APP_TITLE } from '../fixtures/test-app.mts'
 
 const root = path.resolve(import.meta.dirname, '../..')
 const work = mkdtempSync(path.join(os.tmpdir(), 'cp-e2e-'))
@@ -43,6 +44,12 @@ async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
 }
 
 const OR_KEY = `sk-or-v1-e2e-${Math.random().toString(16).slice(2)}SECRET`
+// Masaüstü senaryosu yardımcıları: son araç çıktısından pencere tanıtıcısı / öğe referansı çıkarır
+const cu = { handle: 0 }
+type Body = { messages?: Array<{ role: string; content: unknown }> }
+const lastToolText = (b: Body): string => String([...(b.messages ?? [])].reverse().find((m) => m.role === 'tool')?.content ?? '')
+const handleIn = (b: Body): number => Number(new RegExp(`handle=(\\d+)[^\\n]*${TEST_APP_TITLE}`).exec(lastToolText(b))?.[1] ?? 0)
+const refIn = (b: Body, label: string): string => new RegExp(`\\[(e\\d+)\\] \\w+ "${label}"`).exec(lastToolText(b))?.[1] ?? 'e0'
 const mock = await startMockServer({
   delayMs: 30,
   openRouterKey: OR_KEY,
@@ -56,7 +63,15 @@ const mock = await startMockServer({
     { toolCalls: [{ name: 'create_file', args: { path: 'bypass/oto.txt', content: 'onaysız\n' } }] },
     { toolCalls: [{ name: 'run_command', args: { command: 'Remove-Item -Recurse -Force C:\\Windows\\Temp\\cp-e2e-yok' } }] },
     { text: 'Bypass görevi bitti.' },
-    { text: 'OpenRouter üzerinden yanıt geldi.' }
+    { text: 'OpenRouter üzerinden yanıt geldi.' },
+    // Kabul testi 13: kontrollü test uygulamasında masaüstü otomasyonu (tanıtıcı/referanslar önceki araç çıktısından)
+    { toolCalls: [{ name: 'desktop_list_windows', args: {} }] },
+    (b) => ({ toolCalls: [{ name: 'desktop_find', args: { handle: (cu.handle = handleIn(b)), name: 'Ad alanı' } }] }),
+    (b) => ({ toolCalls: [{ name: 'desktop_set_value', args: { ref: refIn(b, 'Ad alanı'), text: 'E2E ajanı' } }] }),
+    () => ({ toolCalls: [{ name: 'desktop_find', args: { handle: cu.handle, name: 'Kaydet', control_type: 'Button' } }] }),
+    (b) => ({ toolCalls: [{ name: 'desktop_invoke', args: { ref: refIn(b, 'Kaydet') } }] }),
+    () => ({ toolCalls: [{ name: 'desktop_screenshot', args: { handle: cu.handle } }] }),
+    { text: 'Test uygulamasında ad kaydedildi.' }
   ]
 })
 // Proje bir Git deposu olsun: ajan ilk değişiklikten önce otomatik checkpoint almalı
@@ -294,6 +309,36 @@ try {
     assert.equal(JSON.stringify(req.body).includes(OR_KEY), false, 'anahtar istek gövdesinde olmamalı')
     await page.getByTestId('session-cost').waitFor()
     await page.screenshot({ path: path.join(shots, '13-cloud-chat.png') })
+  })
+
+  await step('Bilgisayar kontrolü onayla etkinleşir; ajan test uygulamasında alana yazar ve düğmeye basar — kabul testi 13', async () => {
+    const testApp = await startTestApp()
+    try {
+      await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+      await page.getByRole('button', { name: 'Computer Use', exact: true }).click()
+      await page.getByRole('switch').first().click()
+      await page.getByText('Bilgisayar kontrolü etkinleştirilsin mi?').waitFor()
+      assert.equal(await page.getByTestId('computer-enable-confirm').isDisabled(), true)
+      await page.getByTestId('computer-enable-ack').check()
+      await page.getByTestId('computer-enable-confirm').click()
+      await page.getByText('Açık — araçlar ajana sunuluyor.').waitFor()
+      await page.getByRole('button', { name: 'Sohbete dön' }).click()
+      const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
+      await box.fill('Test uygulamasında ad alanına yaz ve kaydet')
+      await box.press('Enter')
+      // Bulut model + ekran görüntüsü → İzinleri atla modunda bile gizlilik onayı istenir
+      const card = page.locator('[data-testid="tool-card"][data-status="pending_approval"]')
+      await card.getByText(/Ekran görüntüsü/).waitFor({ timeout: 30000 })
+      await card.getByText(/bulut modele gönderilecek/).waitFor()
+      await page.screenshot({ path: path.join(shots, '14-computer-approval.png') })
+      await card.getByRole('button', { name: 'Onayla', exact: true }).click()
+      await page.getByText('Test uygulamasında ad kaydedildi.').waitFor({ timeout: 30000 })
+      assert.ok(testApp.saved.includes('E2E ajanı'), `test uygulaması kaydı: ${JSON.stringify(testApp.saved)}`)
+      await page.getByTestId('tool-screenshot').last().waitFor({ timeout: 10000 })
+      await page.screenshot({ path: path.join(shots, '15-computer-done.png') })
+    } finally {
+      testApp.stop()
+    }
   })
 
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {

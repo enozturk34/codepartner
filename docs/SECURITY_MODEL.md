@@ -45,6 +45,21 @@ Kural eşleşmesi: komut araçlarında desen = komut öneki; **izin** kuralı zi
 
 Bu kontroller UI'da değil, **her araç çalıştırılmadan önce main process'te** uygulanır.
 
+## 3b. Bilgisayar kontrolü (Aşama 6)
+| İşlem | Onay iste | Otomatik | İzinleri atla |
+|-------|-----------|----------|---------------|
+| Okuma (pencere listesi, erişilebilirlik ağacı, sayfa metni, ekran görüntüsü) | onay | otomatik | otomatik |
+| Eylem (tıklama, yazma, tuş, odaklama) | onay | onay | otomatik |
+| Web sayfası açma / gezinme | onay | onay | otomatik |
+| Ekran görüntüsü → bulut model | onay | onay | **onay** (oturum kuralı veya ayarla izin verilebilir) |
+| Parola/OTP/kart alanı, korunan uygulama (UAC, kimlik bilgisi penceresi, Windows Güvenliği, Kayıt Defteri, MMC, parola yöneticileri), CodePartner'ın kendi penceresi | **engelli** | **engelli** | **engelli** |
+
+- Özellik varsayılan olarak kapalıdır; açmak arka uçta `acknowledged: true` gerektirir. Kapalıyken araçlar modele hiç sunulmaz ve çağrılırsa reddedilir.
+- Hedef, her eylemden hemen önce UIA/Playwright üzerinden sorgulanır (araç `riskAsync`); kararı model değil Permission Engine verir.
+- Tarayıcı ayrı bir profil klasörü kullanır (`userData/browser-profile`), indirmeler kapalıdır; yalnızca http/https.
+- Sayfa ve pencere içerikleri güvenilmeyen veridir; `browser_read_page` çıktısı bunu açıkça belirtir.
+- Acil durdurma: genel kısayol Ctrl+Alt+Q (uygulama arka plandayken de) ve üst çubuktaki Durdur düğmesi — tüm görevleri iptal eder ve UIA host sürecini sonlandırır.
+
 ## 4. Yol doğrulama algoritması
 1. Girdi normalize edilir (`path.resolve(projectRoot, input)`).
 2. Cihaz/UNC önekleri reddedilir.

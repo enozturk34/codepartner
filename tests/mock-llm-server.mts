@@ -20,7 +20,7 @@ export interface MockOptions {
   delayMs?: number
   failChat?: boolean
   /** Her chat isteğinde sıradaki tur oynatılır (araç çağrılı senaryolar). Bitince son tur tekrarlanır. */
-  script?: ScriptedTurn[]
+  script?: Array<ScriptedTurn | ((body: { messages?: Array<{ role: string; content: unknown }> }) => ScriptedTurn)>
   /** OpenRouter benzeri uç noktalar için geçerli API anahtarı (/api/v1/key, /api/v1/chat/completions) */
   openRouterKey?: string
 }
@@ -114,7 +114,8 @@ export async function startMockServer(opts: MockOptions = {}): Promise<MockServe
           const send = (o: unknown): boolean => res.write(`data: ${JSON.stringify(o)}\n\n`)
           if (opts.script) {
             const idx = Math.min(chatCount++, opts.script.length - 1)
-            const turn = opts.script[idx]!
+            const entry = opts.script[idx]!
+            const turn = typeof entry === 'function' ? entry(b as { messages?: Array<{ role: string; content: unknown }> }) : entry
             if (turn.text) {
               // Metni iki parçada akıt (streaming'i sınamak için)
               const mid = Math.ceil(turn.text.length / 2)

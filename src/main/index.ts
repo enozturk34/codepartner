@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, safeStorage } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, safeStorage } from 'electron'
 import path from 'node:path'
 import { openDatabase, sqliteVersion, type Db } from './persistence/db'
 import { createRepos } from './persistence/repositories'
@@ -11,6 +11,12 @@ import { ProviderRegistry } from './providers/registry'
 import { createDefaultRegistry } from './tools/registry'
 import { PermissionEngine } from './permissions/permission-engine'
 import { BackupStore } from './changes/revert'
+import { UiaHost } from './computer/uia-host'
+import { BrowserManager } from './computer/browser'
+import { AttachmentStore } from './computer/attachments'
+
+const STOP_SHORTCUT = 'CommandOrControl+Alt+Q'
+const STOP_SHORTCUT_LABEL = 'Ctrl+Alt+Q'
 import { IpcRouter } from './ipc/router'
 import { registerIpc } from './ipc/register'
 import { createMainWindow, getMainWindow, isTrustedSender, DEV_URL } from './window'
@@ -30,6 +36,9 @@ if (!app.requestSingleInstanceLock()) {
   let db: Db | null = null
   let ptys: PtyManager | null = null
   let agent: AgentRuntime | null = null
+  let uia: UiaHost | null = null
+  let browser: BrowserManager | null = null
+  let stopShortcutActive = false
 
   const emit = <C extends EventChannel>(channel: C, payload: EventMap[C]): void => {
     const win = getMainWindow()
@@ -63,6 +72,13 @@ if (!app.requestSingleInstanceLock()) {
     const providers = new ProviderRegistry(settings, secrets, repos.customProviders)
     const catalog = new ModelCatalog(settings, providers, repos.customProviders, repos.kv)
     const registry = createDefaultRegistry()
+    // Bilgisayar kontrolü: UIA host ve tarayıcı yalnızca ilk kullanımda başlatılır
+    uia = new UiaHost()
+    browser = new BrowserManager(() => ({
+      profileDir: path.join(app.getPath('userData'), 'browser-profile'),
+      channel: settings.get().computerUse.browserChannel
+    }))
+    const attachments = new AttachmentStore(path.join(app.getPath('userData'), 'attachments'))
     agent = new AgentRuntime({
       repos,
       settings,
@@ -72,8 +88,32 @@ if (!app.requestSingleInstanceLock()) {
       ptys,
       backups: new BackupStore(path.join(app.getPath('userData'), 'backups')),
       providers,
+      computer: {
+        uia,
+        browser,
+        attachments,
+        ownPids: () => new Set([process.pid, ...app.getAppMetrics().map((m) => m.pid)])
+      },
       emit: (ev) => emit('chat:event', ev)
     })
+
+    // Acil durdurma: CodePartner arka plandayken de çalışan genel kısayol
+    const runtime = agent
+    if (globalShortcut.register(STOP_SHORTCUT, () => {
+      const stopped = runtime.emergencyStop()
+      log.warn(`acil durdurma kısayolu: ${stopped} görev durduruldu`)
+      emit('computer:stopped', { stopped })
+      const win = getMainWindow()
+      if (win) {
+        if (win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+      }
+    })) {
+      stopShortcutActive = true
+    } else {
+      log.warn(`acil durdurma kısayolu kaydedilemedi (${STOP_SHORTCUT}); başka bir uygulama kullanıyor olabilir`)
+    }
 
     const sqlite = sqliteVersion(db)
     const router = new IpcRouter(isTrustedSender)
@@ -86,6 +126,7 @@ if (!app.requestSingleInstanceLock()) {
       registry,
       providers,
       secrets,
+      computer: { browser, attachments, stopShortcut: () => (stopShortcutActive ? STOP_SHORTCUT_LABEL : null) },
       getWindow: getMainWindow,
       appInfo: () => ({
         version: app.getVersion(),
@@ -127,6 +168,9 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', () => {
     agent?.cancelAll()
     ptys?.disposeAll()
+    uia?.dispose()
+    void browser?.close()
+    globalShortcut.unregisterAll()
   })
 
   app.on('will-quit', () => {

@@ -1,6 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Ban,
+  Camera,
+  Globe,
+  Monitor,
+  MousePointerClick,
   Check,
   CheckCheck,
   ChevronRight,
@@ -22,12 +26,47 @@ import {
 import type { ToolCallRef, ToolCallView } from '@shared/types'
 import { useChat } from '../../stores/chat'
 import { useEditor } from '../../stores/editor'
+import { useComputer } from '../../stores/computer'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { ChangeDiff } from './DiffView'
 
+/** Araç çıktısındaki ekran görüntüsü önizlemesi (tıklayınca tam boyut) */
+function Screenshot({ id }: { id: string }) {
+  const image = useComputer((s) => s.image)
+  const [src, setSrc] = useState<string | null>(null)
+  const [big, setBig] = useState(false)
+  useEffect(() => {
+    let alive = true
+    void image(id).then((u) => alive && setSrc(u))
+    return () => {
+      alive = false
+    }
+  }, [id, image])
+  if (!src) return <div className="text-[11px] text-subtle">(ekran görüntüsü yükleniyor…)</div>
+  return (
+    <>
+      <img
+        src={src}
+        alt="Ekran görüntüsü"
+        data-testid="tool-screenshot"
+        onClick={() => setBig(true)}
+        className="max-h-56 cursor-zoom-in rounded border border-border object-contain"
+      />
+      {big && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-6" onClick={() => setBig(false)}>
+          <img src={src} alt="Ekran görüntüsü (tam boyut)" className="max-h-full max-w-full rounded border border-border" />
+        </div>
+      )}
+    </>
+  )
+}
+
 function iconFor(name: string) {
   if (name === 'update_plan') return ListTodo
+  if (name.startsWith('browser_') || name === 'open_url') return Globe
+  if (name === 'desktop_screenshot' || name === 'browser_screenshot') return Camera
+  if (name.startsWith('desktop_')) return name === 'desktop_click' ? MousePointerClick : Monitor
   if (name.startsWith('git_')) return GitBranch
   if (name === 'delete_file') return Trash2
   if (['run_command', 'start_terminal_session', 'read_terminal_output', 'send_terminal_input', 'stop_process', 'list_processes'].includes(name)) return SquareTerminal
@@ -110,6 +149,14 @@ export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: T
           <StatusIcon status={status} /> {st.label}
         </span>
       </button>
+
+      {!!view?.attachments?.length && (
+        <div className="flex flex-wrap gap-2 border-t border-border px-3 py-2">
+          {view.attachments.map((id) => (
+            <Screenshot key={id} id={id} />
+          ))}
+        </div>
+      )}
 
       {pending && view && (
         <div className="border-t border-warning/30 bg-warning/5 px-3 py-2.5">

@@ -8,6 +8,7 @@ import type {
   ApprovalDecision,
   ChatStreamEvent,
   Checkpoint,
+  ComputerStatus,
   CustomModelSpec,
   CustomProvider,
   ModelInfo,
@@ -108,6 +109,13 @@ export interface InvokeMap {
   'permissions:history': { in: { limit: number }; out: PermissionHistoryItem[] }
   'permissions:reset': { in: void; out: AppSettings }
 
+  'computer:setEnabled': { in: { enabled: boolean; acknowledged?: boolean }; out: AppSettings }
+  'computer:status': { in: void; out: ComputerStatus }
+  /** Acil durdurma: tüm görevleri iptal eder, masaüstü otomasyonunu sonlandırır */
+  'computer:stop': { in: void; out: { stopped: number } }
+  'computer:closeBrowser': { in: void; out: void }
+  'attachments:get': { in: { id: string }; out: { dataUrl: string | null } }
+
   'checkpoints:list': { in: { projectId: string }; out: Checkpoint[] }
   'checkpoints:create': { in: { projectId: string; label?: string }; out: Checkpoint }
   'checkpoints:restore': { in: { id: string }; out: { safety: Checkpoint | null } }
@@ -133,6 +141,8 @@ export interface EventMap {
   'terminal:exit': { id: string; exitCode: number }
   'terminal:created': TerminalInfo
   'chat:event': ChatStreamEvent
+  /** Genel kısayolla (Ctrl+Alt+Q) acil durdurma yapıldı */
+  'computer:stopped': { stopped: number }
 }
 
 export type InvokeChannel = keyof InvokeMap
@@ -187,6 +197,11 @@ export const INVOKE_CHANNELS = [
   'permissions:removeDir',
   'permissions:history',
   'permissions:reset',
+  'computer:setEnabled',
+  'computer:status',
+  'computer:stop',
+  'computer:closeBrowser',
+  'attachments:get',
   'checkpoints:list',
   'checkpoints:create',
   'checkpoints:restore',
@@ -198,7 +213,7 @@ export const INVOKE_CHANNELS = [
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]
 
-export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event'] as const satisfies readonly EventChannel[]
+export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped'] as const satisfies readonly EventChannel[]
 
 /** Preload'un renderer'a açtığı API */
 export interface CodePartnerBridge {

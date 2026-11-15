@@ -21,6 +21,8 @@ import type { CustomProviderRecord } from '../persistence/repositories'
 import type { ProviderRegistry } from '../providers/registry'
 import { secretNameFor } from '../providers/registry'
 import type { SecretStore } from '../security/secrets'
+import type { BrowserManager } from '../computer/browser'
+import type { AttachmentStore } from '../computer/attachments'
 import { testOpenRouterKey } from '../providers/openrouter'
 import type { CustomProvider, ModelRef, ProviderStatus } from '@shared/types'
 
@@ -33,6 +35,7 @@ export interface MainContext {
   registry: ToolRegistry
   providers: ProviderRegistry
   secrets: SecretStore
+  computer: { browser: BrowserManager; attachments: AttachmentStore; stopShortcut: () => string | null }
   getWindow: () => BrowserWindow | null
   appInfo: () => AppInfo
 }
@@ -178,6 +181,12 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('tools:list', S['tools:list'], ({ sessionId }) => {
     // Yeniden açılışta araç kartlarını geri kurmak için denetim kaydından görünüm üretilir.
     const changes = new Map(repos.fileChanges.listBySession(sessionId).filter((c) => c.toolCallId).map((c) => [c.toolCallId!, c.id]))
+    const images = new Map(
+      repos.messages
+        .list(sessionId)
+        .filter((m) => m.role === 'tool' && m.meta?.toolCallId && m.meta.attachments?.length)
+        .map((m) => [m.meta!.toolCallId!, m.meta!.attachments!])
+    )
     return repos.toolCalls.listBySession(sessionId).map((r): ToolCallView => {
       let args: unknown = r.args
       let summary = r.tool
@@ -202,7 +211,8 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
         output: r.output ?? undefined,
         isError: r.isError,
         durationMs: r.durationMs ?? undefined,
-        fileChangeId: changes.get(r.id)
+        fileChangeId: changes.get(r.id),
+        attachments: images.get(r.id)
       }
     })
   })
@@ -291,6 +301,27 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     for (const p of repos.projects.list()) repos.projects.updateSettings(p.id, { ...p.settings, defaultMode: null, deniedPaths: [] })
     return settings.update({ permissions: { defaultMode: 'ask', allowedDirs: [], deniedDirs: [] } })
   })
+
+  // ---------- Bilgisayar kontrolü ----------
+  router.handle('computer:setEnabled', S['computer:setEnabled'], async ({ enabled, acknowledged }) => {
+    if (enabled && !acknowledged) {
+      throw Object.assign(new Error('Bilgisayar kontrolünü etkinleştirmek açık onay gerektirir.'), { code: 'ACK_REQUIRED' })
+    }
+    if (!enabled) {
+      agent.emergencyStop()
+      await ctx.computer.browser.close()
+    }
+    return settings.update({ computerUse: { enabled } })
+  })
+  router.handle('computer:status', S['computer:status'], () => ({
+    enabled: settings.get().computerUse.enabled,
+    platformSupported: process.platform === 'win32',
+    browserOpen: ctx.computer.browser.isOpen,
+    stopShortcut: ctx.computer.stopShortcut()
+  }))
+  router.handle('computer:stop', S['computer:stop'], () => ({ stopped: agent.emergencyStop() }))
+  router.handle('computer:closeBrowser', S['computer:closeBrowser'], () => ctx.computer.browser.close())
+  router.handle('attachments:get', S['attachments:get'], ({ id }) => ({ dataUrl: ctx.computer.attachments.dataUrl(id) }))
 
   // ---------- Checkpoint'ler ----------
   router.handle('checkpoints:list', S['checkpoints:list'], ({ projectId }) => repos.checkpoints.listByProject(projectId))
