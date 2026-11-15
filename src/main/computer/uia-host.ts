@@ -52,7 +52,7 @@ export class UiaHost {
       stderr = (stderr + d.toString('utf8')).slice(-4000)
     })
     const ready = new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new UiaError(`UIA host başlatılamadı (zaman aşımı). ${stderr.trim()}`, 'START_TIMEOUT')), 30_000)
+      const timer = setTimeout(() => reject(new UiaError(`UIA host başlatılamadı (zaman aşımı). ${stderr.trim()}`, 'START_TIMEOUT')), 60_000)
       this.pending.set(0, {
         resolve: () => {
           clearTimeout(timer)
@@ -109,7 +109,7 @@ export class UiaHost {
     return ready
   }
 
-  async call<T = unknown>(cmd: string, args: Record<string, unknown> = {}, timeoutMs = 20_000): Promise<T> {
+  async call<T = unknown>(cmd: string, args: Record<string, unknown> = {}, timeoutMs = 45_000): Promise<T> {
     this.ready ??= this.start()
     await this.ready
     const proc = this.proc

@@ -11,6 +11,9 @@ import type {
   ComputerStatus,
   CustomModelSpec,
   CustomProvider,
+  McpServerConfig,
+  McpServerStatus,
+  MemoryItem,
   ModelInfo,
   OpenRouterKeyInfo,
   ProviderId,
@@ -116,6 +119,31 @@ export interface InvokeMap {
   'computer:closeBrowser': { in: void; out: void }
   'attachments:get': { in: { id: string }; out: { dataUrl: string | null } }
 
+  'chat:compact': { in: { sessionId: string }; out: { compacted: boolean; messageCount: number } }
+
+  'memory:list': { in: { projectId: string }; out: MemoryItem[] }
+  'memory:add': { in: { projectId: string; kind: 'fact' | 'instruction'; content: string }; out: MemoryItem }
+  'memory:update': { in: { id: string; content: string }; out: MemoryItem }
+  'memory:remove': { in: { id: string }; out: void }
+
+  'mcp:list': { in: void; out: { servers: McpServerConfig[]; status: McpServerStatus[] } }
+  'mcp:save': {
+    in: {
+      id?: string
+      name: string
+      transport: 'stdio' | 'http'
+      command?: string | null
+      args: string[]
+      url?: string | null
+      enabled: boolean
+      /** Ortam değişkenleri (stdio) / HTTP başlıkları — şifreli saklanır; null → sil */
+      secrets?: Record<string, string | null>
+    }
+    out: McpServerStatus
+  }
+  'mcp:remove': { in: { id: string }; out: void }
+  'mcp:reconnect': { in: { id: string }; out: McpServerStatus }
+
   'checkpoints:list': { in: { projectId: string }; out: Checkpoint[] }
   'checkpoints:create': { in: { projectId: string; label?: string }; out: Checkpoint }
   'checkpoints:restore': { in: { id: string }; out: { safety: Checkpoint | null } }
@@ -197,6 +225,15 @@ export const INVOKE_CHANNELS = [
   'permissions:removeDir',
   'permissions:history',
   'permissions:reset',
+  'chat:compact',
+  'memory:list',
+  'memory:add',
+  'memory:update',
+  'memory:remove',
+  'mcp:list',
+  'mcp:save',
+  'mcp:remove',
+  'mcp:reconnect',
   'computer:setEnabled',
   'computer:status',
   'computer:stop',

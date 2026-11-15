@@ -1,6 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Ban,
+  Bot,
+  Brain,
+  MessagesSquare,
+  Plug,
   Camera,
   Globe,
   Monitor,
@@ -23,7 +27,8 @@ import {
   Trash2,
   X
 } from 'lucide-react'
-import type { ToolCallRef, ToolCallView } from '@shared/types'
+import type { Message, SubagentRole, ToolCallRef, ToolCallView } from '@shared/types'
+import { call } from '../../lib/api'
 import { useChat } from '../../stores/chat'
 import { useEditor } from '../../stores/editor'
 import { useComputer } from '../../stores/computer'
@@ -62,8 +67,60 @@ function Screenshot({ id }: { id: string }) {
   )
 }
 
+const ROLE_LABEL: Record<SubagentRole, string> = { research: 'Araştırma ajanı', code: 'Kod ajanı', test: 'Test ajanı', review: 'İnceleme ajanı' }
+
+/** Alt ajanın yaptığı araç çağrıları (onay kartları dahil) ve alt ajan konuşması */
+function SubagentBody({ view }: { view: ToolCallView }) {
+  // Seçici kararlı referans döndürmeli (yeni dizi döndürmek sonsuz yeniden çizime yol açar)
+  const toolsMap = useChat((s) => s.tools[view.sessionId])
+  const children = useMemo(() => Object.values(toolsMap ?? {}).filter((t) => t.parentToolCallId === view.id), [toolsMap, view.id])
+  const [transcript, setTranscript] = useState<Message[] | null>(null)
+  const active = view.status === 'running' || view.status === 'pending_approval'
+  const pendingChild = children.some((c) => c.status === 'pending_approval')
+  const [open, setOpen] = useState(false)
+  const showChildren = open || active || pendingChild
+  return (
+    <div className="border-t border-border px-3 py-2" data-testid="subagent-body">
+      <button className="flex items-center gap-1 text-[11.5px] text-subtle hover:text-muted" onClick={() => setOpen(!open)}>
+        <ChevronRight className={cn('size-3 transition-transform', showChildren && 'rotate-90')} />
+        {children.length} araç çağrısı{active ? ' · çalışıyor' : ''}
+      </button>
+      {showChildren && children.length > 0 && (
+        <div className="mt-1.5 flex flex-col gap-1 border-l-2 border-accent/30 pl-2.5">
+          {children.map((c) => (
+            <ToolCallCard key={c.id} callRef={{ id: c.id, name: c.name, args: typeof c.args === 'string' ? c.args : JSON.stringify(c.args) }} view={c} />
+          ))}
+        </div>
+      )}
+      {view.childSessionId && !active && (
+        <div className="mt-1.5">
+          {transcript === null ? (
+            <Button size="sm" variant="ghost" onClick={() => void call('messages:list', { sessionId: view.childSessionId! }).then(setTranscript).catch(() => setTranscript([]))}>
+              <MessagesSquare /> Alt ajan konuşmasını göster
+            </Button>
+          ) : (
+            <div className="selectable max-h-72 space-y-1.5 overflow-y-auto rounded border border-border bg-[#0a0c0f] p-2 text-[11.5px]">
+              {transcript
+                .filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content.trim()))
+                .map((m) => (
+                  <div key={m.id}>
+                    <span className="font-semibold text-muted">{m.role === 'user' ? 'Görev' : 'Alt ajan'}:</span>{' '}
+                    <span className="whitespace-pre-wrap text-muted">{m.content.slice(0, 2000)}</span>
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function iconFor(name: string) {
   if (name === 'update_plan') return ListTodo
+  if (name === 'spawn_subagent') return Bot
+  if (name === 'memory_save') return Brain
+  if (name.startsWith('mcp__')) return Plug
   if (name.startsWith('browser_') || name === 'open_url') return Globe
   if (name === 'desktop_screenshot' || name === 'browser_screenshot') return Camera
   if (name.startsWith('desktop_')) return name === 'desktop_click' ? MousePointerClick : Monitor
@@ -139,6 +196,9 @@ export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: T
       <button className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-hover/50" onClick={() => setOpen(!open)}>
         <ChevronRight className={cn('size-3.5 shrink-0 text-subtle transition-transform', showDetails && 'rotate-90')} />
         <Icon className="size-4 shrink-0 text-muted" />
+        {view?.agentRole && !view.parentToolCallId && (
+          <span className="shrink-0 rounded border border-accent/30 bg-accent/10 px-1.5 text-[10.5px] font-medium text-accent">{ROLE_LABEL[view.agentRole]}</span>
+        )}
         <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">{view?.summary ?? callRef.name}</span>
         {view?.durationMs !== undefined && status !== 'pending_approval' && (
           <span className="flex shrink-0 items-center gap-1 text-[11px] text-subtle">
@@ -149,6 +209,8 @@ export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: T
           <StatusIcon status={status} /> {st.label}
         </span>
       </button>
+
+      {callRef.name === 'spawn_subagent' && view && <SubagentBody view={view} />}
 
       {!!view?.attachments?.length && (
         <div className="flex flex-wrap gap-2 border-t border-border px-3 py-2">

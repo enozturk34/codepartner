@@ -71,7 +71,14 @@ const mock = await startMockServer({
     () => ({ toolCalls: [{ name: 'desktop_find', args: { handle: cu.handle, name: 'Kaydet', control_type: 'Button' } }] }),
     (b) => ({ toolCalls: [{ name: 'desktop_invoke', args: { ref: refIn(b, 'Kaydet') } }] }),
     () => ({ toolCalls: [{ name: 'desktop_screenshot', args: { handle: cu.handle } }] }),
-    { text: 'Test uygulamasında ad kaydedildi.' }
+    { text: 'Test uygulamasında ad kaydedildi.' },
+    // Aşama 7: araştırma alt ajanı → MCP aracı → nihai yanıt; ardından elle sıkıştırma özeti
+    { toolCalls: [{ name: 'spawn_subagent', args: { role: 'research', task: 'README dosyasını incele ve projenin ne olduğunu özetle', files: ['README.md'] } }] },
+    { toolCalls: [{ name: 'read_file', args: { path: 'README.md' } }] },
+    { text: 'Özet: README bir demo projesini tanımlıyor.' },
+    { toolCalls: [{ name: 'mcp__e2e_mcp__echo', args: { text: 'merhaba MCP' } }] },
+    { text: 'Alt ajan ve MCP görevi tamamlandı.' },
+    { text: 'ÖZET: Bu oturumda dosyalar düzenlendi, terminal ve masaüstü işlemleri yapıldı.' }
   ]
 })
 // Proje bir Git deposu olsun: ajan ilk değişiklikten önce otomatik checkpoint almalı
@@ -339,6 +346,51 @@ try {
     } finally {
       testApp.stop()
     }
+  })
+
+  await step('MCP sunucusu eklenir, bağlanır ve araçları listelenir; proje hafızasına kayıt eklenir', async () => {
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'MCP', exact: true }).click()
+    await page.getByTestId('mcp-add').click()
+    await page.getByTestId('mcp-name').fill('E2E MCP')
+    await page.getByTestId('mcp-command').fill(process.execPath)
+    await page.getByTestId('mcp-args').fill(path.join(root, 'tests', 'fixtures', 'mcp-server.mjs'))
+    await page.getByTestId('mcp-save').click()
+    await page.getByTestId('mcp-server').getByText('Bağlı').waitFor({ timeout: 30000 })
+    assert.ok((await page.getByTestId('mcp-tool').allInnerTexts()).includes('echo'))
+    await page.screenshot({ path: path.join(shots, '16-mcp.png') })
+    await page.getByRole('button', { name: 'Hafıza', exact: true }).click()
+    await page.getByTestId('memory-input').fill('E2E projesinde README ana dokümandır')
+    await page.getByRole('button', { name: 'Ekle' }).click()
+    await page.getByTestId('memory-row').getByText('E2E projesinde README ana dokümandır').waitFor()
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
+  })
+
+  await step('Ana ajan araştırma alt ajanı başlatır, MCP aracını kullanır; hafıza istemde yer alır — Aşama 7', async () => {
+    const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
+    await box.fill('README dosyasını bir alt ajana incelet, sonra MCP echo aracını dene')
+    await box.press('Enter')
+    await page.getByText('Alt ajan ve MCP görevi tamamlandı.').waitFor({ timeout: 30000 })
+    const spawn = page.locator('[data-testid="tool-card"]').filter({ hasText: 'Araştırma ajanı' }).first()
+    await spawn.waitFor()
+    assert.equal(await spawn.getAttribute('data-status'), 'done')
+    await spawn.getByTestId('subagent-body').getByText(/1 araç çağrısı/).waitFor()
+    await page.locator('[data-testid="tool-card"][data-status="done"]').filter({ hasText: 'MCP E2E MCP › echo' }).waitFor()
+    const chats = mock.requests.filter((r) => r.url === '/api/v1/chat/completions')
+    const mainReq = chats.at(-1)!.body as { messages: Array<{ role: string; content: string }> }
+    assert.ok(mainReq.messages[0]!.content.includes('E2E projesinde README ana dokümandır'), 'proje hafızası sistem isteminde olmalı')
+    assert.ok(mainReq.messages.some((m) => m.role === 'tool' && m.content.includes('echo: merhaba MCP') && m.content.includes('güvenilmeyen')), 'MCP çıktısı modele etiketli dönmeli')
+    const subReq = chats.find((r) => String((r.body as { messages: Array<{ content: unknown }> }).messages[0]!.content).startsWith("Sen CodePartner'ın araştırma ajanısın"))
+    assert.ok(subReq, 'alt ajan isteği gönderilmeli')
+    await spawn.getByText(/1 araç çağrısı/).click()
+    await page.screenshot({ path: path.join(shots, '17-subagent.png') })
+  })
+
+  await step('Konuşma elle sıkıştırılır; özet ayıracı görünür', async () => {
+    await page.getByTestId('compact-button').click()
+    await page.getByTestId('summary-divider').waitFor({ timeout: 15000 })
+    const req = mock.requests.filter((r) => r.url === '/api/v1/chat/completions').at(-1)!.body as { messages: Array<{ content: string }> }
+    assert.ok(req.messages[0]!.content.startsWith('Sen bir konuşma özetleyicisisin'))
   })
 
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {

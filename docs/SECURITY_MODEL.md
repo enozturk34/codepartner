@@ -60,6 +60,12 @@ Bu kontroller UI'da değil, **her araç çalıştırılmadan önce main process'
 - Sayfa ve pencere içerikleri güvenilmeyen veridir; `browser_read_page` çıktısı bunu açıkça belirtir.
 - Acil durdurma: genel kısayol Ctrl+Alt+Q (uygulama arka plandayken de) ve üst çubuktaki Durdur düğmesi — tüm görevleri iptal eder ve UIA host sürecini sonlandırır.
 
+## 3c. Alt ajanlar ve MCP (Aşama 7)
+- Alt ajanlar ana ajanla aynı izin motorunu, modu ve kuralları kullanır; rolü dışındaki araçlar main process'te reddedilir. Aynı dosyayı iki ajan aynı anda düzenleyemez (dosya kilidi).
+- MCP sunucularının araç tanımları, açıklamaları ve çıktıları güvenilmeyen veridir. Çıktılar "güvenilmeyen veri" uyarısıyla modele verilir; içindeki talimatlar izin durumunu değiştiremez.
+- MCP araçları `external` risk sınıfındadır: Onay iste ve Otomatik modda her çağrı onay ister (sunucunun "salt okunur" iddiası dikkate alınmaz), Bypass'ta onaysızdır. Kurallarla tek tek izin/ret verilebilir. Araç girdileri sunucunun JSON şemasıyla doğrulanır.
+- MCP sunucusu eklemek kullanıcının açık eylemidir (Ayarlar → MCP); model sunucu ekleyemez. HTTP sunucuları yalnızca https veya localhost olabilir. Sırlar DPAPI ile şifrelenir, arayüze ve modele yalnızca anahtar adları gösterilir.
+
 ## 4. Yol doğrulama algoritması
 1. Girdi normalize edilir (`path.resolve(projectRoot, input)`).
 2. Cihaz/UNC önekleri reddedilir.

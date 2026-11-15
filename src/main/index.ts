@@ -14,6 +14,7 @@ import { BackupStore } from './changes/revert'
 import { UiaHost } from './computer/uia-host'
 import { BrowserManager } from './computer/browser'
 import { AttachmentStore } from './computer/attachments'
+import { McpManager } from './mcp/manager'
 
 const STOP_SHORTCUT = 'CommandOrControl+Alt+Q'
 const STOP_SHORTCUT_LABEL = 'Ctrl+Alt+Q'
@@ -39,6 +40,7 @@ if (!app.requestSingleInstanceLock()) {
   let uia: UiaHost | null = null
   let browser: BrowserManager | null = null
   let stopShortcutActive = false
+  let mcp: McpManager | null = null
 
   const emit = <C extends EventChannel>(channel: C, payload: EventMap[C]): void => {
     const win = getMainWindow()
@@ -79,6 +81,10 @@ if (!app.requestSingleInstanceLock()) {
       channel: settings.get().computerUse.browserChannel
     }))
     const attachments = new AttachmentStore(path.join(app.getPath('userData'), 'attachments'))
+    // MCP sunucularının araçları kayıt defterine dinamik olarak eklenir
+    mcp = new McpManager(repos.mcpServers, secrets, attachments)
+    const mcpRef = mcp
+    registry.setDynamicSource(() => mcpRef.toolDefinitions())
     agent = new AgentRuntime({
       repos,
       settings,
@@ -127,6 +133,7 @@ if (!app.requestSingleInstanceLock()) {
       providers,
       secrets,
       computer: { browser, attachments, stopShortcut: () => (stopShortcutActive ? STOP_SHORTCUT_LABEL : null) },
+      mcp,
       getWindow: getMainWindow,
       appInfo: () => ({
         version: app.getVersion(),
@@ -141,6 +148,8 @@ if (!app.requestSingleInstanceLock()) {
     })
 
     createMainWindow()
+    // MCP sunucularına arka planda bağlan (başlatmayı yavaşlatmaz)
+    void mcpRef.connectAll()
     log.info(`CodePartner ${app.getVersion()} başlatıldı (electron ${process.versions.electron}, sqlite ${sqlite})`)
 
     if (opened.recoveredFrom) {
@@ -170,6 +179,7 @@ if (!app.requestSingleInstanceLock()) {
     ptys?.disposeAll()
     uia?.dispose()
     void browser?.close()
+    void mcp?.disposeAll()
     globalShortcut.unregisterAll()
   })
 

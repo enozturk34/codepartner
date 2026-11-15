@@ -6,6 +6,8 @@ import type {
   CustomProvider,
   FileChange,
   FileChangeDetail,
+  McpServerConfig,
+  MemoryItem,
   Message,
   MessageMeta,
   MessageRole,
@@ -15,6 +17,7 @@ import type {
   Project,
   ProjectSettings,
   Session,
+  SubagentRole,
   ToolStatus
 } from '@shared/types'
 import { transaction, type Db } from './db'
@@ -54,6 +57,8 @@ const toSession = (r: Row): Session => ({
   providerId: (r.provider_id as string | null) ?? null,
   modelId: (r.model_id as string | null) ?? null,
   permissionMode: (r.permission_mode as PermissionMode | null) ?? null,
+  parentId: (r.parent_id as string | null) ?? null,
+  agentRole: (r.agent_role as SubagentRole | null) ?? null,
   createdAt: r.created_at as number,
   updatedAt: r.updated_at as number
 })
@@ -143,7 +148,7 @@ export class SessionRepo {
 
   listByProject(projectId: string): Session[] {
     return (
-      this.db.prepare('SELECT * FROM sessions WHERE project_id = ? ORDER BY updated_at DESC').all(projectId) as Row[]
+      this.db.prepare('SELECT * FROM sessions WHERE project_id = ? AND parent_id IS NULL ORDER BY updated_at DESC').all(projectId) as Row[]
     ).map(toSession)
   }
 
@@ -161,6 +166,19 @@ export class SessionRepo {
         'INSERT INTO sessions (id, project_id, title, provider_id, model_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
       )
       .run(id, projectId, title, providerId, modelId, now, now)
+    return this.get(id)
+  }
+
+  /** Alt ajan oturumu: ana oturumun projesi, modeli ve izin modunu devralır; kenar çubuğunda listelenmez */
+  createChild(parentId: string, role: SubagentRole, title: string): Session {
+    const p = this.get(parentId)
+    const id = randomUUID()
+    const now = Date.now()
+    this.db
+      .prepare(
+        'INSERT INTO sessions (id, project_id, title, provider_id, model_id, permission_mode, parent_id, agent_role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(id, p.projectId, title, p.providerId, p.modelId, p.permissionMode, parentId, role, now, now)
     return this.get(id)
   }
 
@@ -248,15 +266,31 @@ export interface ToolCallRecord {
   isError: boolean
   durationMs: number | null
   createdAt: number
+  parentId: string | null
+  agentRole: SubagentRole | null
+  childSessionId: string | null
 }
 
 export class ToolCallRepo {
   constructor(private readonly db: Db) {}
 
-  create(r: { id: string; sessionId: string; messageId: string | null; tool: string; args: string; status: ToolStatus }): void {
+  create(r: {
+    id: string
+    sessionId: string
+    messageId: string | null
+    tool: string
+    args: string
+    status: ToolStatus
+    parentId?: string | null
+    agentRole?: SubagentRole | null
+  }): void {
     this.db
-      .prepare('INSERT INTO tool_calls (id, session_id, message_id, tool, args, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(r.id, r.sessionId, r.messageId, r.tool, r.args, r.status, Date.now())
+      .prepare('INSERT INTO tool_calls (id, session_id, message_id, tool, args, status, parent_id, agent_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(r.id, r.sessionId, r.messageId, r.tool, r.args, r.status, r.parentId ?? null, r.agentRole ?? null, Date.now())
+  }
+
+  setChildSession(id: string, childSessionId: string, role: SubagentRole): void {
+    this.db.prepare('UPDATE tool_calls SET child_session_id = ?, agent_role = ? WHERE id = ?').run(childSessionId, role, id)
   }
 
   update(id: string, p: { status: ToolStatus; decision?: string; output?: string; isError?: boolean; durationMs?: number }): void {
@@ -290,7 +324,10 @@ export class ToolCallRepo {
       output: (r.output as string | null) ?? null,
       isError: r.is_error === 1,
       durationMs: (r.duration_ms as number | null) ?? null,
-      createdAt: r.created_at as number
+      createdAt: r.created_at as number,
+      parentId: (r.parent_id as string | null) ?? null,
+      agentRole: (r.agent_role as SubagentRole | null) ?? null,
+      childSessionId: (r.child_session_id as string | null) ?? null
     }))
   }
 }
@@ -536,6 +573,110 @@ export class CustomProviderRepo {
   }
 }
 
+// ---------- Proje hafızası ----------
+const toMemory = (r: Row): MemoryItem => ({
+  id: r.id as string,
+  projectId: r.project_id as string,
+  kind: r.kind as MemoryItem['kind'],
+  content: r.content as string,
+  source: r.source as MemoryItem['source'],
+  sessionId: (r.session_id as string | null) ?? null,
+  createdAt: r.created_at as number,
+  updatedAt: r.updated_at as number
+})
+
+export class MemoryRepo {
+  constructor(private readonly db: Db) {}
+
+  list(projectId: string, kinds?: MemoryItem['kind'][]): MemoryItem[] {
+    const rows = this.db.prepare('SELECT * FROM project_memory WHERE project_id = ? ORDER BY updated_at DESC').all(projectId) as Row[]
+    const all = rows.map(toMemory)
+    return kinds ? all.filter((m) => kinds.includes(m.kind)) : all
+  }
+
+  get(id: string): MemoryItem {
+    const r = this.db.prepare('SELECT * FROM project_memory WHERE id = ?').get(id) as Row | undefined
+    if (!r) throw new NotFoundError('Hafıza kaydı bulunamadı')
+    return toMemory(r)
+  }
+
+  add(m: { projectId: string; kind: MemoryItem['kind']; content: string; source: MemoryItem['source']; sessionId?: string | null }): MemoryItem {
+    const id = randomUUID()
+    const now = Date.now()
+    this.db
+      .prepare('INSERT INTO project_memory (id, project_id, kind, content, source, session_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, m.projectId, m.kind, m.content, m.source, m.sessionId ?? null, now, now)
+    return this.get(id)
+  }
+
+  update(id: string, content: string): MemoryItem {
+    this.get(id)
+    this.db.prepare('UPDATE project_memory SET content = ?, updated_at = ? WHERE id = ?').run(content, Date.now(), id)
+    return this.get(id)
+  }
+
+  remove(id: string): void {
+    this.db.prepare('DELETE FROM project_memory WHERE id = ?').run(id)
+  }
+}
+
+// ---------- MCP sunucuları ----------
+export type McpServerRecord = Omit<McpServerConfig, 'secretKeys'>
+
+const toMcp = (r: Row): McpServerRecord => {
+  let args: string[] = []
+  try {
+    args = JSON.parse(r.args as string) as string[]
+  } catch {
+    args = []
+  }
+  return {
+    id: r.id as string,
+    name: r.name as string,
+    transport: r.transport as McpServerRecord['transport'],
+    command: (r.command as string | null) ?? null,
+    args,
+    url: (r.url as string | null) ?? null,
+    enabled: r.enabled === 1,
+    createdAt: r.created_at as number
+  }
+}
+
+export class McpServerRepo {
+  constructor(private readonly db: Db) {}
+
+  list(): McpServerRecord[] {
+    return (this.db.prepare('SELECT * FROM mcp_servers ORDER BY created_at').all() as Row[]).map(toMcp)
+  }
+
+  get(id: string): McpServerRecord {
+    const r = this.db.prepare('SELECT * FROM mcp_servers WHERE id = ?').get(id) as Row | undefined
+    if (!r) throw new NotFoundError('MCP sunucusu bulunamadı')
+    return toMcp(r)
+  }
+
+  save(s: Omit<McpServerRecord, 'id' | 'createdAt'> & { id?: string }): McpServerRecord {
+    const id = s.id ?? randomUUID()
+    const exists = this.db.prepare('SELECT 1 FROM mcp_servers WHERE id = ?').get(id)
+    const dup = this.db.prepare('SELECT id FROM mcp_servers WHERE lower(name) = lower(?) AND id != ?').get(s.name, id)
+    if (dup) throw new Error(`Bu adla bir MCP sunucusu zaten var: ${s.name}`)
+    if (exists) {
+      this.db
+        .prepare('UPDATE mcp_servers SET name = ?, transport = ?, command = ?, args = ?, url = ?, enabled = ? WHERE id = ?')
+        .run(s.name, s.transport, s.command, JSON.stringify(s.args), s.url, s.enabled ? 1 : 0, id)
+    } else {
+      this.db
+        .prepare('INSERT INTO mcp_servers (id, name, transport, command, args, url, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, s.name, s.transport, s.command, JSON.stringify(s.args), s.url, s.enabled ? 1 : 0, Date.now())
+    }
+    return this.get(id)
+  }
+
+  remove(id: string): void {
+    this.db.prepare('DELETE FROM mcp_servers WHERE id = ?').run(id)
+  }
+}
+
 export function permissionHistory(db: Db, limit: number): PermissionHistoryItem[] {
   return (
     db
@@ -568,6 +709,8 @@ export interface Repos {
   rules: PermissionRuleRepo
   checkpoints: CheckpointRepo
   customProviders: CustomProviderRepo
+  memory: MemoryRepo
+  mcpServers: McpServerRepo
   history(limit: number): PermissionHistoryItem[]
 }
 
@@ -582,6 +725,8 @@ export function createRepos(db: Db): Repos {
     rules: new PermissionRuleRepo(db),
     checkpoints: new CheckpointRepo(db),
     customProviders: new CustomProviderRepo(db),
+    memory: new MemoryRepo(db),
+    mcpServers: new McpServerRepo(db),
     history: (limit) => permissionHistory(db, limit)
   }
 }

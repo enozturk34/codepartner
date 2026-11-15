@@ -4,7 +4,7 @@ import type { ModelRef } from '@shared/types'
 import { selectActiveProject, selectActiveSession, useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
 import { useModels } from '../../stores/models'
-import { AssistantMessage, OrphanToolMessage, StreamingMessage, UserMessage } from './MessageItem'
+import { AssistantMessage, OrphanToolMessage, StreamingMessage, SummaryDivider, UserMessage } from './MessageItem'
 import { Composer } from './Composer'
 import { Button } from '../ui/button'
 import { effectiveMode } from '../../lib/permissions'
@@ -71,6 +71,7 @@ export function ChatView() {
               if (m.role === 'user') return <UserMessage key={m.id} m={m} />
               if (m.role === 'assistant') return <AssistantMessage key={m.id} m={m} tools={tools} />
               if (m.role === 'tool' && !(m.meta?.toolCallId && linked.has(m.meta.toolCallId))) return <OrphanToolMessage key={m.id} m={m} />
+              if (m.role === 'system' && m.meta?.summary) return <SummaryDivider key={m.id} m={m} />
               return null
             })}
             {stream && (stream.text || stream.reasoning || stream.state === 'running') && stream.state !== 'awaiting_approval' && (

@@ -87,6 +87,26 @@ export function UserMessage({ m }: { m: Message }) {
   )
 }
 
+/** Bağlam sıkıştırma özeti: önceki mesajların yerini tutar */
+export function SummaryDivider({ m }: { m: Message }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="my-2" data-testid="summary-divider">
+      <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-2 text-[11.5px] text-subtle hover:text-muted">
+        <span className="h-px flex-1 bg-border" />
+        <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
+        Önceki {m.meta?.summary?.messageCount ?? ''} mesaj özetlendi (bağlam sıkıştırması)
+        <span className="h-px flex-1 bg-border" />
+      </button>
+      {open && (
+        <div className="selectable mt-2 rounded-md border border-border bg-panel px-3 py-2 text-[12.5px] text-muted">
+          <Markdown text={m.content} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** Eşleşen araç çağrısı olmayan araç mesajı (ör. metin protokolü ayrıştırma hatası) */
 export function OrphanToolMessage({ m }: { m: Message }) {
   return (

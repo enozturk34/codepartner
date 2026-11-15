@@ -127,6 +127,33 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'permissions:removeDir': z.object({ list: z.enum(['allowed', 'denied']), path: z.string().min(1).max(1000) }),
   'permissions:history': z.object({ limit: z.number().int().min(1).max(1000) }),
   'permissions:reset': none,
+  'chat:compact': z.object({ sessionId: id }),
+  'memory:list': z.object({ projectId: id }),
+  'memory:add': z.object({ projectId: id, kind: z.enum(['fact', 'instruction']), content: z.string().trim().min(2).max(4000) }),
+  'memory:update': z.object({ id, content: z.string().trim().min(2).max(4000) }),
+  'memory:remove': z.object({ id }),
+  'mcp:list': none,
+  'mcp:save': z
+    .object({
+      id: id.optional(),
+      name: z.string().trim().min(1).max(40).regex(/^[\p{L}\p{N} ._-]+$/u, 'Ad yalnızca harf, rakam, boşluk, nokta, alt çizgi ve tire içerebilir'),
+      transport: z.enum(['stdio', 'http']),
+      command: z.string().trim().min(1).max(500).nullable().optional(),
+      args: z.array(z.string().max(2000)).max(50),
+      url: z.string().trim().url().max(1000).nullable().optional(),
+      enabled: z.boolean(),
+      secrets: z
+        .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/, 'Geçersiz değişken/başlık adı'), z.string().max(4000).nullable())
+        .optional()
+    })
+    .strict()
+    .refine((s) => (s.transport === 'stdio' ? !!s.command : !!s.url), 'stdio için komut, http için URL gerekli')
+    .refine(
+      (s) => s.transport !== 'http' || !s.url || /^https:\/\//i.test(s.url) || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(s.url),
+      'Uzak MCP sunucuları için https gerekir'
+    ),
+  'mcp:remove': z.object({ id }),
+  'mcp:reconnect': z.object({ id }),
   'computer:setEnabled': z.object({ enabled: z.boolean(), acknowledged: z.boolean().optional() }),
   'computer:status': none,
   'computer:stop': none,

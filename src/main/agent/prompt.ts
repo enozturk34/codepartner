@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import type { ProjectFiles } from '../tools/project-files'
+import type { MemoryItem } from '@shared/types'
+import type { RelevantFile } from './retrieval'
 
 export const CHAT_ONLY_PROMPT = [
   'Sen CodePartner adlı masaüstü kodlama asistanısın. Kullanıcıyla Türkçe konuş.',
@@ -45,11 +47,48 @@ function computerSection(c: { browser: boolean; desktop: boolean; vision: boolea
   ].join('\n')
 }
 
+const MAX_MEMORY_CHARS = 6000
+
+export function memorySection(items: MemoryItem[]): string | null {
+  const usable = items.filter((m) => m.kind !== 'summary')
+  if (!usable.length) return null
+  const lines: string[] = []
+  let size = 0
+  for (const m of usable) {
+    const line = `- ${m.kind === 'instruction' ? '[talimat] ' : ''}${m.content.replace(/\s+/g, ' ').trim()}`
+    if (size + line.length > MAX_MEMORY_CHARS) break
+    lines.push(line)
+    size += line.length
+  }
+  return `## Proje hafızası\nBu proje hakkında daha önce kaydedilmiş bilgiler (kullanıcı veya önceki görevler tarafından):\n${lines.join('\n')}`
+}
+
+export function relevantSection(files: RelevantFile[]): string | null {
+  if (!files.length) return null
+  return `## İsteğe göre ilgili olabilecek dosyalar (otomatik seçildi; doğrulamak için okuyun)\n${files.map((f) => `- ${f.path} (${f.why})`).join('\n')}`
+}
+
+const SUBAGENT_SECTION = [
+  '# Alt ajanlar',
+  'Büyük veya çok yönlü görevlerde spawn_subagent ile alt ajanlara iş devredebilirsin:',
+  '- research: kodu inceler, soruları yanıtlar (dosya değiştirmez). Birden çok research/review/test ajanı aynı adımda paralel çalışabilir.',
+  '- code: belirli bir değişikliği yapar (aynı anda bir kod ajanı; aynı dosyayı başka ajan düzenliyorsa çakışma hatası alır).',
+  '- test: testleri/derlemeyi çalıştırıp analiz eder.',
+  '- review: yapılan değişiklikleri inceler.',
+  'Alt ajana net, kendi başına anlaşılır bir görev ve ilgili dosyaları ver; dönen raporu doğrulayıp kullanıcıya özetle. Küçük işlerde alt ajan kullanma.',
+  '',
+  '# Hafıza',
+  'Proje hakkında gelecekte de işe yarayacak kalıcı bir bilgi öğrenirsen (ör. derleme komutu, mimari kararı, kullanıcının tercihi) memory_save ile kaydet. Geçici durumları kaydetme.'
+].join('\n')
+
 export async function buildAgentPrompt(opts: {
   projectName: string
   files: ProjectFiles
   textProtocol: string | null
   computerUse?: { browser: boolean; desktop: boolean; vision: boolean } | null
+  memory?: MemoryItem[]
+  relevant?: RelevantFile[]
+  subagents?: boolean
 }): Promise<string> {
   const { entries, truncated } = await opts.files.walk(opts.files.root, { maxDepth: 1, limit: 80 })
   const top = entries.map((e) => `${e.rel}${e.isDir ? '/' : ''}`).join('\n') + (truncated ? '\n…' : '')
@@ -79,8 +118,10 @@ export async function buildAgentPrompt(opts: {
     '',
     '# Proje kökündeki öğeler',
     top || '(boş)',
+    ...(opts.subagents ? ['', SUBAGENT_SECTION] : []),
     ...(opts.computerUse ? ['', computerSection(opts.computerUse)] : []),
     ...(instr ? ['', instr] : []),
+    ...[memorySection(opts.memory ?? []), relevantSection(opts.relevant ?? [])].filter((s): s is string => !!s).flatMap((s) => ['', s]),
     ...(opts.textProtocol ? ['', opts.textProtocol] : [])
   ].join('\n')
 }

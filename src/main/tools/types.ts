@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import type { AgentSettings, FileChange, PlanStep, ToolRisk } from '@shared/types'
+import type { AgentSettings, FileChange, MemoryItem, PlanStep, ToolRisk } from '@shared/types'
 import type { PtyManager } from '../terminal/pty-manager'
 import type { ProjectFiles } from './project-files'
 import type { UiaHost } from '../computer/uia-host'
@@ -30,6 +30,8 @@ export interface ToolContext {
   setPlan(steps: PlanStep[]): void
   /** Bilgisayar kontrolü (Aşama 6) — yalnızca özellik açıkken dolu */
   computer?: ComputerContext
+  /** Proje hafızası (Aşama 7) */
+  memory?: { save(kind: 'fact' | 'instruction', content: string): MemoryItem }
 }
 
 export interface ComputerContext {
@@ -61,7 +63,9 @@ export interface ToolResult {
 export interface ToolDefinition<S extends z.ZodType = z.ZodType> {
   name: string
   description: string
-  category: 'file' | 'terminal' | 'git' | 'agent' | 'browser' | 'desktop'
+  category: 'file' | 'terminal' | 'git' | 'agent' | 'browser' | 'desktop' | 'mcp'
+  /** Zod yerine doğrudan JSON Schema (MCP araçları sunucunun şemasını kullanır) */
+  jsonSchema?: Record<string, unknown>
   schema: S
   /** Permission Engine girdisi. Yol doğrulaması burada da yapılır; geçersiz yol hata fırlatır. */
   risk(args: z.infer<S>, ctx: RiskContext): ToolRisk

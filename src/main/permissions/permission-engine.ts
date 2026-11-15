@@ -108,9 +108,11 @@ export class PermissionEngine {
     const where = risk.scope === 'project' ? 'proje içi' : 'proje dışı'
     const ask = (extra = ''): Decision => ({ decision: 'ask', reason: `${KIND_TEXT[risk.kind]} (${where})${extra}` })
 
-    // Bilgisayar kontrolü: okuma (listeleme/inceleme/görüntü) Otomatik'te onaysız; eylemler ve gezinme yalnızca Bypass'ta onaysız
-    if (risk.kind === 'desktop' || risk.kind === 'network') {
-      const label = risk.kind === 'network' ? 'web sayfası açma' : risk.readOnly ? 'ekranı/uygulamayı okuma' : 'bilgisayar kontrolü'
+    // Bilgisayar kontrolü ve dış araçlar (MCP): okuma Otomatik'te onaysız (yalnızca kendi araçlarımız readOnly bildirir;
+    // MCP sunucusunun "salt okunur" iddiası dikkate alınmaz), eylemler/gezinme/dış araçlar yalnızca Bypass'ta onaysız
+    if (risk.kind === 'desktop' || risk.kind === 'network' || risk.kind === 'external') {
+      const label =
+        risk.kind === 'external' ? 'dış araç (MCP)' : risk.kind === 'network' ? 'web sayfası açma' : risk.readOnly ? 'ekranı/uygulamayı okuma' : 'bilgisayar kontrolü'
       const reason = `${label}${risk.target ? ` — ${risk.target}` : ''}`
       if (mode === 'bypass') return { decision: 'allow' }
       if (mode === 'auto' && risk.readOnly) return { decision: 'allow' }

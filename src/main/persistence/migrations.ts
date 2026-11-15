@@ -107,5 +107,34 @@ export const MIGRATIONS: readonly string[] = [
     config TEXT NOT NULL,
     created_at INTEGER NOT NULL
   );
+  `,
+  /* 5 — Aşama 7: alt ajan oturumları, proje hafızası, MCP sunucuları */ `
+  ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id) ON DELETE CASCADE;
+  ALTER TABLE sessions ADD COLUMN agent_role TEXT;
+  CREATE INDEX idx_sessions_parent ON sessions(parent_id);
+  ALTER TABLE tool_calls ADD COLUMN parent_id TEXT;
+  ALTER TABLE tool_calls ADD COLUMN agent_role TEXT;
+  ALTER TABLE tool_calls ADD COLUMN child_session_id TEXT;
+  CREATE TABLE project_memory (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('fact','instruction','summary')),
+    content TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('user','agent')),
+    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_project_memory ON project_memory(project_id, kind, updated_at DESC);
+  CREATE TABLE mcp_servers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    transport TEXT NOT NULL CHECK (transport IN ('stdio','http')),
+    command TEXT,
+    args TEXT NOT NULL DEFAULT '[]',
+    url TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL
+  );
   `
 ]

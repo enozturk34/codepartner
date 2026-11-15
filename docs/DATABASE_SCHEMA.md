@@ -101,12 +101,24 @@ CREATE TABLE model_providers (
 ```
 API anahtarları `secrets` tablosunda `provider:<id>` adıyla (ör. `provider:openrouter`) DPAPI ile şifreli tutulur. OpenRouter katalog önbelleği `app_settings` içinde `cache:openrouter-models` anahtarındadır. Yerel/OpenRouter uç noktaları ve son kullanılan modeller `settings` içindedir.
 
-## Sonraki migration'lar (planlanan)
+## Migration 5 (Aşama 7)
 ```sql
--- Aşama 7
+ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id) ON DELETE CASCADE;  -- alt ajan oturumu
+ALTER TABLE sessions ADD COLUMN agent_role TEXT;                                            -- research|code|test|review
+ALTER TABLE tool_calls ADD COLUMN parent_id TEXT;          -- alt ajanın çağrısıysa ana spawn_subagent çağrısı
+ALTER TABLE tool_calls ADD COLUMN agent_role TEXT;
+ALTER TABLE tool_calls ADD COLUMN child_session_id TEXT;   -- spawn_subagent → alt oturum
 CREATE TABLE project_memory (
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   kind TEXT NOT NULL,                               -- fact|summary|instruction
   content TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
 );
+CREATE TABLE mcp_servers (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
+  transport TEXT NOT NULL,                          -- stdio|http
+  enabled INTEGER NOT NULL DEFAULT 1,
+  config TEXT NOT NULL,                             -- JSON: command/args/cwd veya url (sırlar hariç)
+  created_at INTEGER NOT NULL
+);
 ```
+Oturum listesi yalnızca `parent_id IS NULL` olanları gösterir. Bağlam sıkıştırma özeti `messages` tablosunda `role='system'` ve `meta.summary = { upTo, messageCount }` olarak saklanır. MCP sırları (ortam değişkenleri, HTTP başlıkları) `secrets` tablosunda `mcp:<id>:secrets` adıyla şifreli tutulur.

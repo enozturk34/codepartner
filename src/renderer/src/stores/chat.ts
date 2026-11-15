@@ -28,6 +28,7 @@ interface ChatState {
   /** Geri alır; çakışma olursa `onConflict` çağrılır (kullanıcı zorla geri almayı seçebilir) */
   revert(sessionId: string, changeId: string, force?: boolean): Promise<'ok' | 'conflict' | 'error'>
   revertAll(sessionId: string): Promise<void>
+  compact(sessionId: string): Promise<void>
   refreshChanges(sessionId: string): Promise<void>
   send(sessionId: string, content: string): Promise<boolean>
   cancel(sessionId: string): Promise<void>
@@ -93,6 +94,18 @@ export const useChat = create<ChatState>((set, get) => ({
       await get().refreshChanges(sessionId)
       if (r.skipped.length) toast.error(`${r.reverted} değişiklik geri alındı; ${r.skipped.length} tanesi atlandı: ${r.skipped.map((s) => `${s.path} (${s.reason})`).join('; ')}`)
       else toast.success(`${r.reverted} değişiklik geri alındı.`)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async compact(sessionId) {
+    try {
+      const r = await call('chat:compact', { sessionId })
+      if (r.compacted) {
+        toast.success(`Bağlam sıkıştırıldı: ${r.messageCount} mesaj özetlendi.`)
+        await get().load(sessionId)
+      } else toast.info('Sıkıştırılacak kadar uzun bir geçmiş yok (son iki tur her zaman korunur).')
     } catch (err) {
       toast.error(errorMessage(err))
     }

@@ -122,8 +122,35 @@ export interface BuiltHistory {
   compacted: boolean
 }
 
-export function buildHistory(all: Message[], protocol: HistoryProtocol, system: string, budgetTokens: number, images?: ImageOptions): BuiltHistory {
-  let msgs = reorder(all.filter((m) => m.role !== 'system'))
+/** Son sıkıştırma özetini uygular: özetlenen mesajlar çıkarılır, özet metni döner */
+export function applySummary(all: Message[]): { messages: Message[]; summary: string | null } {
+  let sIdx = -1
+  for (let i = all.length - 1; i >= 0; i--) if (all[i]!.role === 'system' && all[i]!.meta?.summary) {
+    sIdx = i
+    break
+  }
+  if (sIdx < 0) return { messages: all, summary: null }
+  const s = all[sIdx]!
+  const upToIdx = all.findIndex((m) => m.id === s.meta!.summary!.upTo)
+  return { messages: all.filter((_, i) => i > upToIdx && i !== sIdx), summary: s.content }
+}
+
+/** Sıkıştırılacak mesajlar: son özetten sonraki, son iki kullanıcı turu hariç kısım (en az 6 mesaj) */
+export function compactionCandidates(all: Message[], keepTurns = 2): { messages: Message[]; upTo: Message } | null {
+  const { messages } = applySummary(all)
+  const visible = messages.filter((m) => m.role !== 'system')
+  const starts = visible.map((m, i) => (m.role === 'user' && !m.meta?.interjection ? i : -1)).filter((i) => i >= 0)
+  if (starts.length <= keepTurns) return null
+  const cut = starts[starts.length - keepTurns]!
+  const head = visible.slice(0, cut)
+  if (head.length < 6) return null
+  return { messages: head, upTo: head[head.length - 1]! }
+}
+
+export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBase: string, budgetTokens: number, images?: ImageOptions): BuiltHistory {
+  const applied = applySummary(all)
+  const system = applied.summary ? `${systemBase}\n\n## Önceki konuşmanın özeti (bağlam sıkıştırması)\n${applied.summary}` : systemBase
+  let msgs = reorder(applied.messages.filter((m) => m.role !== 'system'))
   // Yalnızca en son MAX_IMAGES görsel gönderilir; eskileri metin olarak kalır
   const allowed = new Set(msgs.flatMap((m) => m.meta?.attachments ?? []).slice(-MAX_IMAGES))
   if (protocol === 'none') msgs = msgs.filter((m) => m.role === 'user' || (m.role === 'assistant' && !m.meta?.toolCalls?.length))

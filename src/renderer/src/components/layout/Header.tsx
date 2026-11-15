@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Monitor, MonitorOff, OctagonX, ShieldOff, ShieldAlert, Pause, PanelRight, SquareTerminal, Loader2, Circle, Cloud } from 'lucide-react'
+import { Monitor, MonitorOff, OctagonX, Shrink, ShieldOff, ShieldAlert, Pause, PanelRight, SquareTerminal, Loader2, Circle, Cloud } from 'lucide-react'
 import { useComputer } from '../../stores/computer'
 
 const COMPUTER_TOOL = /^(desktop_|browser_|open_url$)/
@@ -146,6 +146,7 @@ function ContextMeter({ currentRef }: { currentRef: ModelRef | null }) {
   const sessionId = useApp((s) => s.activeSessionId)
   const messages = useChat((s) => (sessionId ? s.messages[sessionId] : undefined))
   const stream = useChat((s) => (sessionId ? s.streams[sessionId] : undefined))
+  const compact = useChat((s) => s.compact)
   const statuses = useModels((s) => s.statuses)
   const orCatalog = useModels((s) => s.orCatalog)
   const loadCatalog = useModels((s) => s.loadCatalog)
@@ -174,6 +175,17 @@ function ContextMeter({ currentRef }: { currentRef: ModelRef | null }) {
         <span data-testid="session-cost" title="Bu oturumun tahmini toplam maliyeti (sağlayıcının bildirdiği veya katalog fiyatından hesaplanan)">
           · {formatCost(cost)}
         </span>
+      )}
+      {sessionId && (messages?.length ?? 0) >= 6 && (
+        <button
+          data-testid="compact-button"
+          disabled={!!stream}
+          onClick={() => void compact(sessionId)}
+          className="rounded p-0.5 text-subtle hover:bg-hover hover:text-fg disabled:opacity-40"
+          title="Konuşmayı özetle: eski turlar LLM ile özetlenir ve bağlam küçülür (son iki tur korunur)"
+        >
+          <Shrink className="size-3.5" />
+        </button>
       )}
     </div>
   )

@@ -35,8 +35,9 @@ Yürütme hattı (`ToolExecutor.run`): `schema.parse` → `risk()` → `Permissi
 | open_url, browser_navigate, browser_screenshot, browser_click, browser_type, browser_fill, browser_select, browser_read_page, browser_wait, browser_close | browser | network/desktop | 6 ✅ |
 | desktop_list_windows, desktop_inspect, desktop_find, desktop_focus_window, desktop_invoke, desktop_set_value, desktop_click, desktop_type, desktop_key, desktop_screenshot | desktop | desktop (okuma: readOnly) | 6 ✅ |
 | update_plan | agent | none (onaysız) | 3 |
-| spawn_subagent | agent | — | 7 |
-| mcp:<sunucu>/<araç> | mcp | external (varsayılan onay) | 7 |
+| spawn_subagent (rol: research/code/test/review) | agent | none — alt ajanın her aracı ayrıca izinden geçer | 7 ✅ |
+| memory_save (fact/instruction) | agent | write (proje) | 7 ✅ |
+| mcp\_\_<sunucu>\_\_<araç> | mcp | external — Onay iste/Otomatik'te onay, Bypass'ta onaysız | 7 ✅ |
 
 ## 3. Kurallar
 - Dosya araçları tüm yolları `security/paths.ts` ile doğrular (realpath + traversal + hassas dosya).

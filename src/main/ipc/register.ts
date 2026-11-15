@@ -23,6 +23,7 @@ import { secretNameFor } from '../providers/registry'
 import type { SecretStore } from '../security/secrets'
 import type { BrowserManager } from '../computer/browser'
 import type { AttachmentStore } from '../computer/attachments'
+import type { McpManager } from '../mcp/manager'
 import { testOpenRouterKey } from '../providers/openrouter'
 import type { CustomProvider, ModelRef, ProviderStatus } from '@shared/types'
 
@@ -36,6 +37,7 @@ export interface MainContext {
   providers: ProviderRegistry
   secrets: SecretStore
   computer: { browser: BrowserManager; attachments: AttachmentStore; stopShortcut: () => string | null }
+  mcp: McpManager
   getWindow: () => BrowserWindow | null
   appInfo: () => AppInfo
 }
@@ -212,7 +214,10 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
         isError: r.isError,
         durationMs: r.durationMs ?? undefined,
         fileChangeId: changes.get(r.id),
-        attachments: images.get(r.id)
+        attachments: images.get(r.id),
+        ...(r.parentId ? { parentToolCallId: r.parentId } : {}),
+        ...(r.agentRole ? { agentRole: r.agentRole } : {}),
+        ...(r.childSessionId ? { childSessionId: r.childSessionId } : {})
       }
     })
   })
@@ -301,6 +306,42 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     for (const p of repos.projects.list()) repos.projects.updateSettings(p.id, { ...p.settings, defaultMode: null, deniedPaths: [] })
     return settings.update({ permissions: { defaultMode: 'ask', allowedDirs: [], deniedDirs: [] } })
   })
+
+  // ---------- Bağlam sıkıştırma ve hafıza ----------
+  router.handle('chat:compact', S['chat:compact'], async ({ sessionId }) => {
+    const m = await agent.compactNow(sessionId)
+    return { compacted: !!m, messageCount: m?.meta?.summary?.messageCount ?? 0 }
+  })
+  router.handle('memory:list', S['memory:list'], ({ projectId }) => repos.memory.list(projectId))
+  router.handle('memory:add', S['memory:add'], ({ projectId, kind, content }) => {
+    repos.projects.get(projectId)
+    return repos.memory.add({ projectId, kind, content, source: 'user' })
+  })
+  router.handle('memory:update', S['memory:update'], ({ id, content }) => repos.memory.update(id, content))
+  router.handle('memory:remove', S['memory:remove'], ({ id }) => repos.memory.remove(id))
+
+  // ---------- MCP ----------
+  router.handle('mcp:list', S['mcp:list'], () => ({ servers: repos.mcpServers.list().map((s) => ctx.mcp.config(s)), status: ctx.mcp.status() }))
+  router.handle('mcp:save', S['mcp:save'], async ({ secrets: sec, ...s }) => {
+    if (sec && Object.values(sec).some((v) => v !== null) && !secrets.available) throw new Error('İşletim sistemi şifrelemesi kullanılamıyor; gizli değerler kaydedilemez.')
+    const saved = repos.mcpServers.save({
+      id: s.id,
+      name: s.name,
+      transport: s.transport,
+      command: s.transport === 'stdio' ? (s.command ?? null) : null,
+      args: s.transport === 'stdio' ? s.args : [],
+      url: s.transport === 'http' ? (s.url ?? null) : null,
+      enabled: s.enabled
+    })
+    ctx.mcp.updateSecrets(saved.id, sec)
+    return ctx.mcp.connect(saved.id)
+  })
+  router.handle('mcp:remove', S['mcp:remove'], async ({ id }) => {
+    await ctx.mcp.disconnect(id)
+    ctx.mcp.updateSecrets(id, Object.fromEntries(ctx.mcp.secretKeys(id).map((k) => [k, null])))
+    repos.mcpServers.remove(id)
+  })
+  router.handle('mcp:reconnect', S['mcp:reconnect'], ({ id }) => ctx.mcp.connect(id))
 
   // ---------- Bilgisayar kontrolü ----------
   router.handle('computer:setEnabled', S['computer:setEnabled'], async ({ enabled, acknowledged }) => {

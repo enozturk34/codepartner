@@ -30,6 +30,7 @@ import { Card, Row, Segmented, Title } from './parts'
 import { PermissionsSection, ProjectSection } from './PermissionsSections'
 import { CustomProvidersPanel, OpenRouterSection } from './CloudSections'
 import { ComputerSection } from './ComputerSection'
+import { McpSection, MemorySection } from './AdvancedSections'
 
 interface NavItem {
   id: SettingsSection | string
@@ -49,8 +50,8 @@ const NAV: NavItem[] = [
   { id: 'computer', label: 'Computer Use', icon: <Monitor /> },
   { id: 'terminal', label: 'Terminal', icon: <SquareTerminal /> },
   { id: 'project', label: 'Proje ayarları', icon: <FolderCog /> },
-  { id: 'mcp', label: 'MCP', icon: <Plug />, phase: 7 },
-  { id: 'memory', label: 'Hafıza', icon: <Brain />, phase: 7 },
+  { id: 'mcp', label: 'MCP', icon: <Plug /> },
+  { id: 'memory', label: 'Hafıza', icon: <Brain /> },
   { id: 'shortcuts', label: 'Kısayollar', icon: <Keyboard /> }
 ]
 
@@ -88,6 +89,8 @@ export function SettingsView() {
           {settingsSection === 'models' && <ModelsSection />}
           {settingsSection === 'openrouter' && <OpenRouterSection />}
           {settingsSection === 'computer' && <ComputerSection />}
+          {settingsSection === 'mcp' && <McpSection />}
+          {settingsSection === 'memory' && <MemorySection />}
           {settingsSection === 'agent' && <AgentSection />}
           {settingsSection === 'permissions' && <PermissionsSection />}
           {settingsSection === 'project' && <ProjectSection />}
@@ -372,6 +375,24 @@ function AgentSection() {
               { value: 'text', label: 'Metin protokolü' }
             ]}
             onChange={(v) => void update({ agent: { protocol: v } })}
+          />
+        </Row>
+        <Row label="Alt ajanlar" desc="Ana ajan büyük görevleri araştırma, kod, test ve inceleme alt ajanlarına bölebilir. Alt ajanların her araç çağrısı aynı izin kurallarına tabidir.">
+          <Switch checked={a.subagents} onCheckedChange={(v) => void update({ agent: { subagents: v } })} />
+        </Row>
+        <Row label="Alt ajan adım sınırı">
+          <NumberField value={a.subagentMaxSteps} min={2} max={100} onCommit={(v) => void update({ agent: { subagentMaxSteps: v } })} />
+        </Row>
+        <Row label="Otomatik bağlam sıkıştırma" desc="Konuşma modelin bağlam bütçesinin bu oranını aşınca eski turlar LLM ile özetlenir. Kapalıyken eski araç çıktıları kısaltılır ve en eski turlar çıkarılır.">
+          <Segmented
+            value={a.autoCompactRatio}
+            options={[
+              { value: 0, label: 'Kapalı' },
+              { value: 0.5, label: '%50' },
+              { value: 0.7, label: '%70' },
+              { value: 0.85, label: '%85' }
+            ]}
+            onChange={(v) => void update({ agent: { autoCompactRatio: v } })}
           />
         </Row>
         <Row label="Sıcaklık (temperature)" desc="Düşük değerler daha tutarlı kod üretir.">

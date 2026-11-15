@@ -25,7 +25,10 @@ export const agentSettingsSchema = z.object({
   toolTimeoutSec: z.number().int().min(5).max(3600),
   commandTimeoutSec: z.number().int().min(5).max(3600),
   protocol: z.enum(['auto', 'native', 'text']),
-  temperature: z.number().min(0).max(2)
+  temperature: z.number().min(0).max(2),
+  subagents: z.boolean(),
+  subagentMaxSteps: z.number().int().min(2).max(100),
+  autoCompactRatio: z.number().min(0).max(0.95)
 })
 
 export const permissionModeSchema = z.enum(['ask', 'auto', 'bypass'])
@@ -69,7 +72,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
     toolTimeoutSec: 300,
     commandTimeoutSec: 120,
     protocol: 'auto',
-    temperature: 0.2
+    temperature: 0.2,
+    subagents: true,
+    subagentMaxSteps: 20,
+    autoCompactRatio: 0.7
   },
   permissions: { defaultMode: 'ask', allowedDirs: [], deniedDirs: [] },
   computerUse: { enabled: false, browser: true, desktop: true, browserChannel: 'msedge', cloudScreenshots: 'ask' },

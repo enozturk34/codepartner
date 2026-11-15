@@ -4,6 +4,7 @@ import { FILE_TOOLS } from './file-tools'
 import { TERMINAL_TOOLS } from './terminal-tools'
 import { GIT_TOOLS } from './git-tools'
 import { BROWSER_TOOLS, DESKTOP_TOOLS } from './computer-tools'
+import { ROLE_LABEL } from '../agent/subagents'
 
 const updatePlan = defineTool({
   name: 'update_plan',
@@ -24,6 +25,40 @@ const updatePlan = defineTool({
   }
 })
 
+const spawnSubagent = defineTool({
+  name: 'spawn_subagent',
+  description:
+    'Bir alt göreve özel alt ajan başlatır ve raporunu döndürür. role: research (kodu inceler, değiştirmez), code (değişiklik yapar), test (testleri çalıştırır), review (değişiklikleri inceler). Görev tanımı kendi başına anlaşılır olmalı.',
+  category: 'agent',
+  schema: z.object({
+    role: z.enum(['research', 'code', 'test', 'review']),
+    task: z.string().min(10).max(8000).describe('Alt ajanın yapacağı iş — net ve kendi başına anlaşılır'),
+    files: z.array(z.string().max(1000)).max(30).optional().describe('İlgili dosya yolları'),
+    context: z.string().max(8000).optional().describe('Ana ajanın bildiği ek bağlam')
+  }),
+  // Alt ajanın her araç çağrısı ayrıca izin denetiminden geçer
+  risk: () => ({ kind: 'none', scope: 'project' }),
+  summarize: (a) => `${ROLE_LABEL[a.role]}: ${a.task.replace(/\s+/g, ' ').slice(0, 90)}`,
+  async execute() {
+    throw new Error('spawn_subagent çalışma zamanı tarafından yürütülür')
+  }
+})
+
+const memorySave = defineTool({
+  name: 'memory_save',
+  description:
+    'Proje hakkında gelecekteki oturumlarda da işe yarayacak kalıcı bir bilgiyi proje hafızasına kaydeder (ör. "Testler `npm test` ile çalışır", "UI metinleri Türkçe olmalı"). kind=instruction kullanıcının kalıcı talimatları için.',
+  category: 'agent',
+  schema: z.object({ content: z.string().trim().min(5).max(2000), kind: z.enum(['fact', 'instruction']).default('fact') }),
+  risk: () => ({ kind: 'write', scope: 'project' }),
+  summarize: (a) => `Hafızaya kaydet: ${a.content.slice(0, 80)}`,
+  async execute(a, ctx) {
+    if (!ctx.memory) throw new Error('Proje hafızası kullanılamıyor')
+    ctx.memory.save(a.kind, a.content)
+    return { output: 'Proje hafızasına kaydedildi.' }
+  }
+})
+
 export interface OpenAIToolSpec {
   type: 'function'
   function: { name: string; description: string; parameters: Record<string, unknown> }
@@ -31,6 +66,8 @@ export interface OpenAIToolSpec {
 
 export class ToolRegistry {
   private readonly tools = new Map<string, ToolDefinition>()
+  /** Çalışma anında değişen araçlar (MCP sunucuları) */
+  private dynamic: () => ToolDefinition[] = () => []
 
   constructor(defs: ToolDefinition[]) {
     for (const d of defs) {
@@ -40,18 +77,23 @@ export class ToolRegistry {
     }
   }
 
+  setDynamicSource(fn: () => ToolDefinition[]): void {
+    this.dynamic = fn
+  }
+
   get(name: string): ToolDefinition | undefined {
-    return this.tools.get(name)
+    return this.tools.get(name) ?? this.dynamic().find((t) => t.name === name)
   }
 
   list(filter?: (t: ToolDefinition) => boolean): ToolDefinition[] {
-    const all = [...this.tools.values()]
+    const all = [...this.tools.values(), ...this.dynamic().filter((t) => !this.tools.has(t.name))]
     return filter ? all.filter(filter) : all
   }
 
-  /** Zod şemalarından modele gönderilecek JSON Schema tanımları */
+  /** Zod şemalarından (veya MCP'nin JSON Schema'sından) modele gönderilecek tanımlar */
   toOpenAI(filter?: (t: ToolDefinition) => boolean): OpenAIToolSpec[] {
     return this.list(filter).map((t) => {
+      if (t.jsonSchema) return { type: 'function', function: { name: t.name, description: t.description, parameters: t.jsonSchema } }
       const schema = z.toJSONSchema(t.schema, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>
       delete schema.$schema
       return { type: 'function', function: { name: t.name, description: t.description, parameters: schema } }
@@ -60,5 +102,14 @@ export class ToolRegistry {
 }
 
 export function createDefaultRegistry(): ToolRegistry {
-  return new ToolRegistry([...FILE_TOOLS, ...TERMINAL_TOOLS, ...GIT_TOOLS, updatePlan as ToolDefinition, ...BROWSER_TOOLS, ...DESKTOP_TOOLS])
+  return new ToolRegistry([
+    ...FILE_TOOLS,
+    ...TERMINAL_TOOLS,
+    ...GIT_TOOLS,
+    updatePlan as ToolDefinition,
+    spawnSubagent as ToolDefinition,
+    memorySave as ToolDefinition,
+    ...BROWSER_TOOLS,
+    ...DESKTOP_TOOLS
+  ])
 }

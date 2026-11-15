@@ -14,6 +14,8 @@ export type SettingsSection =
   | 'openrouter'
   | 'agent'
   | 'computer'
+  | 'mcp'
+  | 'memory'
   | 'permissions'
   | 'project'
   | 'terminal'

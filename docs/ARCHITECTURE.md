@@ -34,7 +34,7 @@
 │   │     └─ Tool Execution Engine ── Permission Engine ── Tool Registry [Aşama 3/4]│
 │   │            ├─ File tools · Terminal tools · Git tools                         │
 │   │            ├─ Computer Use Engine (Playwright, UI Automation)  [Aşama 6]      │
-│   │            └─ MCP client                                       [Aşama 7]      │
+│   │            └─ MCP client                                     [Aşama 7 ✅]      │
 │   ├─ Project Context Engine (ignore kuralları, retrieval, hafıza) [Aşama 3/7]     │
 │   ├─ Terminal Manager (node-pty)                                    [Aşama 1]     │
 │   ├─ Secrets (safeStorage)                                          [Aşama 1]     │

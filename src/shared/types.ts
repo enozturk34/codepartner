@@ -30,8 +30,53 @@ export interface Session {
   modelId: string | null
   /** null → proje/genel varsayılan */
   permissionMode: PermissionMode | null
+  /** Alt ajan oturumuysa ana oturum */
+  parentId: string | null
+  agentRole: SubagentRole | null
   createdAt: number
   updatedAt: number
+}
+
+export type SubagentRole = 'research' | 'code' | 'test' | 'review'
+
+export interface MemoryItem {
+  id: string
+  projectId: string
+  kind: 'fact' | 'instruction' | 'summary'
+  content: string
+  source: 'user' | 'agent'
+  sessionId: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+export interface McpServerConfig {
+  id: string
+  name: string
+  transport: 'stdio' | 'http'
+  command: string | null
+  args: string[]
+  url: string | null
+  enabled: boolean
+  /** Ortam değişkeni / başlık ADLARI (değerler şifreli saklanır, arayüze gönderilmez) */
+  secretKeys: string[]
+  createdAt: number
+}
+
+export interface McpToolInfo {
+  name: string
+  /** Modele sunulan tam ad: mcp__<sunucu>__<araç> */
+  qualifiedName: string
+  description: string
+}
+
+export interface McpServerStatus {
+  id: string
+  name: string
+  state: 'disabled' | 'connecting' | 'connected' | 'error'
+  error?: string
+  tools: McpToolInfo[]
+  serverVersion?: string
 }
 
 export interface PermissionRule {
@@ -95,6 +140,8 @@ export interface MessageMeta {
   attachments?: string[]
   /** user: ajan çalışırken araya giren mesaj */
   interjection?: boolean
+  /** system: bağlam sıkıştırma özeti — `upTo` dahil önceki mesajların yerini tutar */
+  summary?: { upTo: string; messageCount: number }
   /** assistant: metin protokolüyle (tool calling olmadan) çalışıldı */
   protocol?: 'native' | 'text'
 }
@@ -138,6 +185,11 @@ export interface ToolCallView {
   reason?: string
   /** Kararın verildiği andaki izin modu */
   mode?: PermissionMode
+  /** Alt ajanın yaptığı çağrıysa: onu başlatan spawn_subagent çağrısı ve rolü */
+  parentToolCallId?: string
+  agentRole?: SubagentRole
+  /** spawn_subagent çağrısının oluşturduğu alt oturum */
+  childSessionId?: string
   /** Araç çıktısındaki görseller (ekran görüntüleri) — 'attachments:get' ile alınır */
   attachments?: string[]
   /** Onaysız çalıştıysa nedeni (ör. "Otomatik modu", "kural (proje)"), kullanıcı onayladıysa "kullanıcı" */
@@ -203,6 +255,11 @@ export interface AgentSettings {
   commandTimeoutSec: number
   protocol: ToolProtocol
   temperature: number
+  /** Ana ajanın alt ajan başlatabilmesi */
+  subagents: boolean
+  subagentMaxSteps: number
+  /** Bağlam bütçesinin bu oranı aşılınca eski konuşma LLM ile özetlenir (0 = kapalı) */
+  autoCompactRatio: number
 }
 
 export interface PermissionSettings {

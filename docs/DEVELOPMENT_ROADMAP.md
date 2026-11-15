@@ -11,7 +11,7 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 | 4 | Permission Engine (Ask/Auto/Bypass), yedek/işlem günlüğü, geri alma, Git checkpoint | 7, 15 | ✅ (122 birim + 17 adımlı e2e) |
 | 5 | OpenRouter (katalog, fiyat, ücretsiz filtre, `openrouter/free`), özel sağlayıcı, safeStorage | 10, 11 | ✅ (sahte OpenRouter sunucusuyla e2e; katalog gerçek API'den de doğrulandı) |
 | 6 | Playwright tarayıcı araçları, Windows UI Automation, ekran görüntüsü + vision | 13 | ✅ (gerçek Edge + gerçek WinForms test uygulaması; 152 birim + 20 adımlı e2e) |
-| 7 | Multi-agent, proje hafızası, context compression, MCP | — | ⬜ |
+| 7 | Multi-agent, proje hafızası, context compression, MCP | (U11) | ✅ (sahte model + gerçek stdio MCP sunucusu; 166 birim + 23 adımlı e2e) |
 | 8 | Birim/entegrasyon/E2E testleri, NSIS installer, README | tümü | ⬜ |
 
 ## Kabul testi eşlemesi
@@ -65,6 +65,15 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - **Vision:** Ekran görüntüleri ek olarak saklanır; model görsel destekliyorsa son 2 görüntü araç sonuçlarından sonra kullanıcı mesajı olarak iletilir.
 - **Arayüz:** Ayarlar → Computer Use (açık onay diyaloğu), üst çubukta durum ve çalışırken yanıp sönen "Durdur" düğmesi, genel acil durdurma kısayolu **Ctrl+Alt+Q**, araç kartlarında hedef uygulama ve ekran görüntüsü önizlemesi.
 
+## Aşama 7'de yapılanlar
+- **Alt ajanlar:** Ana ajan `spawn_subagent` ile araştırma, kod, test ve inceleme alt ajanlarına görev verir. Her rolün kendi araç seti vardır (araştırma/inceleme salt okunur, test komut çalıştırır ama dosya yazmaz, kod ajanı dosya yazar). Alt ajan ayrı bir alt oturumda (`sessions.parent_id`, `agent_role`) çalışır ve ana ajana kısa bir rapor döner. Salt okunur roller paralel çalışabilir; kod ajanları sırayla çalışır.
+- **Çakışma kontrolü:** `FileLockManager` yazma/silme araçlarından önce dosya kilidi alır; başka bir ajanın düzenlediği dosyaya yazma "Çakışma" hatasıyla reddedilir. Kilitler görev bitince bırakılır.
+- **İzinler:** Alt ajanların her araç çağrısı ana ajanla aynı izin motorundan ve aynı onay akışından geçer; rolüne ait olmayan araç reddedilir.
+- **Proje hafızası:** `project_memory` tablosu (bilgi / talimat / özet). Ajan `memory_save` ile kalıcı bilgi kaydeder; kullanıcı Ayarlar → Hafıza'dan ekler, düzenler, siler. Hafıza sistem istemine eklenir. Oturum (konuşma) ile proje (kalıcı bilgi) ayrıdır; sıkıştırma özetleri oturuma aittir.
+- **Bağlam sıkıştırma:** Konuşma bağlam bütçesinin ayarlanan oranını (varsayılan %70) aşınca eski turlar LLM ile özetlenir (`meta.summary`), son 2 tur korunur. Üst çubuktaki "Sıkıştır" düğmesiyle elle de yapılabilir. Özet sohbette ayraç olarak görünür.
+- **Akıllı bağlam:** Kullanıcı mesajındaki anahtar kelimelerle dosya adları ve içerikleri puanlanır; en ilgili dosyalar istemde önerilir (süre ve dosya sınırlı).
+- **MCP:** stdio ve Streamable HTTP sunucuları (`@modelcontextprotocol/sdk`). Ayarlar → MCP'de sunucu ekleme, durum, araç listesi, yeniden bağlanma. Araçlar `mcp__<sunucu>__<araç>` adıyla Agent Runtime'a kaydedilir, girdileri sunucunun JSON şemasıyla (ajv) doğrulanır. Ortam değişkeni/başlık sırları DPAPI ile şifreli saklanır, modele gönderilmez.
+
 ## Bilinen sınırlamalar / sonraki adımlar
 - **Gerçek modelle doğrulanmadı:** Ajan döngüsü senaryolu sahte modelle test edildi. Gemma 4'ün araçları ne kadar iyi kullandığı Ollama/LM Studio kurulunca denenmeli.
 - **Ollama bağlam uzunluğu:** OpenAI uyumlu uç nokta `num_ctx` kabul etmez; Ollama'nın varsayılan bağlamı küçükse uzun araç tanımları kırpılabilir. Aşama 2 devamında Ollama yerel `/api/chat` istemcisi + `num_ctx` ayarı eklenecek.
@@ -74,6 +83,9 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - Paketlenmiş uygulamada playwright-core'un asar içinden çalıştığı Aşama 8'de doğrulanacak.
 - `.gitignore` yalnızca proje kökündeki dosyadan okunur (alt klasör `.gitignore` dosyaları henüz yok).
 - `list_processes` yalnızca CodePartner'ın yönettiği terminalleri listeler (işletim sistemi süreç listesi değil).
+- Akıllı bağlam anahtar kelime puanlamasıdır; gömme (embedding) tabanlı anlamsal arama yok.
+- MCP: yalnızca araçlar desteklenir (resources/prompts/sampling yok). MCP sunucusu kullanıcının bilgisayarında süreç olarak çalışır; eklediğiniz sunucuya güvenmeniz gerekir — CodePartner yalnızca araç çağrılarını izin motorundan geçirir.
+- Dosya kilitleri yalnızca CodePartner'ın dosya araçlarını kapsar; terminal komutlarıyla yapılan değişiklikleri kilitleyemez.
 
 ## Ertelenenler
 - **Composer'da dosya/görsel ekleme**: vision desteğiyle birlikte (Aşama 6). Çalışmayan buton eklenmedi.
