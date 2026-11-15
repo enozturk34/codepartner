@@ -1,15 +1,17 @@
 import { create } from 'zustand'
 import type { AppInfo, AppSettings, ModelRef, PermissionMode, Project, ProjectSettings, Session } from '@shared/types'
 import type { DeepPartial } from '@shared/ipc'
-import { call, errorMessage } from '../lib/api'
+import { ApiError, call, errorMessage } from '../lib/api'
 import { MODE_LABEL } from '../lib/permissions'
 import { toast } from './toast'
+import { isCloudProvider, useModels } from './models'
 
 export type SettingsSection =
   | 'general'
   | 'appearance'
   | 'providers'
   | 'models'
+  | 'openrouter'
   | 'agent'
   | 'permissions'
   | 'project'
@@ -59,7 +61,11 @@ interface AppState {
   selectSession(id: string | null): void
   renameSession(id: string, title: string): Promise<void>
   deleteSession(id: string): Promise<void>
-  setSessionModel(ref: ModelRef): Promise<void>
+  setSessionModel(ref: ModelRef, cloudAck?: boolean): Promise<void>
+  /** Model seçimi: bulut geçişinde önce onay diyaloğu gösterir */
+  requestModel(ref: ModelRef): void
+  resolveCloudModel(confirm: boolean): void
+  pendingCloudModel: ModelRef | null
   setSessionMode(mode: PermissionMode | null, acknowledged?: boolean): Promise<void>
   setDefaultMode(mode: PermissionMode, acknowledged?: boolean): Promise<void>
   updateProjectSettings(patch: Partial<ProjectSettings>, acknowledged?: boolean): Promise<void>
@@ -81,6 +87,7 @@ export const useApp = create<AppState>((set, get) => ({
   view: 'chat',
   settingsSection: 'general',
   terminalOpen: false,
+  pendingCloudModel: null,
 
   async init() {
     try {
@@ -224,16 +231,40 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
-  async setSessionModel(ref) {
+  async setSessionModel(ref, cloudAck) {
+    const id = get().activeSessionId
+    if (id) {
+      try {
+        get().patchSession(await call('sessions:setModel', { id, model: ref, cloudAck }))
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'CLOUD_ACK_REQUIRED') {
+          set({ pendingCloudModel: ref })
+          return
+        }
+        toast.error(errorMessage(err))
+        return
+      }
+    }
     // Son seçilen model yeni oturumlar için varsayılan olur.
     await get().updateSettings({ defaultModel: ref })
-    const id = get().activeSessionId
-    if (!id) return
-    try {
-      get().patchSession(await call('sessions:setModel', { id, model: ref }))
-    } catch (err) {
-      toast.error(errorMessage(err))
+  },
+
+  requestModel(ref) {
+    const statuses = useModels.getState().statuses
+    const session = selectActiveSession(get())
+    const currentProvider = session?.providerId ?? get().settings?.defaultModel?.providerId ?? null
+    // Yerel → bulut (veya başka bir bulut sağlayıcısı) geçişinde önce gizlilik onayı
+    if (isCloudProvider(statuses, ref.providerId) && currentProvider !== ref.providerId) {
+      set({ pendingCloudModel: ref })
+      return
     }
+    void get().setSessionModel(ref)
+  },
+
+  resolveCloudModel(confirm) {
+    const ref = get().pendingCloudModel
+    set({ pendingCloudModel: null })
+    if (confirm && ref) void get().setSessionModel(ref, true)
   },
 
   async setSessionMode(mode, acknowledged) {

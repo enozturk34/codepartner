@@ -95,5 +95,17 @@ export const MIGRATIONS: readonly string[] = [
     created_at INTEGER NOT NULL
   );
   CREATE INDEX idx_checkpoints_project ON checkpoints(project_id, created_at DESC);
+  `,
+  /* 4 — Aşama 5: kullanıcı tanımlı OpenAI uyumlu sağlayıcılar (anahtarlar secrets tablosunda) */ `
+  CREATE TABLE model_providers (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('custom')),
+    name TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    locality TEXT NOT NULL CHECK (locality IN ('local','cloud')),
+    enabled INTEGER NOT NULL DEFAULT 1,
+    config TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
   `
 ]

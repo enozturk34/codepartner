@@ -15,7 +15,7 @@ export type ProviderChatEvent =
   | { type: 'text'; delta: string }
   | { type: 'reasoning'; delta: string }
   | { type: 'tool_call'; id: string; name: string; args: string }
-  | { type: 'usage'; promptTokens: number; completionTokens: number }
+  | { type: 'usage'; promptTokens: number; completionTokens: number; costUsd?: number }
   | { type: 'done'; finishReason: string }
 
 export interface StreamChatOptions {
@@ -30,6 +30,17 @@ export interface StreamChatOptions {
   temperature?: number
   /** İlk bayt için en fazla bekleme süresi (model yükleme dahil) */
   connectTimeoutMs?: number
+  /** false → streaming desteklemeyen sağlayıcılar için tek parça yanıt (varsayılan true) */
+  stream?: boolean
+  /** Sağlayıcıya özgü ek gövde alanları (ör. OpenRouter `usage: {include: true}`) */
+  extraBody?: Record<string, unknown>
+}
+
+/** Sağlayıcı hata gövdesinde olası anahtar sızıntısını önlemek için kısaltır ve maskeler */
+function safeBody(text: string, apiKey?: string): string {
+  let t = text.slice(0, 500)
+  if (apiKey) t = t.split(apiKey).join('***')
+  return t
 }
 
 export class ProviderHttpError extends Error {
@@ -64,8 +75,32 @@ interface ChunkChoice {
 }
 interface Chunk {
   choices?: ChunkChoice[]
-  usage?: { prompt_tokens?: number; completion_tokens?: number } | null
+  usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number } | null
   error?: { message?: string } | string
+}
+
+interface FullResponse {
+  choices?: Array<{
+    message?: {
+      content?: string | null
+      reasoning?: string | null
+      reasoning_content?: string | null
+      tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>
+    }
+    finish_reason?: string | null
+  }>
+  usage?: Chunk['usage']
+  error?: Chunk['error']
+}
+
+function usageEvent(u: Chunk['usage']): ProviderChatEvent | null {
+  if (!u || !(u.prompt_tokens || u.completion_tokens)) return null
+  return {
+    type: 'usage',
+    promptTokens: u.prompt_tokens ?? 0,
+    completionTokens: u.completion_tokens ?? 0,
+    ...(typeof u.cost === 'number' && Number.isFinite(u.cost) ? { costUsd: u.cost } : {})
+  }
 }
 
 /** SSE gövdesini satır satır ayrıştırıp `data:` yüklerini döndürür. */
@@ -96,24 +131,45 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...opts.headers }
   if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`
 
+  const streaming = opts.stream !== false
+  if (!streaming) headers.Accept = 'application/json'
   const connectTimeout = AbortSignal.timeout(opts.connectTimeoutMs ?? 120_000)
   const connectSignal = AbortSignal.any([opts.signal, connectTimeout])
   const res = await fetch(`${opts.baseUrl}/chat/completions`, {
     method: 'POST',
     headers,
-    signal: connectSignal,
+    // Akışsız istekte bağlantı zaman aşımı tüm yanıtı kapsar
+    signal: streaming ? connectSignal : AbortSignal.any([opts.signal, AbortSignal.timeout(opts.connectTimeoutMs ?? 600_000)]),
     body: JSON.stringify({
+      ...opts.extraBody,
       model: opts.model,
       messages: opts.messages,
-      stream: true,
-      stream_options: { include_usage: true },
+      stream: streaming,
+      ...(streaming ? { stream_options: { include_usage: true } } : {}),
       ...(opts.tools?.length ? { tools: opts.tools, tool_choice: 'auto' } : {}),
       ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {})
     })
   })
   if (!res.ok || !res.body) {
     const text = await res.text().catch(() => '')
-    throw new ProviderHttpError(res.status, `Sağlayıcı hatası (HTTP ${res.status}): ${text.slice(0, 500)}`)
+    const hint = res.status === 401 ? ' — API anahtarı geçersiz veya eksik.' : res.status === 402 ? ' — Hesap bakiyesi yetersiz.' : res.status === 429 ? ' — Hız sınırı aşıldı, biraz sonra tekrar deneyin.' : ''
+    throw new ProviderHttpError(res.status, `Sağlayıcı hatası (HTTP ${res.status})${hint}: ${safeBody(text, opts.apiKey)}`)
+  }
+
+  if (!streaming) {
+    const full = (await res.json()) as FullResponse
+    if (full.error) throw new Error(typeof full.error === 'string' ? full.error : (full.error.message ?? 'Bilinmeyen sağlayıcı hatası'))
+    const choice = full.choices?.[0]
+    const reasoning = choice?.message?.reasoning ?? choice?.message?.reasoning_content
+    if (reasoning) yield { type: 'reasoning', delta: reasoning }
+    if (choice?.message?.content) yield { type: 'text', delta: choice.message.content }
+    for (const [i, tc] of (choice?.message?.tool_calls ?? []).entries()) {
+      if (tc.function?.name) yield { type: 'tool_call', id: tc.id || `call_${i}_${Date.now().toString(36)}`, name: tc.function.name, args: tc.function.arguments || '{}' }
+    }
+    const u = usageEvent(full.usage)
+    if (u) yield u
+    yield { type: 'done', finishReason: choice?.finish_reason ?? 'stop' }
+    return
   }
 
   let finishReason = 'stop'
@@ -145,13 +201,8 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
       calls.set(idx, cur)
     }
     if (choice?.finish_reason) finishReason = choice.finish_reason
-    if (chunk.usage && (chunk.usage.prompt_tokens || chunk.usage.completion_tokens)) {
-      yield {
-        type: 'usage',
-        promptTokens: chunk.usage.prompt_tokens ?? 0,
-        completionTokens: chunk.usage.completion_tokens ?? 0
-      }
-    }
+    const u = usageEvent(chunk.usage)
+    if (u) yield u
   }
   if (!opts.signal.aborted) {
     for (const [idx, c] of [...calls.entries()].sort((a, b) => a[0] - b[0])) {

@@ -42,8 +42,10 @@ async function launch(): Promise<{ app: ElectronApplication; page: Page }> {
   return { app, page }
 }
 
+const OR_KEY = `sk-or-v1-e2e-${Math.random().toString(16).slice(2)}SECRET`
 const mock = await startMockServer({
   delayMs: 30,
+  openRouterKey: OR_KEY,
   script: [
     { text: 'Merhaba, ben Gemma (sahte sunucu).' },
     { text: 'Önce README dosyasını okuyorum.', toolCalls: [{ name: 'read_file', args: { path: 'README.md' } }] },
@@ -53,7 +55,8 @@ const mock = await startMockServer({
     { text: 'Görev tamamlandı: notlar/hello.txt oluşturuldu ve düzenlendi.' },
     { toolCalls: [{ name: 'create_file', args: { path: 'bypass/oto.txt', content: 'onaysız\n' } }] },
     { toolCalls: [{ name: 'run_command', args: { command: 'Remove-Item -Recurse -Force C:\\Windows\\Temp\\cp-e2e-yok' } }] },
-    { text: 'Bypass görevi bitti.' }
+    { text: 'Bypass görevi bitti.' },
+    { text: 'OpenRouter üzerinden yanıt geldi.' }
   ]
 })
 // Proje bir Git deposu olsun: ajan ilk değişiklikten önce otomatik checkpoint almalı
@@ -258,6 +261,41 @@ try {
     await page.getByRole('button', { name: 'Sohbete dön' }).click()
   })
 
+  await step('OpenRouter: anahtar şifreli kaydedilir, katalogdan model seçilir, gizlilik onayıyla buluta geçilir — kabul testleri 10, 11', async () => {
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'OpenRouter', exact: true }).click()
+    await page.getByTestId('openrouter-url').fill(`${mock.url}/api/v1`)
+    await page.getByTestId('openrouter-url-save').click()
+    await page.waitForTimeout(500)
+    await page.getByTestId('openrouter-key').fill(OR_KEY)
+    await page.getByRole('button', { name: 'Kaydet ve doğrula' }).click()
+    await page.getByText('Anahtar kayıtlı (şifreli)').waitFor({ timeout: 10000 })
+    await page.getByTestId('key-info').waitFor()
+    // Anahtar alanı temizlenir; değer arayüzde tekrar görünmez
+    assert.equal(await page.getByTestId('openrouter-key').inputValue(), '')
+    assert.equal((await page.content()).includes(OR_KEY), false, 'anahtar DOM içinde bulunmamalı')
+    await page.getByRole('button', { name: 'Kataloğu aç' }).click()
+    await page.getByTestId('model-search').fill('gemma 4 31b')
+    await page.getByTestId('catalog-row').first().waitFor()
+    await page.screenshot({ path: path.join(shots, '11-catalog.png') })
+    await page.getByTestId('catalog-row').filter({ hasText: 'google/gemma-4-31b-it' }).filter({ hasNotText: 'free' }).click()
+    await page.getByText('Bulut modeline geçilsin mi?').waitFor()
+    await page.screenshot({ path: path.join(shots, '12-cloud-consent.png') })
+    await page.getByTestId('cloud-consent-confirm').click()
+    await page.getByTitle(/Aktif model bulutta \(OpenRouter\)/).waitFor()
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
+    const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
+    await box.fill('bulut modeliyle merhaba')
+    await box.press('Enter')
+    await page.getByText('OpenRouter üzerinden yanıt geldi.').waitFor({ timeout: 15000 })
+    const req = mock.requests.filter((r) => r.url === '/api/v1/chat/completions').at(-1)!
+    assert.equal(req.auth, `Bearer ${OR_KEY}`)
+    assert.equal((req.body as { model: string }).model, 'google/gemma-4-31b-it')
+    assert.equal(JSON.stringify(req.body).includes(OR_KEY), false, 'anahtar istek gövdesinde olmamalı')
+    await page.getByTestId('session-cost').waitFor()
+    await page.screenshot({ path: path.join(shots, '13-cloud-chat.png') })
+  })
+
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
     const rows = page.locator('.xterm-rows')
@@ -302,6 +340,21 @@ try {
 
   await second.app.close()
   app = null
+
+  await step('Veritabanında API anahtarı düz metin olarak bulunmaz (DPAPI şifreli) — kabul testi 11', async () => {
+    const fs = await import('node:fs')
+    const { DatabaseSync } = await import('node:sqlite')
+    const d = new DatabaseSync(path.join(userData, 'codepartner.db'), { readOnly: true })
+    const row = d.prepare("SELECT cipher FROM secrets WHERE name = 'provider:openrouter'").get() as { cipher: string } | undefined
+    d.close()
+    assert.ok(row, 'şifreli anahtar kaydı bulunamadı')
+    assert.equal(row.cipher.includes(OR_KEY), false)
+    assert.equal(Buffer.from(row.cipher, 'base64').includes(Buffer.from('SECRET')), false)
+    for (const f of fs.readdirSync(userData)) {
+      const full = path.join(userData, f)
+      if (fs.statSync(full).isFile()) assert.equal(fs.readFileSync(full).includes(Buffer.from(OR_KEY)), false, `${f} içinde düz metin anahtar var`)
+    }
+  })
 } catch {
   if (page!) await page.screenshot({ path: path.join(shots, 'failure.png') }).catch(() => {})
 } finally {

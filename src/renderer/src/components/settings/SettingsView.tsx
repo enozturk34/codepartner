@@ -28,6 +28,7 @@ import { Badge, Input, Switch } from '../ui/primitives'
 import { CapabilityIcons } from '../chat/ModelPicker'
 import { Card, Row, Segmented, Title } from './parts'
 import { PermissionsSection, ProjectSection } from './PermissionsSections'
+import { CustomProvidersPanel, OpenRouterSection } from './CloudSections'
 
 interface NavItem {
   id: SettingsSection | string
@@ -41,7 +42,7 @@ const NAV: NavItem[] = [
   { id: 'appearance', label: 'Görünüm', icon: <Palette /> },
   { id: 'providers', label: 'LLM sağlayıcıları', icon: <Server /> },
   { id: 'models', label: 'Yerel modeller', icon: <Cpu /> },
-  { id: 'openrouter', label: 'OpenRouter', icon: <Cloud />, phase: 5 },
+  { id: 'openrouter', label: 'OpenRouter', icon: <Cloud /> },
   { id: 'agent', label: 'Agent ayarları', icon: <Bot /> },
   { id: 'permissions', label: 'İzinler', icon: <Shield /> },
   { id: 'computer', label: 'Computer Use', icon: <Monitor />, phase: 6 },
@@ -84,6 +85,7 @@ export function SettingsView() {
           {settingsSection === 'appearance' && <AppearanceSection />}
           {settingsSection === 'providers' && <ProvidersSection />}
           {settingsSection === 'models' && <ModelsSection />}
+          {settingsSection === 'openrouter' && <OpenRouterSection />}
           {settingsSection === 'agent' && <AgentSection />}
           {settingsSection === 'permissions' && <PermissionsSection />}
           {settingsSection === 'project' && <ProjectSection />}
@@ -160,9 +162,7 @@ function ProvidersSection() {
       <div className="flex flex-col gap-4">
         <ProviderCard id="ollama" title="Ollama" hint="Varsayılan: http://localhost:11434" status={statuses.find((s) => s.providerId === 'ollama')} />
         <ProviderCard id="lmstudio" title="LM Studio" hint="Varsayılan: http://localhost:1234/v1" status={statuses.find((s) => s.providerId === 'lmstudio')} />
-        <div className="rounded-lg border border-dashed border-border px-4 py-3 text-[12px] text-subtle">
-          OpenRouter ve özel OpenAI uyumlu sağlayıcılar (şifreli API anahtarı ile) Aşama 5'te eklenecek.
-        </div>
+        <CustomProvidersPanel />
       </div>
     </>
   )
@@ -185,7 +185,7 @@ function ProviderCard({ id, title, hint, status }: { id: LocalProviderId; title:
     try {
       setResult(await call('providers:test', { providerId: id, baseUrl: url.trim() }))
     } catch (err) {
-      setResult({ providerId: id, name: title, locality: 'local', enabled: true, baseUrl: url, connected: false, error: errorMessage(err), models: [], checkedAt: Date.now() })
+      setResult({ providerId: id, kind: id, name: title, locality: 'local', enabled: true, baseUrl: url, connected: false, error: errorMessage(err), models: [], checkedAt: Date.now() })
     } finally {
       setTesting(false)
     }
@@ -254,7 +254,7 @@ function ModelsSection() {
           <RefreshCw className={cn(loading && 'animate-spin')} /> Yenile
         </Button>
       </div>
-      {statuses.map((s) => (
+      {statuses.filter((s) => s.kind === 'ollama' || s.kind === 'lmstudio').map((s) => (
         <div key={s.providerId} className="mb-5">
           <h3 className="mb-2 flex items-center gap-2 text-[13px] font-semibold">
             {s.name}

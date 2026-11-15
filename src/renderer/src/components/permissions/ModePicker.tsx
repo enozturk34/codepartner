@@ -92,7 +92,7 @@ export function ModePicker() {
           <button
             data-testid="mode-picker"
             className={cn(
-              'flex h-7 items-center gap-1.5 rounded-md border px-2 text-[12px] font-medium',
+              'flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-[12px] font-medium',
               mode === 'bypass' ? 'border-danger/40 bg-danger/10 text-danger' : mode === 'auto' ? 'border-warning/40 bg-warning/10 text-warning' : 'border-accent/30 bg-accent/10 text-accent'
             )}
             title={`İzin modu (${source}): ${MODE_DESC[mode]}`}

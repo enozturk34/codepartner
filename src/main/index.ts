@@ -7,6 +7,7 @@ import { SecretStore } from './security/secrets'
 import { PtyManager } from './terminal/pty-manager'
 import { AgentRuntime } from './agent/runtime'
 import { ModelCatalog } from './providers/catalog'
+import { ProviderRegistry } from './providers/registry'
 import { createDefaultRegistry } from './tools/registry'
 import { PermissionEngine } from './permissions/permission-engine'
 import { BackupStore } from './changes/revert'
@@ -49,7 +50,7 @@ if (!app.requestSingleInstanceLock()) {
     db = opened.db
     const repos = createRepos(db)
     const settings = new SettingsService(repos.kv)
-    // Aşama 5'te sağlayıcı anahtarları için kullanılacak; şimdiden şifreleme durumu raporlanır.
+    // Sağlayıcı API anahtarları: Windows DPAPI (safeStorage) ile şifrelenir
     const secrets = new SecretStore(db, safeStorage)
     ptys = new PtyManager({
       onData: (id, data) => emit('terminal:data', { id, data }),
@@ -59,7 +60,8 @@ if (!app.requestSingleInstanceLock()) {
         if (info.owner === 'agent') emit('terminal:created', info)
       }
     })
-    const catalog = new ModelCatalog(settings)
+    const providers = new ProviderRegistry(settings, secrets, repos.customProviders)
+    const catalog = new ModelCatalog(settings, providers, repos.customProviders, repos.kv)
     const registry = createDefaultRegistry()
     agent = new AgentRuntime({
       repos,
@@ -69,6 +71,7 @@ if (!app.requestSingleInstanceLock()) {
       permissions: new PermissionEngine(),
       ptys,
       backups: new BackupStore(path.join(app.getPath('userData'), 'backups')),
+      providers,
       emit: (ev) => emit('chat:event', ev)
     })
 
@@ -81,6 +84,8 @@ if (!app.requestSingleInstanceLock()) {
       agent,
       catalog,
       registry,
+      providers,
+      secrets,
       getWindow: getMainWindow,
       appInfo: () => ({
         version: app.getVersion(),

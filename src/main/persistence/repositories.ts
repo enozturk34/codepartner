@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { diffLines } from 'diff'
 import type {
   Checkpoint,
+  CustomModelSpec,
+  CustomProvider,
   FileChange,
   FileChangeDetail,
   Message,
@@ -479,6 +481,61 @@ export class CheckpointRepo {
   }
 }
 
+// ---------- Özel sağlayıcılar ----------
+export type CustomProviderRecord = Omit<CustomProvider, 'hasKey'>
+
+export class CustomProviderRepo {
+  constructor(private readonly db: Db) {}
+
+  private map(r: Row): CustomProviderRecord {
+    let models: CustomModelSpec[] = []
+    try {
+      models = (JSON.parse(r.config as string) as { models?: CustomModelSpec[] }).models ?? []
+    } catch {
+      models = []
+    }
+    return {
+      id: r.id as string,
+      name: r.name as string,
+      baseUrl: r.base_url as string,
+      locality: r.locality as 'local' | 'cloud',
+      enabled: r.enabled === 1,
+      models,
+      createdAt: r.created_at as number
+    }
+  }
+
+  list(): CustomProviderRecord[] {
+    return (this.db.prepare('SELECT * FROM model_providers ORDER BY created_at').all() as Row[]).map((r) => this.map(r))
+  }
+
+  get(id: string): CustomProviderRecord {
+    const r = this.db.prepare('SELECT * FROM model_providers WHERE id = ?').get(id) as Row | undefined
+    if (!r) throw new NotFoundError('Sağlayıcı bulunamadı')
+    return this.map(r)
+  }
+
+  save(p: Omit<CustomProviderRecord, 'createdAt' | 'id'> & { id?: string }): CustomProviderRecord {
+    const id = p.id ?? `custom:${randomUUID()}`
+    const config = JSON.stringify({ models: p.models })
+    const exists = this.db.prepare('SELECT 1 FROM model_providers WHERE id = ?').get(id)
+    if (exists) {
+      this.db
+        .prepare('UPDATE model_providers SET name = ?, base_url = ?, locality = ?, enabled = ?, config = ? WHERE id = ?')
+        .run(p.name, p.baseUrl, p.locality, p.enabled ? 1 : 0, config, id)
+    } else {
+      this.db
+        .prepare("INSERT INTO model_providers (id, kind, name, base_url, locality, enabled, config, created_at) VALUES (?, 'custom', ?, ?, ?, ?, ?, ?)")
+        .run(id, p.name, p.baseUrl, p.locality, p.enabled ? 1 : 0, config, Date.now())
+    }
+    return this.get(id)
+  }
+
+  remove(id: string): void {
+    this.db.prepare('DELETE FROM model_providers WHERE id = ?').run(id)
+  }
+}
+
 export function permissionHistory(db: Db, limit: number): PermissionHistoryItem[] {
   return (
     db
@@ -510,6 +567,7 @@ export interface Repos {
   fileChanges: FileChangeRepo
   rules: PermissionRuleRepo
   checkpoints: CheckpointRepo
+  customProviders: CustomProviderRepo
   history(limit: number): PermissionHistoryItem[]
 }
 
@@ -523,6 +581,7 @@ export function createRepos(db: Db): Repos {
     fileChanges: new FileChangeRepo(db),
     rules: new PermissionRuleRepo(db),
     checkpoints: new CheckpointRepo(db),
+    customProviders: new CustomProviderRepo(db),
     history: (limit) => permissionHistory(db, limit)
   }
 }

@@ -54,7 +54,7 @@ export function Badge({
   return (
     <span
       title={title}
-      className={cn('inline-flex items-center gap-1 rounded border px-1.5 py-px text-[11px] font-medium leading-4', tones[tone], className)}
+      className={cn('inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-1.5 py-px text-[11px] font-medium leading-4', tones[tone], className)}
     >
       {children}
     </span>
@@ -68,7 +68,8 @@ export function Dialog({
   title,
   description,
   children,
-  footer
+  footer,
+  wide
 }: {
   open: boolean
   onOpenChange(v: boolean): void
@@ -76,12 +77,19 @@ export function Dialog({
   description?: string
   children?: ReactNode
   footer?: ReactNode
+  /** İçerik genişliğini belirler (ör. katalog tablosu) */
+  wide?: boolean
 }) {
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>
         <RDialog.Overlay className="fixed inset-0 z-40 bg-black/55" />
-        <RDialog.Content className="fixed left-1/2 top-1/2 z-50 w-[440px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-panel p-5 shadow-2xl">
+        <RDialog.Content
+          className={cn(
+            'fixed left-1/2 top-1/2 z-50 max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-panel p-5 shadow-2xl',
+            wide ? 'w-auto' : 'w-[440px]'
+          )}
+        >
           <div className="mb-3 flex items-start justify-between gap-4">
             <div>
               <RDialog.Title className="text-[15px] font-semibold">{title}</RDialog.Title>

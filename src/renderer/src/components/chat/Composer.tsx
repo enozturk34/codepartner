@@ -13,7 +13,6 @@ export function Composer(props: {
   model: ModelRef | null
   toolsEnabled: boolean
   mode: PermissionMode
-  onModel(r: ModelRef): void
   onSend(text: string): Promise<boolean>
   onStop(): void
   onPause(): void
@@ -70,7 +69,7 @@ export function Composer(props: {
           className="block max-h-[260px] w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-fg placeholder:text-subtle focus:outline-none"
         />
         <div className="flex items-center gap-2 px-2.5 pb-2.5">
-          <ModelPicker compact current={props.model} onSelect={props.onModel} />
+          <ModelPicker compact current={props.model} />
           {props.toolsEnabled ? (
             <span className="flex items-center gap-1 text-[11px] text-subtle" title={`${MODE_DESC[props.mode]} Modu üst çubuktan değiştirebilirsiniz.`}>
               <ShieldCheck className="size-3" /> Araçlar açık · {MODE_LABEL[props.mode]}

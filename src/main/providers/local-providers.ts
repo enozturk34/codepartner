@@ -148,6 +148,7 @@ export async function probeProvider(
   const p = LOCAL_PROVIDERS[id]
   const base: ProviderStatus = {
     providerId: id,
+    kind: id,
     name: p.name,
     locality: 'local',
     enabled,

@@ -17,6 +17,12 @@ import type { ModelCatalog } from '../providers/catalog'
 import type { ToolRegistry } from '../tools/registry'
 import { probeProvider } from '../providers/local-providers'
 import { resolveWithinRoot, validateProjectRoot } from '../security/paths'
+import type { CustomProviderRecord } from '../persistence/repositories'
+import type { ProviderRegistry } from '../providers/registry'
+import { secretNameFor } from '../providers/registry'
+import type { SecretStore } from '../security/secrets'
+import { testOpenRouterKey } from '../providers/openrouter'
+import type { CustomProvider, ModelRef, ProviderStatus } from '@shared/types'
 
 export interface MainContext {
   repos: Repos
@@ -25,6 +31,8 @@ export interface MainContext {
   agent: AgentRuntime
   catalog: ModelCatalog
   registry: ToolRegistry
+  providers: ProviderRegistry
+  secrets: SecretStore
   getWindow: () => BrowserWindow | null
   appInfo: () => AppInfo
 }
@@ -32,7 +40,13 @@ export interface MainContext {
 const MAX_EDITOR_BYTES = 5 * 1024 * 1024
 
 export function registerIpc(router: IpcRouter, ctx: MainContext): void {
-  const { repos, settings, ptys, agent, catalog, registry } = ctx
+  const { repos, settings, ptys, agent, catalog, registry, providers, secrets } = ctx
+
+  const withKeyFlag = (c: CustomProviderRecord): CustomProvider => ({ ...c, hasKey: providers.hasKey(c.id) })
+  const rememberModel = (ref: ModelRef): void => {
+    const rest = settings.get().recentModels.filter((r) => !(r.providerId === ref.providerId && r.modelId === ref.modelId))
+    settings.update({ recentModels: [ref, ...rest].slice(0, 12) })
+  }
 
   // ---------- Uygulama ----------
   router.handle('app:info', S['app:info'], () => ctx.appInfo())
@@ -73,9 +87,17 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     return repos.sessions.create(projectId, DEFAULT_TITLE, m?.providerId ?? null, m?.modelId ?? null)
   })
   router.handle('sessions:rename', S['sessions:rename'], ({ id, title }) => repos.sessions.rename(id, title))
-  router.handle('sessions:setModel', S['sessions:setModel'], ({ id, model }) =>
-    repos.sessions.setModel(id, model.providerId, model.modelId)
-  )
+  router.handle('sessions:setModel', S['sessions:setModel'], ({ id, model, cloudAck }) => {
+    const current = repos.sessions.get(id)
+    // Yerel modelden buluta (veya başka bir bulut sağlayıcısına) geçiş açık kullanıcı onayı gerektirir.
+    if (providers.isCloud(model.providerId) && current.providerId !== model.providerId && !cloudAck) {
+      throw Object.assign(new Error('Bulut modeline geçiş için veri gizliliği onayı gerekir.'), { code: 'CLOUD_ACK_REQUIRED' })
+    }
+    if (agent.isBusy(id)) throw new Error('Ajan çalışırken model değiştirilemez; önce durdurun veya görev bitsin.')
+    const s = repos.sessions.setModel(id, model.providerId, model.modelId)
+    rememberModel(model)
+    return s
+  })
   router.handle('sessions:delete', S['sessions:delete'], ({ id }) => {
     if (agent.isBusy(id)) throw new Error('Ajan çalışırken oturum silinemez; önce durdurun.')
     repos.sessions.remove(id)
@@ -84,9 +106,64 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
 
   // ---------- Sağlayıcılar ----------
   router.handle('providers:status', S['providers:status'], ({ refresh }) => catalog.status(!!refresh))
-  router.handle('providers:test', S['providers:test'], ({ providerId, baseUrl }) =>
-    probeProvider(providerId, baseUrl.replace(/\/+$/, ''), true)
-  )
+  router.handle('providers:test', S['providers:test'], async ({ providerId, baseUrl }): Promise<ProviderStatus> => {
+    if (providerId === 'ollama' || providerId === 'lmstudio') {
+      return probeProvider(providerId, (baseUrl ?? settings.get().providers[providerId].baseUrl).replace(/\/+$/, ''), true)
+    }
+    catalog.invalidate()
+    const all = await catalog.status(true)
+    const st = all.find((s) => s.providerId === providerId)
+    if (!st) throw new Error('Sağlayıcı bulunamadı')
+    if (providerId === 'openrouter' && st.hasKey) {
+      // Anahtarın kendisini de doğrula (GET /key)
+      try {
+        await testOpenRouterKey(settings.get().providers.openrouter.baseUrl, providers.resolve('openrouter').apiKey()!)
+      } catch (err) {
+        return { ...st, connected: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+    return st
+  })
+  router.handle('providers:catalog', S['providers:catalog'], ({ refresh }) => catalog.openRouterCatalog(!!refresh))
+  router.handle('providers:setKey', S['providers:setKey'], async ({ providerId, key }) => {
+    if (!secrets.available) throw Object.assign(new Error('İşletim sistemi şifrelemesi kullanılamıyor; anahtar kaydedilmedi.'), { code: 'ENCRYPTION_UNAVAILABLE' })
+    let keyInfo: Awaited<ReturnType<typeof testOpenRouterKey>> | undefined
+    let warning: string | undefined
+    if (providerId === 'openrouter') {
+      try {
+        keyInfo = await testOpenRouterKey(settings.get().providers.openrouter.baseUrl, key)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        // Geçersiz anahtar kaydedilmez; ağ hatasında kaydedilir ve uyarılır.
+        if (/401|geçersiz/i.test(msg)) throw new Error(msg)
+        warning = `Anahtar kaydedildi ancak doğrulanamadı: ${msg}`
+      }
+    } else {
+      providers.resolve(providerId) // var olmayan sağlayıcı → hata
+    }
+    secrets.set(secretNameFor(providerId), key)
+    catalog.invalidate()
+    return { hasKey: true, keyInfo, warning }
+  })
+  router.handle('providers:clearKey', S['providers:clearKey'], ({ providerId }) => {
+    secrets.delete(secretNameFor(providerId))
+    catalog.invalidate()
+    return { hasKey: false }
+  })
+  router.handle('customProviders:list', S['customProviders:list'], () => repos.customProviders.list().map(withKeyFlag))
+  router.handle('customProviders:save', S['customProviders:save'], async ({ apiKey, ...p }) => {
+    if (apiKey && !secrets.available) throw new Error('İşletim sistemi şifrelemesi kullanılamıyor; anahtar kaydedilmedi.')
+    const saved = repos.customProviders.save(p)
+    if (apiKey === null) secrets.delete(secretNameFor(saved.id))
+    else if (apiKey) secrets.set(secretNameFor(saved.id), apiKey)
+    catalog.invalidate()
+    return withKeyFlag(saved)
+  })
+  router.handle('customProviders:remove', S['customProviders:remove'], ({ id }) => {
+    repos.customProviders.remove(id)
+    secrets.delete(secretNameFor(id))
+    catalog.invalidate()
+  })
 
   // ---------- Sohbet / Ajan ----------
   router.handle('chat:send', S['chat:send'], ({ sessionId, content }) => {

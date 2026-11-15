@@ -10,6 +10,14 @@ import { createDefaultRegistry } from '../src/main/tools/registry'
 import { PermissionEngine } from '../src/main/permissions/permission-engine'
 import { PtyManager } from '../src/main/terminal/pty-manager'
 import { BackupStore } from '../src/main/changes/revert'
+import { ProviderRegistry } from '../src/main/providers/registry'
+import { SecretStore, type Cipher } from '../src/main/security/secrets'
+
+const plainCipher: Cipher = {
+  isEncryptionAvailable: () => true,
+  encryptString: (s) => Buffer.from(s).reverse(),
+  decryptString: (b) => Buffer.from(b).reverse().toString()
+}
 import type { ModelCatalog } from '../src/main/providers/catalog'
 import type { ChatMessageIn, ProviderChatEvent } from '../src/main/providers/openai-compatible'
 import type { ApprovalDecision, ChatStreamEvent, ModelInfo, ToolCallView } from '../src/shared/types'
@@ -94,6 +102,7 @@ function setup(turns: Turn[], opts: { decide?: (v: ToolCallView) => ApprovalDeci
     permissions: new PermissionEngine(),
     ptys,
     backups: new BackupStore(path.join(base, 'backups')),
+    providers: new ProviderRegistry(settings, new SecretStore(db, plainCipher), repos.customProviders),
     stream: fn,
     emit: (e) => {
       events.push(e)

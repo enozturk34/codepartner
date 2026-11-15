@@ -9,7 +9,7 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 | 2 | Ollama + LM Studio: algılama, model listesi, streaming sohbet, model değiştirme, model indirme/silme | 2 | 🟡 algılama/liste/streaming/model değiştirme hazır (sahte sunucuyla test edildi); model indirme/silme ve gerçek Gemma 4 testi kaldı |
 | 3 | Tool registry, dosya + terminal + Git araçları, Agent Runtime, Monaco + diff | 3, 4, 5, 6, 8, 9 | ✅ (sahte model sunucusuyla; 95 birim + 12 adımlı e2e) |
 | 4 | Permission Engine (Ask/Auto/Bypass), yedek/işlem günlüğü, geri alma, Git checkpoint | 7, 15 | ✅ (122 birim + 17 adımlı e2e) |
-| 5 | OpenRouter (katalog, fiyat, ücretsiz filtre, `openrouter/free`), özel sağlayıcı, safeStorage | 10, 11 | ⬜ |
+| 5 | OpenRouter (katalog, fiyat, ücretsiz filtre, `openrouter/free`), özel sağlayıcı, safeStorage | 10, 11 | ✅ (sahte OpenRouter sunucusuyla e2e; katalog gerçek API'den de doğrulandı) |
 | 6 | Playwright tarayıcı araçları, Windows UI Automation, ekran görüntüsü + vision | 13 | ⬜ |
 | 7 | Multi-agent, proje hafızası, context compression, MCP | — | ⬜ |
 | 8 | Birim/entegrasyon/E2E testleri, NSIS installer, README | tümü | ⬜ |
@@ -49,6 +49,13 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - Geri alma: tek değişiklik veya oturumun tamamı; çakışma tespiti; ikili dosyalar silinmeden önce yedeklenir.
 - Git checkpoint: görevdeki ilk değiştirici işlemden önce otomatik (`git stash create` + `refs/codepartner/*`), elle oluşturma, geri yükleme (öncesinde güvenlik checkpoint'i).
 - Arayüz: üst çubukta mod seçici, Ayarlar → İzinler (kurallar, dizinler, işlem geçmişi, sıfırlama), Proje ayarları, sağ panelde geri alma ve checkpoint sekmesi.
+
+## Aşama 5'te yapılanlar
+- `ProviderRegistry`: yerel, OpenRouter ve özel OpenAI uyumlu sağlayıcıları tek arayüzde çözer; anahtarlar yalnızca istek başlığı hazırlanırken DPAPI'den çözülür.
+- OpenRouter: dinamik katalog (`/models`, 6 saat önbellek + çevrimdışı yedek), anahtar doğrulama (`/key`), ücretsiz/araç/görsel filtreleri, fiyat ve bağlam bilgisi, `openrouter/free` yönlendiricisi, `usage.cost` ile gerçek maliyet (yoksa katalog fiyatından tahmin).
+- Özel sağlayıcılar (`model_providers` tablosu): ad, base URL, şifreli anahtar, model ID'leri, bağlam, tool calling / görsel / streaming beyanı, yerel/bulut konumu; akışsız sağlayıcılar için tek parça yanıt desteği.
+- Bulut geçiş onayı: yerel → bulut (veya başka bir buluta) geçiş arka uçta `cloudAck` olmadan reddedilir; arayüzde hangi verinin gideceğini anlatan diyalog ve üst çubukta "Bulut" göstergesi.
+- Oturum sırasında model değişimi, son kullanılan modeller, mesaj ve oturum bazında maliyet gösterimi.
 
 ## Bilinen sınırlamalar / sonraki adımlar
 - **Gerçek modelle doğrulanmadı:** Ajan döngüsü senaryolu sahte modelle test edildi. Gemma 4'ün araçları ne kadar iyi kullandığı Ollama/LM Studio kurulunca denenmeli.

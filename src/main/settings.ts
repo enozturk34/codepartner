@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { AppSettings } from '@shared/types'
+import { PROVIDER_ID_RE, type AppSettings } from '@shared/types'
 import type { DeepPartial } from '@shared/ipc'
 import type { KeyValueRepo } from './persistence/repositories'
 
@@ -12,9 +12,10 @@ const httpUrl = z
 
 export const shellIdSchema = z.enum(['powershell', 'pwsh', 'cmd', 'wsl'])
 export const localProviderIdSchema = z.enum(['ollama', 'lmstudio'])
+export const providerIdSchema = z.string().regex(PROVIDER_ID_RE, 'Geçersiz sağlayıcı kimliği')
 
 export const modelRefSchema = z.object({
-  providerId: localProviderIdSchema,
+  providerId: providerIdSchema,
   modelId: z.string().min(1).max(300)
 })
 
@@ -40,9 +41,15 @@ export const settingsSchema = z.object({
   terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number().int().min(10).max(24) }),
   providers: z.object({
     ollama: z.object({ enabled: z.boolean(), baseUrl: httpUrl }),
-    lmstudio: z.object({ enabled: z.boolean(), baseUrl: httpUrl })
+    lmstudio: z.object({ enabled: z.boolean(), baseUrl: httpUrl }),
+    // Bulut uç noktası yalnızca https (test/geliştirme için localhost http'ye izin verilir)
+    openrouter: z.object({
+      enabled: z.boolean(),
+      baseUrl: httpUrl.refine((u) => /^https:\/\//i.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(u), 'Bulut sağlayıcı için https gerekir')
+    })
   }),
-  defaultModel: modelRefSchema.nullable()
+  defaultModel: modelRefSchema.nullable(),
+  recentModels: z.array(modelRefSchema).max(12)
 }) satisfies z.ZodType<AppSettings, unknown>
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -59,9 +66,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   terminal: { defaultShell: 'powershell', fontSize: 13 },
   providers: {
     ollama: { enabled: true, baseUrl: 'http://localhost:11434' },
-    lmstudio: { enabled: true, baseUrl: 'http://localhost:1234/v1' }
+    lmstudio: { enabled: true, baseUrl: 'http://localhost:1234/v1' },
+    openrouter: { enabled: true, baseUrl: 'https://openrouter.ai/api/v1' }
   },
-  defaultModel: null
+  defaultModel: null,
+  recentModels: []
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {

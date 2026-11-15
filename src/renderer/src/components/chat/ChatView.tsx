@@ -97,7 +97,6 @@ export function ChatView() {
         model={model}
         toolsEnabled={app.settings?.agent.toolsEnabled ?? false}
         mode={effectiveMode(session, project, app.settings).mode}
-        onModel={(r) => void app.setSessionModel(r)}
         onSend={handleSend}
         onStop={() => session && void chat.cancel(session.id)}
         onPause={() => session && void chat.pause(session.id)}
@@ -121,7 +120,7 @@ function EmptyState({ projectName, noModels, hasModel }: { projectName: string; 
           <span className="flex items-center gap-1.5">
             <Cpu className="size-4 text-accent" />
             {noModels
-              ? 'Kullanılabilir yerel model bulunamadı. Ollama veya LM Studio\'yu başlatıp bir model yükleyin.'
+              ? 'Kullanılabilir model bulunamadı. Ollama veya LM Studio\'yu başlatıp bir model yükleyin ya da OpenRouter API anahtarı ekleyin.'
               : 'Sohbete başlamak için composer\'daki model seçiciden bir model seçin.'}
           </span>
           <Button size="sm" variant="secondary" onClick={() => openSettings('providers')}>

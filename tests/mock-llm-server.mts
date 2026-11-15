@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 
 export interface MockServer {
   url: string
-  requests: Array<{ method: string; url: string; body: unknown }>
+  requests: Array<{ method: string; url: string; body: unknown; auth?: string }>
   close(): Promise<void>
 }
 
@@ -21,7 +21,32 @@ export interface MockOptions {
   failChat?: boolean
   /** Her chat isteğinde sıradaki tur oynatılır (araç çağrılı senaryolar). Bitince son tur tekrarlanır. */
   script?: ScriptedTurn[]
+  /** OpenRouter benzeri uç noktalar için geçerli API anahtarı (/api/v1/key, /api/v1/chat/completions) */
+  openRouterKey?: string
 }
+
+/** OpenRouter /models yanıtının küçük ama gerçekçi bir kopyası */
+export const OR_MODELS = [
+  {
+    id: 'google/gemma-4-31b-it',
+    name: 'Google: Gemma 4 31B',
+    context_length: 262144,
+    pricing: { prompt: '0.0000002', completion: '0.0000004' },
+    architecture: { input_modalities: ['text', 'image'] },
+    supported_parameters: ['tools', 'tool_choice', 'temperature'],
+    top_provider: { max_completion_tokens: 8192 }
+  },
+  {
+    id: 'google/gemma-4-31b-it:free',
+    name: 'Google: Gemma 4 31B (free)',
+    context_length: 262144,
+    pricing: { prompt: '0', completion: '0' },
+    architecture: { input_modalities: ['text'] },
+    supported_parameters: ['temperature']
+  },
+  { id: 'openrouter/free', name: 'Free Models Router', context_length: 200000, pricing: { prompt: '0', completion: '0' }, architecture: { input_modalities: ['text', 'image'] }, supported_parameters: ['tools', 'reasoning'] },
+  { id: 'openrouter/auto', name: 'Auto Router', context_length: 2000000, pricing: { prompt: '-1', completion: '-1' }, supported_parameters: ['tools'] }
+]
 
 export async function startMockServer(opts: MockOptions = {}): Promise<MockServer> {
   const requests: MockServer['requests'] = []
@@ -36,12 +61,28 @@ export async function startMockServer(opts: MockOptions = {}): Promise<MockServe
       } catch {
         body = raw
       }
-      requests.push({ method: req.method ?? '', url: req.url ?? '', body })
+      const auth = typeof req.headers.authorization === 'string' ? req.headers.authorization : undefined
+      requests.push({ method: req.method ?? '', url: req.url ?? '', body, auth })
       const json = (code: number, obj: unknown): void => {
         res.writeHead(code, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify(obj))
       }
-      switch (req.url) {
+      // OpenRouter benzeri uç noktalar
+      if (req.url === '/api/v1/models') return json(200, { data: OR_MODELS })
+      if (req.url === '/api/v1/key') {
+        if (auth !== `Bearer ${opts.openRouterKey}`) return json(401, { error: { message: 'No auth credentials found' } })
+        return json(200, { data: { label: 'sk-or-v1-abc...xyz', usage: 0.0123, limit: 10, is_free_tier: false } })
+      }
+      const isOr = req.url === '/api/v1/chat/completions'
+      if (isOr && auth !== `Bearer ${opts.openRouterKey}`) return json(401, { error: { message: 'User not found.' } })
+      const b = (body ?? {}) as { stream?: boolean; usage?: { include?: boolean } }
+      if ((isOr || req.url === '/v1/chat/completions') && b.stream === false) {
+        return json(200, {
+          choices: [{ message: { content: (opts.chunks ?? ['Akışsız yanıt']).join('') }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 7, completion_tokens: 3 }
+        })
+      }
+      switch (isOr ? '/v1/chat/completions' : req.url) {
         case '/api/version':
           return json(200, { version: '0.99.0' })
         case '/api/tags':
@@ -89,6 +130,7 @@ export async function startMockServer(opts: MockOptions = {}): Promise<MockServe
               send({ choices: [{ delta: { tool_calls: [{ index: i, function: { arguments: args.slice(5) } }] } }] })
             })
             send({ choices: [{ delta: {}, finish_reason: turn.toolCalls?.length ? 'tool_calls' : 'stop' }] })
+            if (b.usage?.include) send({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.0031 } })
             res.write('data: [DONE]\n\n')
             return res.end()
           }
@@ -99,7 +141,7 @@ export async function startMockServer(opts: MockOptions = {}): Promise<MockServe
             if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs))
           }
           send({ choices: [{ delta: {}, finish_reason: 'stop' }] })
-          send({ choices: [], usage: { prompt_tokens: 12, completion_tokens: 5 } })
+          send({ choices: [], usage: { prompt_tokens: 12, completion_tokens: 5, ...(b.usage?.include ? { cost: 0.00042 } : {}) } })
           res.write('data: [DONE]\n\n')
           return res.end()
         }

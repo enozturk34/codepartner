@@ -1,6 +1,6 @@
-import { Check, ChevronDown, Cpu, Eye, RefreshCw, Settings2, Wrench, Brain, AlertCircle } from 'lucide-react'
+import { Check, ChevronDown, Cloud, Cpu, Eye, RefreshCw, Settings2, Wrench, Brain, AlertCircle, Library } from 'lucide-react'
 import type { ModelInfo, ModelRef } from '@shared/types'
-import { useModels, findModel } from '../../stores/models'
+import { useModels, findModel, formatPrice } from '../../stores/models'
 import { useApp } from '../../stores/app'
 import { cn, formatBytes, formatTokens } from '../../lib/utils'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../ui/primitives'
@@ -16,29 +16,51 @@ export function CapabilityIcons({ m }: { m: ModelInfo }) {
   )
 }
 
-export function ModelPicker({ current, onSelect, compact }: { current: ModelRef | null; onSelect(r: ModelRef): void; compact?: boolean }) {
-  const { statuses, loading, refresh, loaded } = useModels()
+function meta(m: ModelInfo): string {
+  if (m.providerId === 'openrouter') {
+    return [m.capabilities.contextLength ? formatTokens(m.capabilities.contextLength) : null, m.free ? 'ücretsiz' : m.pricing ? `${formatPrice(m.pricing.prompt)}/M` : null]
+      .filter(Boolean)
+      .join(' · ')
+  }
+  return [m.parameterSize, m.capabilities.contextLength ? formatTokens(m.capabilities.contextLength) : null, formatBytes(m.sizeBytes)].filter(Boolean).join(' · ')
+}
+
+/**
+ * Model seçici. Seçim `onSelect` yerine her zaman app.requestModel üzerinden yapılır;
+ * böylece bulut modeline geçişte gizlilik onayı atlanamaz.
+ */
+export function ModelPicker({ current, compact }: { current: ModelRef | null; compact?: boolean }) {
+  const { statuses, loading, refresh, loaded, orCatalog, setBrowserOpen } = useModels()
   const openSettings = useApp((s) => s.openSettings)
-  const model = findModel(statuses, current)
+  const requestModel = useApp((s) => s.requestModel)
+  const model = findModel(statuses, current, orCatalog)
   const label = model?.displayName ?? current?.modelId ?? 'Model seç'
-  const missing = current && loaded && !model
+  const cloud = statuses.find((s) => s.providerId === current?.providerId)?.locality === 'cloud' || current?.providerId === 'openrouter'
+  const missing = current && loaded && !model && current.providerId !== 'openrouter'
 
   return (
     <Menu onOpenChange={(o) => o && !loaded && void refresh(false)}>
       <MenuTrigger asChild>
         <button
+          data-testid="model-picker"
           className={cn(
-            'flex max-w-[260px] items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong',
+            'flex max-w-[280px] items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong',
             compact ? 'h-7' : 'h-8'
           )}
-          title={missing ? 'Seçili model şu an sağlayıcıda bulunamadı' : 'Modeli değiştir'}
+          title={missing ? 'Seçili model şu an sağlayıcıda bulunamadı' : cloud ? 'Bulut modeli — istekler bilgisayarınızdan çıkar' : 'Modeli değiştir'}
         >
-          {missing ? <AlertCircle className="size-3.5 shrink-0 text-warning" /> : <Cpu className="size-3.5 shrink-0 text-accent" />}
+          {missing ? (
+            <AlertCircle className="size-3.5 shrink-0 text-warning" />
+          ) : cloud ? (
+            <Cloud className="size-3.5 shrink-0 text-warning" />
+          ) : (
+            <Cpu className="size-3.5 shrink-0 text-accent" />
+          )}
           <span className={cn('truncate', !current && 'text-muted')}>{label}</span>
           <ChevronDown className="size-3.5 shrink-0 text-subtle" />
         </button>
       </MenuTrigger>
-      <MenuContent align="end" className="max-h-[70vh] w-[340px] overflow-y-auto">
+      <MenuContent align="end" className="max-h-[70vh] w-[360px] overflow-y-auto">
         {statuses.length === 0 && <div className="px-2 py-3 text-xs text-muted">{loading ? 'Sağlayıcılar kontrol ediliyor…' : 'Henüz kontrol edilmedi.'}</div>}
         {statuses.map((s) => (
           <div key={s.providerId}>
@@ -47,29 +69,35 @@ export function ModelPicker({ current, onSelect, compact }: { current: ModelRef 
                 <span className={cn('size-1.5 rounded-full', s.connected ? 'bg-ok' : s.enabled ? 'bg-danger' : 'bg-subtle')} />
                 {s.name}
                 <span className="font-normal normal-case tracking-normal text-subtle">
-                  {!s.enabled ? 'devre dışı' : s.connected ? `${s.models.length} model · yerel` : 'bağlı değil'}
+                  {!s.enabled
+                    ? 'devre dışı'
+                    : s.kind === 'openrouter'
+                      ? `${s.catalogSize ?? 0} model · bulut`
+                      : s.connected || s.kind === 'custom'
+                        ? `${s.models.length} model · ${s.locality === 'local' ? 'yerel' : 'bulut'}`
+                        : 'bağlı değil'}
                 </span>
               </span>
             </MenuLabel>
-            {s.enabled && !s.connected && <div className="px-2 pb-2 text-[11px] leading-snug text-subtle">{s.error}</div>}
-            {s.connected && s.models.length === 0 && (
-              <div className="px-2 pb-2 text-[11px] text-subtle">Kurulu/yüklü model yok.</div>
-            )}
+            {s.enabled && s.error && <div className="px-2 pb-2 text-[11px] leading-snug text-subtle">{s.error}</div>}
+            {s.connected && s.models.length === 0 && s.kind !== 'openrouter' && <div className="px-2 pb-2 text-[11px] text-subtle">Kurulu/yüklü model yok.</div>}
             {s.models.map((m) => {
               const selected = current?.providerId === m.providerId && current.modelId === m.id
               return (
-                <MenuItem key={m.id} onSelect={() => onSelect({ providerId: m.providerId, modelId: m.id })}>
+                <MenuItem key={m.id} onSelect={() => requestModel({ providerId: m.providerId, modelId: m.id })}>
                   <Check className={cn(selected ? 'text-accent' : 'invisible')} />
                   <span className="min-w-0 flex-1 truncate">{m.displayName}</span>
                   <CapabilityIcons m={m} />
-                  <span className="shrink-0 text-[11px] text-subtle">
-                    {[m.parameterSize, m.capabilities.contextLength ? formatTokens(m.capabilities.contextLength) : null, formatBytes(m.sizeBytes)]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </span>
+                  <span className="shrink-0 text-[11px] text-subtle">{meta(m)}</span>
                 </MenuItem>
               )
             })}
+            {s.kind === 'openrouter' && s.enabled && (
+              <MenuItem onSelect={() => (s.hasKey ? setBrowserOpen(true) : openSettings('openrouter'))}>
+                <Library className="text-accent" />
+                {s.hasKey ? 'OpenRouter kataloğunda ara…' : 'OpenRouter API anahtarı ekle…'}
+              </MenuItem>
+            )}
           </div>
         ))}
         <MenuSeparator />
@@ -79,7 +107,6 @@ export function ModelPicker({ current, onSelect, compact }: { current: ModelRef 
         <MenuItem onSelect={() => openSettings('providers')}>
           <Settings2 /> Sağlayıcı ayarları
         </MenuItem>
-        <div className="px-2 py-1.5 text-[11px] text-subtle">Bulut sağlayıcıları (OpenRouter) Aşama 5'te eklenecek.</div>
       </MenuContent>
     </Menu>
   )

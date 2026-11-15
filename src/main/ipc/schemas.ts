@@ -1,8 +1,14 @@
 import { z, type ZodType } from 'zod'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
-import { agentSettingsSchema, localProviderIdSchema, modelRefSchema, permissionModeSchema, shellIdSchema } from '../settings'
+import { agentSettingsSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema } from '../settings'
 
 const id = z.string().uuid()
+const apiKeySchema = z
+  .string()
+  .trim()
+  .min(8, 'API anahtarı çok kısa')
+  .max(500)
+  .regex(/^[\x21-\x7e]+$/, 'API anahtarı boşluk veya özel karakter içeremez')
 const none = z.undefined()
 
 const partialSettings = z
@@ -13,7 +19,8 @@ const partialSettings = z
     providers: z
       .object({
         ollama: z.object({ enabled: z.boolean(), baseUrl: z.string().max(500) }).partial(),
-        lmstudio: z.object({ enabled: z.boolean(), baseUrl: z.string().max(500) }).partial()
+        lmstudio: z.object({ enabled: z.boolean(), baseUrl: z.string().max(500) }).partial(),
+        openrouter: z.object({ enabled: z.boolean(), baseUrl: z.string().max(500) }).partial()
       })
       .partial(),
     defaultModel: modelRefSchema.nullable()
@@ -36,11 +43,49 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'sessions:list': z.object({ projectId: id }),
   'sessions:create': z.object({ projectId: id, model: modelRefSchema.nullable().optional() }),
   'sessions:rename': z.object({ id, title: z.string().trim().min(1).max(200) }),
-  'sessions:setModel': z.object({ id, model: modelRefSchema }),
+  'sessions:setModel': z.object({ id, model: modelRefSchema, cloudAck: z.boolean().optional() }),
   'sessions:delete': z.object({ id }),
   'messages:list': z.object({ sessionId: id }),
   'providers:status': z.object({ refresh: z.boolean().optional() }),
-  'providers:test': z.object({ providerId: localProviderIdSchema, baseUrl: z.string().url().max(500) }),
+  'providers:test': z.object({ providerId: providerIdSchema, baseUrl: z.string().url().max(500).optional() }),
+  'providers:catalog': z.object({ providerId: z.literal('openrouter'), refresh: z.boolean().optional() }),
+  'providers:setKey': z.object({
+    providerId: providerIdSchema.refine((p) => p !== 'ollama' && p !== 'lmstudio', 'Yerel sağlayıcı anahtar kullanmaz'),
+    key: apiKeySchema
+  }),
+  'providers:clearKey': z.object({ providerId: providerIdSchema }),
+  'customProviders:list': none,
+  'customProviders:save': z
+    .object({
+      id: z.string().regex(/^custom:[0-9a-f-]{36}$/).optional(),
+      name: z.string().trim().min(1).max(80),
+      baseUrl: z
+        .string()
+        .trim()
+        .url()
+        .max(500)
+        .refine((u) => /^https?:\/\//i.test(u), 'Yalnızca http/https')
+        .transform((u) => u.replace(/\/+$/, '')),
+      locality: z.enum(['local', 'cloud']),
+      enabled: z.boolean(),
+      models: z
+        .array(
+          z.object({
+            id: z.string().trim().min(1).max(300),
+            contextWindow: z.number().int().min(256).max(10_000_000).optional(),
+            tools: z.boolean(),
+            vision: z.boolean(),
+            streaming: z.boolean()
+          })
+        )
+        .min(1, 'En az bir model ID gerekli')
+        .max(50),
+      apiKey: apiKeySchema.nullable().optional()
+    })
+    .strict()
+    // Uzak (localhost olmayan) adreslere anahtar düz http üzerinden gönderilmez
+    .refine((p) => !p.apiKey || /^https:\/\//i.test(p.baseUrl) || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(p.baseUrl), 'API anahtarı yalnızca https veya localhost adresine gönderilebilir'),
+  'customProviders:remove': z.object({ id: z.string().regex(/^custom:[0-9a-f-]{36}$/) }),
   'chat:send': z.object({ sessionId: id, content: z.string().trim().min(1).max(200_000) }),
   'chat:cancel': z.object({ requestId: id }),
   // Araç çağrı kimlikleri sağlayıcıdan gelir (UUID olmayabilir); karakter kümesi sınırlandırılır.

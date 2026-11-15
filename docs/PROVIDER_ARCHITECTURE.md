@@ -1,5 +1,7 @@
 # CodePartner — LLM Sağlayıcı Mimarisi
 
+> **Uygulama durumu (Aşama 5):** `src/main/providers/` — `registry.ts` (ProviderRegistry), `catalog.ts` (durum + OpenRouter katalog önbelleği), `openrouter.ts`, `local-providers.ts`, `openai-compatible.ts` (SSE + akışsız yedek). Aşağıdaki arayüz tasarım niyetidir; gerçek tipler `src/shared/types.ts` içindedir.
+
 ## 1. Soyutlama
 ```ts
 interface LLMProvider {

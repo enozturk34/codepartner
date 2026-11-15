@@ -8,6 +8,11 @@ import type {
   ApprovalDecision,
   ChatStreamEvent,
   Checkpoint,
+  CustomModelSpec,
+  CustomProvider,
+  ModelInfo,
+  OpenRouterKeyInfo,
+  ProviderId,
   PermissionHistoryItem,
   PermissionMode,
   PermissionRule,
@@ -16,7 +21,6 @@ import type {
   FileChangeDetail,
   PlanStep,
   ToolCallView,
-  LocalProviderId,
   Message,
   ModelRef,
   Project,
@@ -49,12 +53,32 @@ export interface InvokeMap {
   'sessions:list': { in: { projectId: string }; out: Session[] }
   'sessions:create': { in: { projectId: string; model?: ModelRef | null }; out: Session }
   'sessions:rename': { in: { id: string; title: string }; out: Session }
-  'sessions:setModel': { in: { id: string; model: ModelRef }; out: Session }
+  /** Bulut modeline geçiş `cloudAck: true` gerektirir (veri gizliliği onayı) */
+  'sessions:setModel': { in: { id: string; model: ModelRef; cloudAck?: boolean }; out: Session }
   'sessions:delete': { in: { id: string }; out: void }
   'messages:list': { in: { sessionId: string }; out: Message[] }
 
   'providers:status': { in: { refresh?: boolean }; out: ProviderStatus[] }
-  'providers:test': { in: { providerId: LocalProviderId; baseUrl: string }; out: ProviderStatus }
+  'providers:test': { in: { providerId: ProviderId; baseUrl?: string }; out: ProviderStatus }
+  'providers:catalog': { in: { providerId: 'openrouter'; refresh?: boolean }; out: ModelInfo[] }
+  /** Anahtar şifrelenerek saklanır; değer bir daha renderer'a dönmez */
+  'providers:setKey': { in: { providerId: ProviderId; key: string }; out: { hasKey: boolean; keyInfo?: OpenRouterKeyInfo; warning?: string } }
+  'providers:clearKey': { in: { providerId: ProviderId }; out: { hasKey: boolean } }
+  'customProviders:list': { in: void; out: CustomProvider[] }
+  'customProviders:save': {
+    in: {
+      id?: ProviderId
+      name: string
+      baseUrl: string
+      locality: 'local' | 'cloud'
+      enabled: boolean
+      models: CustomModelSpec[]
+      /** undefined → değiştirme, null → sil */
+      apiKey?: string | null
+    }
+    out: CustomProvider
+  }
+  'customProviders:remove': { in: { id: ProviderId }; out: void }
 
   'chat:send': { in: { sessionId: string; content: string }; out: { requestId: string; interjected: boolean } }
   'chat:cancel': { in: { requestId: string }; out: { cancelled: boolean } }
@@ -134,6 +158,12 @@ export const INVOKE_CHANNELS = [
   'messages:list',
   'providers:status',
   'providers:test',
+  'providers:catalog',
+  'providers:setKey',
+  'providers:clearKey',
+  'customProviders:list',
+  'customProviders:save',
+  'customProviders:remove',
   'chat:send',
   'chat:cancel',
   'agent:approve',

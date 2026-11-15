@@ -5,6 +5,7 @@ import { AlertTriangle, Check, ChevronRight, Copy, Square } from 'lucide-react'
 import type { Message, ToolCallView } from '@shared/types'
 import { cn } from '../../lib/utils'
 import { ToolCallCard } from './ToolCallCard'
+import { formatCost } from '../../stores/models'
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false)
@@ -127,6 +128,7 @@ export function AssistantMessage({ m, tools }: { m: Message; tools?: Record<stri
             {meta.usage.promptTokens} giriş · {meta.usage.completionTokens} çıkış token
           </span>
         )}
+        {meta?.costUsd !== undefined && <span title="Tahmini maliyet">{formatCost(meta.costUsd)}</span>}
       </div>
     </div>
   )

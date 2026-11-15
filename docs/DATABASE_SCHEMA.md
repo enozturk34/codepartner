@@ -87,24 +87,22 @@ CREATE TABLE checkpoints (id, project_id, session_id, kind 'git', ref, label, cr
 ```
 Genel izin ayarları (`defaultMode`, `allowedDirs`, `deniedDirs`) `app_settings` içindeki `settings.permissions` alanındadır.
 
-## Sonraki migration'lar (planlanan)
+## Migration 4 (Aşama 5 — uygulandı)
 ```sql
--- Aşama 2/5
 CREATE TABLE model_providers (
-  id TEXT PRIMARY KEY, kind TEXT NOT NULL,          -- ollama|lmstudio|openrouter|custom
+  id TEXT PRIMARY KEY,              -- custom:<uuid>
+  kind TEXT NOT NULL CHECK (kind IN ('custom')),
   name TEXT NOT NULL, base_url TEXT NOT NULL,
-  secret_name TEXT,                                 -- secrets.name
-  enabled INTEGER NOT NULL DEFAULT 1, config TEXT,  -- JSON
+  locality TEXT NOT NULL CHECK (locality IN ('local','cloud')),
+  enabled INTEGER NOT NULL DEFAULT 1,
+  config TEXT NOT NULL,             -- JSON: { models: [{ id, contextWindow, tools, vision, streaming }] }
   created_at INTEGER NOT NULL
 );
-CREATE TABLE model_settings (
-  provider_id TEXT NOT NULL REFERENCES model_providers(id) ON DELETE CASCADE,
-  model_id TEXT NOT NULL,
-  capabilities TEXT NOT NULL,                       -- JSON: tools, vision, streaming, reasoning, contextLength, maxOutput
-  params TEXT,                                      -- JSON: temperature vb.
-  PRIMARY KEY (provider_id, model_id)
-);
+```
+API anahtarları `secrets` tablosunda `provider:<id>` adıyla (ör. `provider:openrouter`) DPAPI ile şifreli tutulur. OpenRouter katalog önbelleği `app_settings` içinde `cache:openrouter-models` anahtarındadır. Yerel/OpenRouter uç noktaları ve son kullanılan modeller `settings` içindedir.
 
+## Sonraki migration'lar (planlanan)
+```sql
 -- Aşama 7
 CREATE TABLE project_memory (
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

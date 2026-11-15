@@ -80,6 +80,8 @@ export interface MessageMeta {
   providerId?: string
   modelId?: string
   usage?: { promptTokens: number; completionTokens: number }
+  /** Tahmini maliyet (USD) — sağlayıcı bildirdiyse o, yoksa katalog fiyatından */
+  costUsd?: number
   finishReason?: string
   error?: string
   cancelled?: boolean
@@ -209,18 +211,52 @@ export interface AppSettings {
   providers: {
     ollama: ProviderEndpointSettings
     lmstudio: ProviderEndpointSettings
+    openrouter: ProviderEndpointSettings
   }
   defaultModel: ModelRef | null
+  /** Son kullanılan modeller (model seçicide hızlı erişim; en yeni başta) */
+  recentModels: ModelRef[]
 }
 
 export interface ModelRef {
-  providerId: LocalProviderId
+  providerId: ProviderId
   modelId: string
 }
 
 // ---------- Sağlayıcılar ----------
 export type LocalProviderId = 'ollama' | 'lmstudio'
+/** 'ollama' | 'lmstudio' | 'openrouter' | `custom:<uuid>` */
+export type ProviderId = string
+export type ProviderKind = 'ollama' | 'lmstudio' | 'openrouter' | 'custom'
 export type Capability = 'yes' | 'no' | 'unknown'
+
+export const PROVIDER_ID_RE = /^(ollama|lmstudio|openrouter|custom:[0-9a-f-]{36})$/
+
+export interface CustomModelSpec {
+  id: string
+  contextWindow?: number
+  tools: boolean
+  vision: boolean
+  streaming: boolean
+}
+
+/** Kullanıcının eklediği OpenAI uyumlu sağlayıcı. API anahtarı burada YOKTUR (yalnızca hasKey). */
+export interface CustomProvider {
+  id: ProviderId
+  name: string
+  baseUrl: string
+  locality: 'local' | 'cloud'
+  enabled: boolean
+  models: CustomModelSpec[]
+  hasKey: boolean
+  createdAt: number
+}
+
+/** USD / token */
+export interface ModelPricing {
+  prompt: number
+  completion: number
+}
 
 export interface ModelCapabilities {
   text: boolean
@@ -233,7 +269,7 @@ export interface ModelCapabilities {
 }
 
 export interface ModelInfo {
-  providerId: LocalProviderId
+  providerId: ProviderId
   id: string
   displayName: string
   capabilities: ModelCapabilities
@@ -241,19 +277,38 @@ export interface ModelInfo {
   quantization?: string
   parameterSize?: string
   family?: string
+  /** Bilinmiyorsa veya değişkense (yönlendiriciler) yok */
+  pricing?: ModelPricing
+  free?: boolean
+  description?: string
 }
 
 export interface ProviderStatus {
-  providerId: LocalProviderId
+  providerId: ProviderId
+  kind: ProviderKind
   name: string
   locality: 'local' | 'cloud'
   enabled: boolean
   baseUrl: string
   connected: boolean
+  /** Bulut/özel sağlayıcılarda şifreli anahtar kayıtlı mı (değer asla gönderilmez) */
+  hasKey?: boolean
+  /** Anahtar gerektiren sağlayıcıda anahtar eksikse true */
+  needsKey?: boolean
   version?: string
   error?: string
+  /** OpenRouter'da tüm katalog burada değil, 'providers:catalog' ile alınır; burada son kullanılanlar bulunur */
   models: ModelInfo[]
+  /** Katalogdaki toplam model sayısı (OpenRouter) */
+  catalogSize?: number
   checkedAt: number
+}
+
+export interface OpenRouterKeyInfo {
+  label?: string
+  usage?: number
+  limit?: number | null
+  isFreeTier?: boolean
 }
 
 // ---------- Sohbet akışı ----------

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react'
 import { useEditor } from './stores/editor'
 import { RightPanel } from './components/layout/RightPanel'
+import { CloudConsentDialog, ModelBrowser } from './components/chat/ModelBrowser'
 
 // Monaco büyük olduğu için editör ilk açıldığında yüklenir.
 const EditorPane = lazy(() => import('./components/editor/EditorPane'))
@@ -92,6 +93,8 @@ export function App() {
         {terminalOpen && <TerminalPanel />}
       </main>
       <Toasts />
+      <ModelBrowser />
+      <CloudConsentDialog />
     </div>
   )
 }

@@ -8,7 +8,6 @@ import type {
   AgentRunState,
   ApprovalDecision,
   ChatStreamEvent,
-  LocalProviderId,
   Message,
   MessageMeta,
   PermissionMode,
@@ -26,7 +25,9 @@ import type { PermissionEngine } from '../permissions/permission-engine'
 import type { PtyManager } from '../terminal/pty-manager'
 import type { ToolContext } from '../tools/types'
 import { ProjectFiles } from '../tools/project-files'
-import { chatOptionsFor, streamChat } from '../providers/local-providers'
+import { streamChat } from '../providers/openai-compatible'
+import { estimateCost } from '../providers/openrouter'
+import type { ProviderRegistry, ResolvedProvider } from '../providers/registry'
 import type { ProviderChatEvent } from '../providers/openai-compatible'
 import { buildHistory } from './history'
 import { buildAgentPrompt, CHAT_ONLY_PROMPT } from './prompt'
@@ -81,6 +82,7 @@ export interface AgentDeps {
   permissions: PermissionEngine
   ptys: PtyManager
   backups: BackupStore
+  providers: ProviderRegistry
   emit: (ev: ChatStreamEvent) => void
   stream?: StreamFn
 }
@@ -127,11 +129,15 @@ export class AgentRuntime {
     }
     if (!session.projectId) throw new AgentError('Oturum bir projeye bağlı değil.', 'NO_PROJECT')
     if (!session.providerId || !session.modelId) throw new AgentError('Önce bir model seçin.', 'NO_MODEL')
-    if (session.providerId !== 'ollama' && session.providerId !== 'lmstudio') {
-      throw new AgentError(`Desteklenmeyen sağlayıcı: ${session.providerId}`, 'BAD_PROVIDER')
+    let provider: ResolvedProvider
+    try {
+      provider = this.d.providers.resolve(session.providerId)
+    } catch (err) {
+      throw new AgentError(err instanceof Error ? err.message : String(err), 'BAD_PROVIDER')
     }
-    if (!settings.get().providers[session.providerId as LocalProviderId].enabled) {
-      throw new AgentError('Bu sağlayıcı ayarlarda devre dışı.', 'PROVIDER_DISABLED')
+    if (!provider.enabled) throw new AgentError(`${provider.name} ayarlarda devre dışı.`, 'PROVIDER_DISABLED')
+    if (provider.requiresKey && !this.d.providers.hasKey(provider.id)) {
+      throw new AgentError(`${provider.name} API anahtarı ayarlanmamış. Ayarlar → ${provider.name} bölümünden ekleyin.`, 'NO_KEY')
     }
 
     const userMessage = repos.messages.add(sessionId, 'user', content)
@@ -226,9 +232,9 @@ export class AgentRuntime {
       } catch {
         throw new AgentError(`Proje klasörüne erişilemiyor: ${project.path}`, 'PROJECT_MISSING')
       }
-      const providerId = session.providerId as LocalProviderId
+      const providerId = session.providerId!
       const modelId = session.modelId!
-      const baseUrl = chatOptionsFor(providerId, settings.get().providers[providerId].baseUrl).baseUrl
+      const provider = this.d.providers.resolve(providerId)
       const model = await catalog.find({ providerId, modelId }).catch(() => null)
       const files = new ProjectFiles(root)
       const specs = registry.toOpenAI()
@@ -293,13 +299,20 @@ export class AgentRuntime {
         const meta: MessageMeta = { providerId, modelId, protocol: protocol === 'none' ? undefined : protocol }
         lastMeta = meta
         try {
+          // Anahtar her istekte yeniden çözülür (kullanıcı görev sırasında değiştirmiş olabilir)
+          const auth = provider.authHeaders()
+          const { Authorization: _auth, ...extraHeaders } = auth
           for await (const ev of this.stream({
-            baseUrl,
+            baseUrl: provider.chatBaseUrl,
             model: modelId,
             messages: history.messages,
             tools: protocol === 'native' ? specs : undefined,
             signal,
-            temperature: agent.temperature
+            temperature: agent.temperature,
+            apiKey: provider.apiKey(),
+            headers: extraHeaders,
+            stream: provider.streaming(modelId),
+            extraBody: provider.extraBody
           })) {
             if (ev.type === 'text') {
               text += ev.delta
@@ -311,6 +324,8 @@ export class AgentRuntime {
               calls.push({ id: ev.id, name: ev.name, args: ev.args })
             } else if (ev.type === 'usage') {
               meta.usage = { promptTokens: ev.promptTokens, completionTokens: ev.completionTokens }
+              const cost = ev.costUsd ?? estimateCost(meta.usage, model?.pricing)
+              if (cost !== undefined) meta.costUsd = cost
             } else if (ev.type === 'done') {
               meta.finishReason = ev.finishReason
             }
