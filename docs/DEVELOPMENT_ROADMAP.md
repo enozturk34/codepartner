@@ -82,6 +82,15 @@ Durum etiketleri: ✅ tamamlandı (testleri çalıştırıldı) · 🟡 kısmen 
 - **Sertleştirme:** paketli uygulamada `ELECTRON_RENDERER_URL` yok sayılır, geliştirmede yalnızca localhost kabul edilir (ortam değişkeniyle pencere başka bir sayfaya yönlendirilemez).
 - README kullanıcı kurulumu, model kurulumu, test komutları, veri konumları ve kabul testi tablosuyla yeniden yazıldı.
 
+## Aşama 9.0'da yapılanlar (Ajan Yönetim Merkezi + Token Usage Engine + Cost Calculation Engine)
+- **Ajan kayıtları (migration 6):** her ana görev ve alt ajan `agents` tablosunda; durumlar (Queued, Planning, Running, Waiting for Tool, Waiting for Approval, Paused, Completed, Failed, Cancelled) yalnızca çalışma zamanının gerçek olaylarından güncellenir. Olaylar `agent_events`'e yazılır ve `agents:event` kanalıyla canlı aktarılır. "Sonraki işlem" yalnızca plan adımından gelir; yoksa "—".
+- **Alt ajan denetimi:** her alt ajanın kendi AbortController'ı var. Alt ajan iptali kardeşlerini ve ana ajanı iptal etmez; ana ajan iptal raporunu araç sonucu olarak alır. Ana görev iptal edilince tüm alt ajanlar da iptal edilir; kayıtları, olayları ve o ana kadarki kullanım/maliyet korunur. Pause/Resume tek ajan veya tüm görev için; Retry başarısız/iptal ajanı aynı görevle yeni kayıt (`retry_of`) olarak çalıştırır.
+- **Usage Engine:** her LLM çağrısı (ajan adımı, bağlam sıkıştırma, hata/iptal dahil) için tek `usage_records` satırı: input/output/cached/cache write/reasoning/total token, generation id, istek/yanıt zamanı, kaynak. Sağlayıcı token bildirmezse **tahmin üretilmez** (`unavailable`).
+- **Cost Engine:** yerel → $0; sağlayıcının bildirdiği `usage.cost` → öncelikli; ücretsiz model → $0; aksi halde katalog fiyatı (önbellek okuma/yazma fiyatı dahil). Önbellek fiyatı eksikse "tahmini"; yönlendirici/fiyatsız modelde maliyet uydurulmaz (NULL). Fiyatlar `model_pricing` anlık görüntüsü olarak saklanır; geçmiş maliyetler eski fiyatla korunur.
+- **Bütçeler:** oturum/proje/ajan başına/günlük; bulut maliyet, bulut token ve ayrı yerel token sınırı. Uyarı eşiğinde bir kez uyarı; aşılınca yeni model çağrısı ve alt ajan görevlendirmesi onaysız yapılmaz (Devam et / Durdur). Sürmekte olan çağrı kesilmez.
+- **Arayüz:** kenar çubuğunda "Ajanlar": hiyerarşik ajan listesi, durum grupları, filtreler (proje, oturum, tarih, sağlayıcı, model, ajan tipi, durum), detay paneli (görev, talimat, canlı geçmiş, dosyalar, araç çağrıları, terminal çıktısı, hatalar, token/maliyet, SVG hiyerarşi), kullanım panosu (kartlar + SVG grafikler, grafik kütüphanesi eklenmedi), bütçeler.
+- Testler: `tests/agent-center.test.ts` (18), E2E'ye Ajan Yönetim Merkezi adımı (24 adım).
+
 ## Bilinen sınırlamalar / sonraki adımlar
 - **Uygulama içinden model indirme/silme (Aşama 2) yapılmadı:** modeller Ollama/LM Studio'nun kendi arayüzünden indirilir.
 - **Installer imzasız**, otomatik güncelleme yok.

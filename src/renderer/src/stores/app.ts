@@ -21,6 +21,9 @@ export type SettingsSection =
   | 'terminal'
   | 'shortcuts'
 
+/** Ana görünüm: sohbet, ayarlar, Ajan Yönetim Merkezi (9.0), Model Performansı (9.1) */
+export type AppView = 'chat' | 'settings' | 'agents' | 'performance'
+
 const LAST_PROJECT_KEY = 'cp.lastProject'
 
 function readLocal(key: string): string | null {
@@ -47,7 +50,7 @@ interface AppState {
   activeProjectId: string | null
   sessions: Session[]
   activeSessionId: string | null
-  view: 'chat' | 'settings'
+  view: AppView
   settingsSection: SettingsSection
   terminalOpen: boolean
 
@@ -76,6 +79,7 @@ interface AppState {
   patchSession(s: Session): void
   openSettings(section?: SettingsSection): void
   closeSettings(): void
+  openView(view: AppView): void
   toggleTerminal(open?: boolean): void
 }
 
@@ -313,6 +317,9 @@ export const useApp = create<AppState>((set, get) => ({
   },
   closeSettings() {
     set({ view: 'chat' })
+  },
+  openView(view) {
+    set({ view })
   },
   toggleTerminal(open) {
     set((s) => ({ terminalOpen: open ?? !s.terminalOpen }))

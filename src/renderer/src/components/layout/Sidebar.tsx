@@ -9,6 +9,7 @@ import {
   PinOff,
   Plus,
   Settings,
+  Bot,
   Trash2,
   X,
   ChevronDown,
@@ -70,7 +71,18 @@ export function Sidebar() {
         )}
       </div>
 
-      <div className="flex items-center gap-1 border-t border-border p-2">
+      <div className="flex flex-col gap-px border-t border-border px-2 pt-2">
+        <Button
+          variant="ghost"
+          data-testid="nav-agents"
+          className={cn('w-full justify-start', app.view === 'agents' && 'bg-hover text-fg')}
+          onClick={() => app.openView(app.view === 'agents' ? 'chat' : 'agents')}
+          title="Ajan Yönetim Merkezi: ajanlar, token kullanımı, maliyet ve bütçeler"
+        >
+          <Bot /> Ajanlar
+        </Button>
+      </div>
+      <div className="flex items-center gap-1 p-2">
         <Button
           variant="ghost"
           className={cn('flex-1 justify-start', app.view === 'settings' && 'bg-hover text-fg')}

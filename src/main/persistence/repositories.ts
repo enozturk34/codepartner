@@ -21,6 +21,7 @@ import type {
   ToolStatus
 } from '@shared/types'
 import { transaction, type Db } from './db'
+import { AgentEventRepo, AgentRepo, BudgetRepo, PricingRepo, UsageRepo } from './agent-repos'
 
 type Row = Record<string, unknown>
 
@@ -269,6 +270,8 @@ export interface ToolCallRecord {
   parentId: string | null
   agentRole: SubagentRole | null
   childSessionId: string | null
+  /** Çağrıyı yapan ajan (Aşama 9.0; eski kayıtlarda null) */
+  agentId: string | null
 }
 
 export class ToolCallRepo {
@@ -283,10 +286,11 @@ export class ToolCallRepo {
     status: ToolStatus
     parentId?: string | null
     agentRole?: SubagentRole | null
+    agentId?: string | null
   }): void {
     this.db
-      .prepare('INSERT INTO tool_calls (id, session_id, message_id, tool, args, status, parent_id, agent_role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(r.id, r.sessionId, r.messageId, r.tool, r.args, r.status, r.parentId ?? null, r.agentRole ?? null, Date.now())
+      .prepare('INSERT INTO tool_calls (id, session_id, message_id, tool, args, status, parent_id, agent_role, agent_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(r.id, r.sessionId, r.messageId, r.tool, r.args, r.status, r.parentId ?? null, r.agentRole ?? null, r.agentId ?? null, Date.now())
   }
 
   setChildSession(id: string, childSessionId: string, role: SubagentRole): void {
@@ -313,7 +317,15 @@ export class ToolCallRepo {
   }
 
   listBySession(sessionId: string): ToolCallRecord[] {
-    return (this.db.prepare('SELECT * FROM tool_calls WHERE session_id = ? ORDER BY created_at, rowid').all(sessionId) as Row[]).map((r) => ({
+    return (this.db.prepare('SELECT * FROM tool_calls WHERE session_id = ? ORDER BY created_at, rowid').all(sessionId) as Row[]).map(toToolCall)
+  }
+
+  listByAgent(agentId: string): ToolCallRecord[] {
+    return (this.db.prepare('SELECT * FROM tool_calls WHERE agent_id = ? ORDER BY created_at, rowid').all(agentId) as Row[]).map(toToolCall)
+  }
+}
+
+const toToolCall = (r: Row): ToolCallRecord => ({
       id: r.id as string,
       sessionId: r.session_id as string,
       messageId: (r.message_id as string | null) ?? null,
@@ -327,10 +339,9 @@ export class ToolCallRepo {
       createdAt: r.created_at as number,
       parentId: (r.parent_id as string | null) ?? null,
       agentRole: (r.agent_role as SubagentRole | null) ?? null,
-      childSessionId: (r.child_session_id as string | null) ?? null
-    }))
-  }
-}
+      childSessionId: (r.child_session_id as string | null) ?? null,
+      agentId: (r.agent_id as string | null) ?? null
+})
 
 // ---------- Dosya değişiklik günlüğü ----------
 /** Bu boyutun üzerindeki içerikler günlüğe yazılmaz (araçların okuma sınırıyla aynı) */
@@ -711,6 +722,11 @@ export interface Repos {
   customProviders: CustomProviderRepo
   memory: MemoryRepo
   mcpServers: McpServerRepo
+  agents: AgentRepo
+  agentEvents: AgentEventRepo
+  usage: UsageRepo
+  pricing: PricingRepo
+  budgets: BudgetRepo
   history(limit: number): PermissionHistoryItem[]
 }
 
@@ -727,6 +743,11 @@ export function createRepos(db: Db): Repos {
     customProviders: new CustomProviderRepo(db),
     memory: new MemoryRepo(db),
     mcpServers: new McpServerRepo(db),
+    agents: new AgentRepo(db),
+    agentEvents: new AgentEventRepo(db),
+    usage: new UsageRepo(db),
+    pricing: new PricingRepo(db),
+    budgets: new BudgetRepo(db),
     history: (limit) => permissionHistory(db, limit)
   }
 }

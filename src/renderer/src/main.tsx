@@ -5,6 +5,7 @@ import { App } from './App'
 import { startChatEvents } from './stores/chat'
 import { startTerminalEvents } from './stores/terminal'
 import { startComputerEvents } from './stores/computer'
+import { startAgentEvents } from './stores/agents'
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   override state = { error: null as Error | null }
@@ -32,6 +33,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
 startChatEvents()
 startTerminalEvents()
 startComputerEvents()
+startAgentEvents()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

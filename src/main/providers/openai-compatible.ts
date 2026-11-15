@@ -18,7 +18,22 @@ export type ProviderChatEvent =
   | { type: 'text'; delta: string }
   | { type: 'reasoning'; delta: string }
   | { type: 'tool_call'; id: string; name: string; args: string }
-  | { type: 'usage'; promptTokens: number; completionTokens: number; costUsd?: number }
+  | {
+      type: 'usage'
+      promptTokens: number
+      completionTokens: number
+      /** Sağlayıcının bildirdiği gerçek maliyet (OpenRouter `usage.cost`) */
+      costUsd?: number
+      /** Önbellekten okunan giriş tokenı (`prompt_tokens_details.cached_tokens`) */
+      cachedTokens?: number
+      /** Önbelleğe yazılan giriş tokenı (`prompt_tokens_details.cache_write_tokens`) */
+      cacheWriteTokens?: number
+      /** Akıl yürütme tokenı (`completion_tokens_details.reasoning_tokens`) */
+      reasoningTokens?: number
+      totalTokens?: number
+      /** Yanıt/generation kimliği (OpenRouter `/generation` ile sorgulanabilir) */
+      generationId?: string
+    }
   | { type: 'done'; finishReason: string }
 
 export interface StreamChatOptions {
@@ -76,13 +91,26 @@ interface ChunkChoice {
   }
   finish_reason?: string | null
 }
+interface WireUsage {
+  prompt_tokens?: number
+  completion_tokens?: number
+  total_tokens?: number
+  cost?: number
+  prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null
+  completion_tokens_details?: { reasoning_tokens?: number } | null
+  /** Anthropic tarzı alanlar (bazı uyumlu sunucular) */
+  cache_read_input_tokens?: number
+  cache_creation_input_tokens?: number
+}
 interface Chunk {
+  id?: string
   choices?: ChunkChoice[]
-  usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number } | null
+  usage?: WireUsage | null
   error?: { message?: string } | string
 }
 
 interface FullResponse {
+  id?: string
   choices?: Array<{
     message?: {
       content?: string | null
@@ -96,13 +124,26 @@ interface FullResponse {
   error?: Chunk['error']
 }
 
-function usageEvent(u: Chunk['usage']): ProviderChatEvent | null {
+const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined)
+
+/** Sağlayıcı kullanım nesnesini normalleştirir. Token bildirilmediyse null (tahmin üretilmez). */
+export function usageEvent(u: Chunk['usage'], id?: string): ProviderChatEvent | null {
   if (!u || !(u.prompt_tokens || u.completion_tokens)) return null
+  const cached = num(u.prompt_tokens_details?.cached_tokens) ?? num(u.cache_read_input_tokens)
+  const write = num(u.prompt_tokens_details?.cache_write_tokens) ?? num(u.cache_creation_input_tokens)
+  const reasoning = num(u.completion_tokens_details?.reasoning_tokens)
+  const total = num(u.total_tokens)
+  const cost = num(u.cost)
   return {
     type: 'usage',
     promptTokens: u.prompt_tokens ?? 0,
     completionTokens: u.completion_tokens ?? 0,
-    ...(typeof u.cost === 'number' && Number.isFinite(u.cost) ? { costUsd: u.cost } : {})
+    ...(cost !== undefined ? { costUsd: cost } : {}),
+    ...(cached !== undefined ? { cachedTokens: cached } : {}),
+    ...(write !== undefined ? { cacheWriteTokens: write } : {}),
+    ...(reasoning !== undefined ? { reasoningTokens: reasoning } : {}),
+    ...(total !== undefined ? { totalTokens: total } : {}),
+    ...(id ? { generationId: id } : {})
   }
 }
 
@@ -169,7 +210,7 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
     for (const [i, tc] of (choice?.message?.tool_calls ?? []).entries()) {
       if (tc.function?.name) yield { type: 'tool_call', id: tc.id || `call_${i}_${Date.now().toString(36)}`, name: tc.function.name, args: tc.function.arguments || '{}' }
     }
-    const u = usageEvent(full.usage)
+    const u = usageEvent(full.usage, full.id)
     if (u) yield u
     yield { type: 'done', finishReason: choice?.finish_reason ?? 'stop' }
     return
@@ -204,7 +245,7 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
       calls.set(idx, cur)
     }
     if (choice?.finish_reason) finishReason = choice.finish_reason
-    const u = usageEvent(chunk.usage)
+    const u = usageEvent(chunk.usage, chunk.id)
     if (u) yield u
   }
   if (!opts.signal.aborted) {

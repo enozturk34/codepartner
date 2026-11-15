@@ -136,5 +136,110 @@ export const MIGRATIONS: readonly string[] = [
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL
   );
+  `,
+  /* 6 — Aşama 9.0: ajan kayıtları/olayları, kullanım (token) kayıtları, fiyat anlık görüntüleri, bütçeler.
+     Çift sayım yok: her usage kaydı tek bir ajana (agent_id) aittir; üst toplam = alt ağaç toplamı,
+     oturum toplamı = kök oturumun (session_id) kayıtları. */ `
+  CREATE TABLE agents (
+    id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    root_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    parent_agent_id TEXT REFERENCES agents(id) ON DELETE CASCADE,
+    tool_call_id TEXT,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    task TEXT NOT NULL,
+    instruction TEXT,
+    category TEXT,
+    status TEXT NOT NULL CHECK (status IN ('queued','planning','running','waiting_tool','waiting_approval','paused','completed','failed','cancelled')),
+    provider_id TEXT,
+    model_id TEXT,
+    backend TEXT NOT NULL DEFAULT 'native',
+    steps INTEGER NOT NULL DEFAULT 0,
+    tool_call_count INTEGER NOT NULL DEFAULT 0,
+    files_read TEXT NOT NULL DEFAULT '[]',
+    files_changed TEXT NOT NULL DEFAULT '[]',
+    last_action TEXT,
+    current_action TEXT,
+    error TEXT,
+    retry_of TEXT REFERENCES agents(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER
+  );
+  CREATE INDEX idx_agents_root ON agents(root_session_id, created_at);
+  CREATE INDEX idx_agents_parent ON agents(parent_agent_id);
+  CREATE INDEX idx_agents_status ON agents(status);
+  CREATE TABLE agent_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    data TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_agent_events_agent ON agent_events(agent_id, id);
+  ALTER TABLE tool_calls ADD COLUMN agent_id TEXT;
+  CREATE TABLE model_pricing (
+    id TEXT PRIMARY KEY,
+    provider_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    prompt REAL,
+    completion REAL,
+    cache_read REAL,
+    cache_write REAL,
+    reasoning REAL,
+    currency TEXT NOT NULL DEFAULT 'USD',
+    variable INTEGER NOT NULL DEFAULT 0,
+    free INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX idx_model_pricing_model ON model_pricing(provider_id, model_id, created_at DESC);
+  CREATE TABLE usage_records (
+    id TEXT PRIMARY KEY,
+    agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
+    parent_agent_id TEXT,
+    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    agent_session_id TEXT,
+    project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+    provider_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    locality TEXT NOT NULL CHECK (locality IN ('local','cloud')),
+    backend TEXT NOT NULL DEFAULT 'native',
+    provider_request_id TEXT,
+    run_id TEXT,
+    purpose TEXT NOT NULL DEFAULT 'agent',
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cached_tokens INTEGER,
+    cache_write_tokens INTEGER,
+    reasoning_tokens INTEGER,
+    total_tokens INTEGER,
+    usage_source TEXT NOT NULL CHECK (usage_source IN ('provider','estimated','unavailable','cache')),
+    cost_usd REAL,
+    cost_source TEXT NOT NULL CHECK (cost_source IN ('provider','pricing','estimated','free','local','cache','unavailable')),
+    pricing_id TEXT REFERENCES model_pricing(id),
+    requested_at INTEGER NOT NULL,
+    responded_at INTEGER,
+    status TEXT NOT NULL CHECK (status IN ('ok','error','cancelled')),
+    finish_reason TEXT
+  );
+  CREATE INDEX idx_usage_session ON usage_records(session_id, requested_at);
+  CREATE INDEX idx_usage_agent ON usage_records(agent_id);
+  CREATE INDEX idx_usage_time ON usage_records(requested_at);
+  CREATE TABLE cost_budgets (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL CHECK (scope IN ('session','project','agent','daily')),
+    scope_id TEXT,
+    limit_usd REAL,
+    limit_tokens INTEGER,
+    local_limit_tokens INTEGER,
+    warn_ratio REAL NOT NULL DEFAULT 0.8,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL
+  );
   `
 ]

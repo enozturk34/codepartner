@@ -26,6 +26,7 @@ import type { AttachmentStore } from '../computer/attachments'
 import type { McpManager } from '../mcp/manager'
 import { testOpenRouterKey } from '../providers/openrouter'
 import type { CustomProvider, ModelRef, ProviderStatus } from '@shared/types'
+import { agentDetail, buildSummary, listAgents } from '../usage/summary'
 
 export interface MainContext {
   repos: Repos
@@ -394,4 +395,25 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('terminal:list', S['terminal:list'], () => ptys.list())
   router.on('terminal:write', T['terminal:write'], ({ id, data }) => ptys.write(id, data))
   router.on('terminal:resize', T['terminal:resize'], ({ id, cols, rows }) => ptys.resize(id, cols, rows))
+
+  // ---------- Ajan Yönetim Merkezi, kullanım ve bütçe (Aşama 9.0) ----------
+  const plans = (sid: string) => agent.getPlan(sid)
+  router.handle('agents:list', S['agents:list'], ({ filters, limit }) => listAgents(repos, { ...filters, limit }, plans))
+  router.handle('agents:get', S['agents:get'], ({ id }) => agentDetail(repos, registry, id, plans, (sid) => agent.isBusy(sid)))
+  router.handle('agents:control', S['agents:control'], ({ id, action }) => {
+    if (action === 'retry') return { ok: true, requestId: agent.retryAgent(id).requestId }
+    const ok = action === 'pause' ? agent.pauseAgent(id) : action === 'resume' ? agent.resumeAgent(id) : agent.cancelAgent(id)
+    return { ok }
+  })
+  router.handle('usage:summary', S['usage:summary'], ({ filters }) => buildSummary(repos, filters))
+  router.handle('usage:records', S['usage:records'], ({ filters, limit }) => repos.usage.list(filters, limit ?? 200))
+  router.handle('budgets:list', S['budgets:list'], () => agent.budgets.list())
+  router.handle('budgets:save', S['budgets:save'], (b) => {
+    if (b.scope === 'session') repos.sessions.get(b.scopeId!)
+    if (b.scope === 'project') repos.projects.get(b.scopeId!)
+    return agent.budgets.status(repos.budgets.save(b))
+  })
+  router.handle('budgets:remove', S['budgets:remove'], ({ id }) => repos.budgets.remove(id))
+  router.handle('budgets:pending', S['budgets:pending'], () => agent.pendingBudgetApprovals())
+  router.handle('budgets:decide', S['budgets:decide'], ({ id, decision }) => ({ ok: agent.decideBudget(id, decision) }))
 }

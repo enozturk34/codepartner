@@ -1,5 +1,6 @@
 // Main, preload ve renderer arasında paylaşılan veri tipleri.
 // Bu dosya Node veya DOM API'si içermez.
+export * from './agent-types'
 
 export type PermissionMode = 'ask' | 'auto' | 'bypass'
 
@@ -140,6 +141,8 @@ export interface MessageMeta {
   attachments?: string[]
   /** user: ajan çalışırken araya giren mesaj */
   interjection?: boolean
+  /** user: Ajan Yönetim Merkezi'nden "yeniden dene" ile oluşturuldu (önceki ajan kaydı) */
+  retryOfAgent?: string
   /** system: bağlam sıkıştırma özeti — `upTo` dahil önceki mesajların yerini tutar */
   summary?: { upTo: string; messageCount: number }
   /** assistant: metin protokolüyle (tool calling olmadan) çalışıldı */
@@ -342,6 +345,16 @@ export interface CustomProvider {
 export interface ModelPricing {
   prompt: number
   completion: number
+  /** Önbellekten okunan giriş tokenı (sağlayıcı bildirirse) */
+  cacheRead?: number
+  /** Önbelleğe yazılan giriş tokenı (sağlayıcı bildirirse) */
+  cacheWrite?: number
+  /** İç akıl yürütme tokenı (sağlayıcı ayrı fiyatlandırırsa) */
+  reasoning?: number
+  /** Para birimi (OpenRouter: USD) */
+  currency?: 'USD'
+  /** Fiyatın kaynaktan alındığı zaman */
+  fetchedAt?: number
 }
 
 export interface ModelCapabilities {
@@ -365,6 +378,8 @@ export interface ModelInfo {
   family?: string
   /** Bilinmiyorsa veya değişkense (yönlendiriciler) yok */
   pricing?: ModelPricing
+  /** Fiyat değişken (OpenRouter yönlendiricileri -1 bildirir) */
+  pricingVariable?: boolean
   free?: boolean
   description?: string
 }

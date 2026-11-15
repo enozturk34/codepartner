@@ -17,6 +17,7 @@ import { ChatView } from './components/chat/ChatView'
 import { SettingsView } from './components/settings/SettingsView'
 import { TerminalPanel } from './components/terminal/TerminalPanel'
 import { cn } from './lib/utils'
+import { AgentsView } from './components/agents/AgentsView'
 
 let booted = false
 
@@ -77,6 +78,8 @@ export function App() {
         <Header />
         {view === 'settings' ? (
           <SettingsView />
+        ) : view === 'agents' ? (
+          <AgentsView />
         ) : project ? (
           <div className="flex min-h-0 flex-1">
             <ChatView />

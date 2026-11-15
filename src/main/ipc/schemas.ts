@@ -10,6 +10,18 @@ const apiKeySchema = z
   .max(500)
   .regex(/^[\x21-\x7e]+$/, 'API anahtarı boşluk veya özel karakter içeremez')
 const none = z.undefined()
+const usageFilters = z
+  .object({
+    projectId: id.optional(),
+    sessionId: id.optional(),
+    from: z.number().int().min(0).optional(),
+    to: z.number().int().min(0).optional(),
+    providerId: providerIdSchema.optional(),
+    modelId: z.string().min(1).max(300).optional(),
+    role: z.enum(['main', 'research', 'code', 'test', 'review']).optional(),
+    status: z.enum(['queued', 'planning', 'running', 'waiting_tool', 'waiting_approval', 'paused', 'completed', 'failed', 'cancelled']).optional()
+  })
+  .strict()
 
 const partialSettings = z
   .object({
@@ -178,7 +190,30 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
     rows: z.number().int().min(1).max(500)
   }),
   'terminal:kill': z.object({ id }),
-  'terminal:list': none
+  'terminal:list': none,
+  'agents:list': z.object({ filters: usageFilters, limit: z.number().int().min(1).max(5000).optional() }),
+  'agents:get': z.object({ id }),
+  'agents:control': z.object({ id, action: z.enum(['pause', 'resume', 'cancel', 'retry']) }),
+  'usage:summary': z.object({ filters: usageFilters }),
+  'usage:records': z.object({ filters: usageFilters, limit: z.number().int().min(1).max(5000).optional() }),
+  'budgets:list': none,
+  'budgets:save': z
+    .object({
+      id: id.optional(),
+      scope: z.enum(['session', 'project', 'agent', 'daily']),
+      scopeId: id.nullable(),
+      limitUsd: z.number().positive().max(100_000).nullable(),
+      limitTokens: z.number().int().positive().max(10_000_000_000).nullable(),
+      localLimitTokens: z.number().int().positive().max(10_000_000_000).nullable(),
+      warnRatio: z.number().min(0.5).max(0.99),
+      enabled: z.boolean()
+    })
+    .strict()
+    .refine((b) => (b.scope === 'session' || b.scope === 'project') === (b.scopeId !== null), 'Oturum/proje bütçesi bir kapsam kimliği gerektirir; ajan ve günlük bütçede olmamalı')
+    .refine((b) => b.limitUsd !== null || b.limitTokens !== null || b.localLimitTokens !== null, 'En az bir sınır girin'),
+  'budgets:remove': z.object({ id }),
+  'budgets:pending': none,
+  'budgets:decide': z.object({ id, decision: z.enum(['continue', 'stop']) })
 }
 
 export const sendSchemas: { [C in SendChannel]: ZodType<SendMap[C]> } = {

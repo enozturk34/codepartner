@@ -60,6 +60,8 @@ if (!app.requestSingleInstanceLock()) {
     const opened = openDatabase(dbFile)
     db = opened.db
     const repos = createRepos(db)
+    // Önceki çalıştırmada yarıda kalan ajanlar kaybolmasın: "iptal" olarak işaretlenir
+    repos.agents.markInterrupted()
     const settings = new SettingsService(repos.kv)
     // Sağlayıcı API anahtarları: Windows DPAPI (safeStorage) ile şifrelenir
     const secrets = new SecretStore(db, safeStorage)
@@ -100,7 +102,9 @@ if (!app.requestSingleInstanceLock()) {
         attachments,
         ownPids: () => new Set([process.pid, ...app.getAppMetrics().map((m) => m.pid)])
       },
-      emit: (ev) => emit('chat:event', ev)
+      emit: (ev) => emit('chat:event', ev),
+      emitAgent: (ev) => emit('agents:event', ev),
+      emitBudget: (ev) => emit('budget:event', ev)
     })
 
     // Acil durdurma: CodePartner arka plandayken de çalışan genel kısayol

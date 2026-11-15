@@ -45,7 +45,7 @@ export function Header() {
   return (
     <header className="drag flex h-11 shrink-0 items-center gap-3 border-b border-border bg-bg pl-4 pr-[150px]">
       <div className="flex min-w-0 items-center gap-2">
-        <span className="truncate text-[13px] font-medium">{view === 'settings' ? 'Ayarlar' : (project?.name ?? 'CodePartner')}</span>
+        <span className="truncate text-[13px] font-medium">{view === 'settings' ? 'Ayarlar' : view === 'agents' ? 'Ajan Yönetim Merkezi' : view === 'performance' ? 'Model Performansı' : (project?.name ?? 'CodePartner')}</span>
         {view === 'chat' && session && <span className="truncate text-[13px] text-subtle">/ {session.title}</span>}
       </div>
 

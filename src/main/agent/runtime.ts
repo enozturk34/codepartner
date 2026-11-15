@@ -4,7 +4,15 @@
 // Araç çağrısı ÜRETİMİ (model) ile ÇALIŞTIRMA kararı (bu sınıf + PermissionEngine) ayrıdır.
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
+import path from 'node:path'
+import { FINAL_AGENT_STATUSES } from '@shared/types'
 import type {
+  AgentEventType,
+  AgentLiveEvent,
+  AgentStatus,
+  BudgetApprovalRequest,
+  BudgetEvent,
+  ModelInfo,
   AgentRunState,
   ApprovalDecision,
   ChatStreamEvent,
@@ -43,6 +51,10 @@ import type { UiaHost } from '../computer/uia-host'
 import type { BrowserManager } from '../computer/browser'
 import type { AttachmentStore } from '../computer/attachments'
 import { createLogger } from '../logger'
+import { AgentTracker } from './tracker'
+import { categorize } from './categorize'
+import { UsageEngine, type LlmCallRecord, type ProviderUsage } from '../usage/usage-engine'
+import { BudgetService } from '../usage/budget'
 
 const log = createLogger('agent')
 
@@ -76,6 +88,32 @@ interface Run {
   /** Ana ajanın o an akan yanıtı (iptal/hata durumunda kaydedilir) */
   partial: string
   lastMeta: MessageMeta
+  /** Ana ajanın kaydı (Ajan Yönetim Merkezi) */
+  agentId: string
+  /** Bütçe kararları (bütçe kimliği → karar) — bu görev boyunca geçerli */
+  budgetDecisions: Map<string, 'continue' | 'stop'>
+  /** Bu görevde uyarısı gösterilmiş bütçeler */
+  budgetWarned: Set<string>
+}
+
+/**
+ * Tek bir ajanın (ana veya alt) denetim tutamacı. Alt ajanın kendi AbortController'ı vardır:
+ * alt ajan iptali yalnızca onu durdurur; ana görev iptali (run.controller) tüm alt ajanları da durdurur.
+ */
+interface AgentHandle {
+  id: string
+  name: string
+  isMain: boolean
+  parentId: string | null
+  requestId: string
+  controller: AbortController
+  signal: AbortSignal
+  paused: boolean
+  waiters: Array<() => void>
+  /** Bu ajanın onay bekleyen araç çağrıları */
+  approvals: Set<string>
+  /** Duraklatılmadan önceki durum (devam edince geri yüklenir) */
+  resumeStatus: AgentStatus
 }
 
 interface LoopScope {
@@ -89,6 +127,7 @@ interface LoopScope {
   /** İlgili dosya seçimi için sorgu */
   task?: string
   lockOwner: LockOwner
+  agent: AgentHandle
 }
 
 const SUMMARY_PROMPT = [
@@ -135,6 +174,10 @@ export interface AgentDeps {
     ownPids(): Set<number>
   }
   emit: (ev: ChatStreamEvent) => void
+  /** Ajan Yönetim Merkezi canlı olayları (Aşama 9.0) */
+  emitAgent?: (ev: AgentLiveEvent) => void
+  /** Bütçe uyarıları ve onay istekleri */
+  emitBudget?: (ev: BudgetEvent) => void
   stream?: StreamFn
 }
 
@@ -149,9 +192,17 @@ export class AgentRuntime {
   private readonly subCalls = new Map<string, Set<string>>()
   private readonly plans = new Map<string, PlanStep[]>()
   private readonly stream: StreamFn
+  private readonly handles = new Map<string, AgentHandle>()
+  private readonly budgetWaits = new Map<string, { request: BudgetApprovalRequest; resolve: (d: 'continue' | 'stop') => void }>()
+  readonly tracker: AgentTracker
+  readonly usage: UsageEngine
+  readonly budgets: BudgetService
 
   constructor(private readonly d: AgentDeps) {
     this.stream = d.stream ?? streamChat
+    this.tracker = new AgentTracker(d.repos, (ev) => d.emitAgent?.(ev), (sid) => this.getPlan(sid))
+    this.usage = new UsageEngine(d.repos)
+    this.budgets = new BudgetService(d.repos)
   }
 
   // ---------------- Dış API ----------------
@@ -172,8 +223,8 @@ export class AgentRuntime {
    * Yeni bir görev başlatır. Oturumda zaten bir görev çalışıyorsa mesaj "araya girme" olarak
    * kaydedilir ve ajan bir sonraki adımda onu görür.
    */
-  send(sessionId: string, content: string): { requestId: string; interjected: boolean; done: Promise<void> } {
-    const { repos, settings } = this.d
+  send(sessionId: string, content: string, opts: { retryOf?: string } = {}): { requestId: string; interjected: boolean; done: Promise<void> } {
+    const { repos } = this.d
     const session = repos.sessions.get(sessionId)
     const running = this.runFor(sessionId)
     if (running) {
@@ -181,6 +232,79 @@ export class AgentRuntime {
       this.d.emit({ type: 'message', sessionId, requestId: running.requestId, message })
       return { requestId: running.requestId, interjected: true, done: Promise.resolve() }
     }
+    this.assertRunnable(session)
+
+    const userMessage = repos.messages.add(sessionId, 'user', content)
+    if (session.title === DEFAULT_TITLE) {
+      repos.sessions.rename(sessionId, content.replace(/\s+/g, ' ').trim().slice(0, 60) || DEFAULT_TITLE)
+    }
+    const run = this.newRun(sessionId)
+    const agent = this.tracker.create({
+      requestId: run.requestId,
+      rootSessionId: sessionId,
+      sessionId,
+      projectId: session.projectId,
+      parentAgentId: null,
+      toolCallId: null,
+      name: 'Ana ajan',
+      role: 'main',
+      task: content,
+      instruction: null,
+      category: categorize(content, 'main'),
+      providerId: session.providerId,
+      modelId: session.modelId,
+      backend: 'native',
+      retryOf: opts.retryOf ?? null
+    })
+    run.agentId = agent.id
+    this.handles.set(agent.id, this.mainHandle(run, agent.name))
+    this.runs.set(run.requestId, run)
+    this.d.emit({ type: 'start', sessionId, requestId: run.requestId, userMessage })
+    const done = this.execute(run).finally(() => {
+      this.runs.delete(run.requestId)
+      this.handles.delete(agent.id)
+    })
+    return { requestId: run.requestId, interjected: false, done }
+  }
+
+  private newRun(sessionId: string): Run {
+    return {
+      requestId: randomUUID(),
+      sessionId,
+      controller: new AbortController(),
+      paused: false,
+      resumeWaiters: [],
+      approvals: new Map(),
+      step: 0,
+      maxSteps: this.d.settings.get().agent.maxSteps,
+      checkpointTried: false,
+      cloud: false,
+      partial: '',
+      lastMeta: {},
+      agentId: '',
+      budgetDecisions: new Map(),
+      budgetWarned: new Set()
+    }
+  }
+
+  private mainHandle(run: Run, name: string): AgentHandle {
+    return {
+      id: run.agentId,
+      name,
+      isMain: true,
+      parentId: null,
+      requestId: run.requestId,
+      controller: run.controller,
+      signal: run.controller.signal,
+      paused: false,
+      waiters: [],
+      approvals: new Set(),
+      resumeStatus: 'running'
+    }
+  }
+
+  /** Oturumda görev başlatılabilir mi (proje, model, sağlayıcı, anahtar) */
+  private assertRunnable(session: ReturnType<Repos['sessions']['get']>): void {
     if (!session.projectId) throw new AgentError('Oturum bir projeye bağlı değil.', 'NO_PROJECT')
     if (!session.providerId || !session.modelId) throw new AgentError('Önce bir model seçin.', 'NO_MODEL')
     let provider: ResolvedProvider
@@ -193,29 +317,6 @@ export class AgentRuntime {
     if (provider.requiresKey && !this.d.providers.hasKey(provider.id)) {
       throw new AgentError(`${provider.name} API anahtarı ayarlanmamış. Ayarlar → ${provider.name} bölümünden ekleyin.`, 'NO_KEY')
     }
-
-    const userMessage = repos.messages.add(sessionId, 'user', content)
-    if (session.title === DEFAULT_TITLE) {
-      repos.sessions.rename(sessionId, content.replace(/\s+/g, ' ').trim().slice(0, 60) || DEFAULT_TITLE)
-    }
-    const run: Run = {
-      requestId: randomUUID(),
-      sessionId,
-      controller: new AbortController(),
-      paused: false,
-      resumeWaiters: [],
-      approvals: new Map(),
-      step: 0,
-      maxSteps: settings.get().agent.maxSteps,
-      checkpointTried: false,
-      cloud: false,
-      partial: '',
-      lastMeta: {}
-    }
-    this.runs.set(run.requestId, run)
-    this.d.emit({ type: 'start', sessionId, requestId: run.requestId, userMessage })
-    const done = this.execute(run).finally(() => this.runs.delete(run.requestId))
-    return { requestId: run.requestId, interjected: false, done }
   }
 
   cancel(requestId: string): boolean {
@@ -226,6 +327,18 @@ export class AgentRuntime {
     run.approvals.clear()
     run.paused = false
     run.resumeWaiters.splice(0).forEach((w) => w())
+    for (const [id, w] of [...this.budgetWaits]) {
+      if (w.request.requestId !== requestId) continue
+      this.budgetWaits.delete(id)
+      w.resolve('stop')
+      this.d.emitBudget?.({ type: 'resolved', id, decision: 'stop' })
+    }
+    // Ana görev iptal edilince tüm alt ajanlar da iptal edilir (sinyalleri ana sinyale bağlı)
+    for (const h of this.handles.values()) {
+      if (h.requestId !== requestId) continue
+      h.paused = false
+      h.waiters.splice(0).forEach((w) => w())
+    }
     return true
   }
 
@@ -238,6 +351,7 @@ export class AgentRuntime {
     if (!run || run.paused) return false
     run.paused = true
     this.state(run, 'paused')
+    for (const h of this.handles.values()) if (h.requestId === requestId && !h.paused) this.markPaused(h)
     return true
   }
 
@@ -247,7 +361,207 @@ export class AgentRuntime {
     run.paused = false
     run.resumeWaiters.splice(0).forEach((w) => w())
     this.state(run, run.approvals.size ? 'awaiting_approval' : 'running')
+    for (const h of this.handles.values()) {
+      if (h.requestId !== requestId || h.paused) continue
+      this.markResumed(h)
+      h.waiters.splice(0).forEach((w) => w())
+    }
     return true
+  }
+
+  // ---------------- Ajan denetimleri (Ajan Yönetim Merkezi) ----------------
+
+  private markPaused(h: AgentHandle): void {
+    const cur = this.d.repos.agents.find(h.id)
+    if (!cur || FINAL_AGENT_STATUSES.includes(cur.status)) return
+    if (cur.status !== 'paused') h.resumeStatus = cur.status
+    this.tracker.update(h.id, { status: 'paused' }, 'AgentPaused')
+  }
+
+  private markResumed(h: AgentHandle): void {
+    const cur = this.d.repos.agents.find(h.id)
+    if (!cur || FINAL_AGENT_STATUSES.includes(cur.status)) return
+    this.tracker.update(h.id, { status: h.resumeStatus }, 'AgentResumed')
+  }
+
+  /** Durum günceller; ajan duraklatılmışsa durum "Paused" kalır, devamda geri yüklenecek durum güncellenir */
+  private setStatus(h: AgentHandle, status: AgentStatus, extra: Parameters<Repos['agents']['update']>[1] = {}, type?: AgentEventType, data: Record<string, unknown> | null = null): void {
+    const paused = h.paused || !!this.runs.get(h.requestId)?.paused
+    if (paused) h.resumeStatus = status
+    this.tracker.update(h.id, { ...(paused ? {} : { status }), ...extra }, type, data)
+  }
+
+  /** Canlı (çalışan) ajan kimlikleri */
+  liveAgentIds(): string[] {
+    return [...this.handles.keys()]
+  }
+
+  /** Tek bir ajanı duraklatır. Ana ajan duraklatılırsa tüm görev (alt ajanlar dahil) duraklar. */
+  pauseAgent(agentId: string): boolean {
+    const h = this.handles.get(agentId)
+    if (!h) return false
+    if (h.isMain) return this.pause(h.requestId)
+    if (h.paused) return false
+    h.paused = true
+    this.markPaused(h)
+    return true
+  }
+
+  resumeAgent(agentId: string): boolean {
+    const h = this.handles.get(agentId)
+    if (!h) return false
+    if (h.isMain) return this.resume(h.requestId)
+    if (!h.paused) return false
+    h.paused = false
+    if (!this.runs.get(h.requestId)?.paused) {
+      this.markResumed(h)
+      h.waiters.splice(0).forEach((w) => w())
+    }
+    return true
+  }
+
+  /**
+   * Ajanı iptal eder. Alt ajan iptali yalnızca o alt ajanı durdurur: kardeşleri ve ana ajan devam eder,
+   * ana ajan iptal raporunu araç sonucu olarak alır. Ana ajan iptali tüm görevi ve alt ajanlarını iptal eder.
+   */
+  cancelAgent(agentId: string): boolean {
+    const h = this.handles.get(agentId)
+    if (!h) return false
+    if (h.isMain) return this.cancel(h.requestId)
+    h.controller.abort()
+    const run = this.runs.get(h.requestId)
+    for (const id of h.approvals) {
+      const resolve = run?.approvals.get(id)
+      if (resolve) {
+        run!.approvals.delete(id)
+        resolve('cancelled')
+      }
+    }
+    h.approvals.clear()
+    for (const [id, w] of [...this.budgetWaits]) {
+      if (w.request.agentId !== h.id) continue
+      this.budgetWaits.delete(id)
+      w.resolve('stop')
+      this.d.emitBudget?.({ type: 'resolved', id, decision: 'stop' })
+    }
+    h.paused = false
+    h.waiters.splice(0).forEach((w) => w())
+    return true
+  }
+
+  /** Başarısız/iptal edilmiş bir ajanı aynı görevle yeniden çalıştırır (yeni kayıt, retry_of ile bağlı) */
+  retryAgent(agentId: string): { requestId: string } {
+    const a = this.d.repos.agents.get(agentId)
+    if (a.status !== 'failed' && a.status !== 'cancelled') throw new AgentError('Yalnızca başarısız veya iptal edilmiş ajanlar yeniden denenebilir.', 'NOT_RETRYABLE')
+    if (this.isBusy(a.rootSessionId)) throw new AgentError('Bu oturumda çalışan bir görev var; bitmesini bekleyin veya durdurun.', 'BUSY')
+    if (a.role === 'main') return { requestId: this.send(a.rootSessionId, a.task, { retryOf: a.id }).requestId }
+    const { repos } = this.d
+    const sessionId = a.rootSessionId
+    const session = repos.sessions.get(sessionId)
+    this.assertRunnable(session)
+    const role = a.role
+    const userMessage = repos.messages.add(sessionId, 'user', `Alt ajanı yeniden dene (${ROLE_LABEL[role]}): ${a.task}`, { retryOfAgent: a.id })
+    const run = this.newRun(sessionId)
+    run.agentId = a.parentAgentId ?? ''
+    this.runs.set(run.requestId, run)
+    this.d.emit({ type: 'start', sessionId, requestId: run.requestId, userMessage })
+    void (async () => {
+      try {
+        const r = await this.runSubagentCore(run, { role, task: a.task, instruction: a.instruction }, { parentAgentId: a.parentAgentId, toolCallId: null, retryOf: a.id })
+        const message = repos.messages.add(sessionId, 'assistant', r.output, {
+          providerId: session.providerId ?? undefined,
+          modelId: session.modelId ?? undefined,
+          ...(run.controller.signal.aborted ? { cancelled: true } : {})
+        })
+        this.d.emit({ type: 'done', sessionId, requestId: run.requestId, message })
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err)
+        const message = repos.messages.add(sessionId, 'assistant', '', run.controller.signal.aborted ? { cancelled: true } : { error })
+        if (run.controller.signal.aborted) this.d.emit({ type: 'done', sessionId, requestId: run.requestId, message })
+        else this.d.emit({ type: 'error', sessionId, requestId: run.requestId, error, message })
+      } finally {
+        this.runs.delete(run.requestId)
+      }
+    })()
+    return { requestId: run.requestId }
+  }
+
+  /** Bekleyen bütçe onayları */
+  pendingBudgetApprovals(): BudgetApprovalRequest[] {
+    return [...this.budgetWaits.values()].map((w) => w.request)
+  }
+
+  /** Bütçe aşımında kullanıcının kararı: devam (bu görev boyunca) veya durdur */
+  decideBudget(id: string, decision: 'continue' | 'stop'): boolean {
+    const w = this.budgetWaits.get(id)
+    if (!w) return false
+    this.budgetWaits.delete(id)
+    w.resolve(decision)
+    this.d.emitBudget?.({ type: 'resolved', id, decision })
+    return true
+  }
+
+  /**
+   * Yeni bir model çağrısı veya alt ajan görevlendirmesi öncesi bütçe denetimi.
+   * Uyarı eşiğinde bir kez uyarır; sınır aşıldıysa kullanıcı onayı bekler. 'stop' kararı görev boyunca hatırlanır.
+   */
+  private async checkBudget(run: Run, h: AgentHandle, locality: 'local' | 'cloud', kind: 'model_call' | 'spawn'): Promise<'ok' | 'stop'> {
+    const session = this.d.repos.sessions.get(run.sessionId)
+    const evals = this.budgets.evaluate({ sessionId: run.sessionId, projectId: session.projectId, agentId: h.id }, locality)
+    for (const e of evals) {
+      const key = `${e.budget.id}:${e.budget.scope === 'agent' ? h.id : ''}`
+      if (e.relevantState === 'warning' && !run.budgetWarned.has(key)) {
+        run.budgetWarned.add(key)
+        const message = `${e.label} uyarı eşiğinde: ${e.detail}`
+        this.tracker.event(h.id, 'BudgetWarning', { budgetId: e.budget.id, label: e.label, detail: e.detail })
+        this.d.emitBudget?.({ type: 'warning', sessionId: run.sessionId, agentId: h.id, label: e.label, message })
+      }
+      if (e.relevantState !== 'exceeded') continue
+      const prior = run.budgetDecisions.get(key)
+      if (prior === 'continue') continue
+      if (prior === 'stop') return 'stop'
+      const request: BudgetApprovalRequest = {
+        id: randomUUID(),
+        requestId: run.requestId,
+        sessionId: run.sessionId,
+        agentId: h.id,
+        agentName: h.name,
+        budgetId: e.budget.id,
+        label: e.label,
+        kind,
+        reason: `${e.label} aşıldı (${e.detail}). ${kind === 'spawn' ? 'Yeni alt ajan görevlendirmesi' : 'Yeni model çağrısı'} durduruldu; devam etmek için onay verin.`,
+        createdAt: Date.now()
+      }
+      this.tracker.event(h.id, 'BudgetExceeded', { budgetId: e.budget.id, label: e.label, detail: e.detail, kind })
+      this.setStatus(h, 'waiting_approval', { currentAction: 'Bütçe onayı bekleniyor' })
+      const decision = await new Promise<'continue' | 'stop'>((resolve) => {
+        this.budgetWaits.set(request.id, { request, resolve })
+        this.d.emitBudget?.({ type: 'approval', request })
+      })
+      run.budgetDecisions.set(key, decision)
+      if (decision === 'stop') return 'stop'
+      this.setStatus(h, 'running', { currentAction: null })
+    }
+    return 'ok'
+  }
+
+  private recordUsage(h: AgentHandle | null, c: Omit<LlmCallRecord, 'agentId' | 'parentAgentId'>): void {
+    try {
+      const rec = this.usage.record({ ...c, agentId: h?.id ?? null, parentAgentId: h?.parentId ?? null })
+      if (h) {
+        this.tracker.usageRecorded(h.id, {
+          usageId: rec.id,
+          model: rec.modelId,
+          input: rec.inputTokens,
+          output: rec.outputTokens,
+          costUsd: rec.costUsd,
+          costSource: rec.costSource,
+          usageSource: rec.usageSource
+        })
+      }
+    } catch (err) {
+      log.warn(`kullanım kaydı yazılamadı: ${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   approve(toolCallId: string, decision: ApprovalDecision): boolean {
@@ -268,8 +582,13 @@ export class AgentRuntime {
     this.d.emit({ type: 'state', sessionId: run.sessionId, requestId: run.requestId, state, step: run.step, maxSteps: run.maxSteps })
   }
 
-  private async waitIfPaused(run: Run): Promise<void> {
-    while (run.paused && !run.controller.signal.aborted) await new Promise<void>((r) => run.resumeWaiters.push(r))
+  private async waitIfPaused(run: Run, h?: AgentHandle): Promise<void> {
+    for (;;) {
+      if (h ? h.signal.aborted : run.controller.signal.aborted) return
+      if (run.paused) await new Promise<void>((r) => run.resumeWaiters.push(r))
+      else if (h?.paused) await new Promise<void>((r) => h.waiters.push(r))
+      else return
+    }
   }
 
   private async execute(run: Run): Promise<void> {
@@ -277,6 +596,10 @@ export class AgentRuntime {
     const { sessionId, requestId } = run
     const signal = run.controller.signal
     const owner: LockOwner = { id: run.requestId, label: 'ana ajan' }
+    const h = this.handles.get(run.agentId)!
+    let status: 'completed' | 'failed' | 'cancelled' = 'failed'
+    let failure: string | null = null
+    this.tracker.start(run.agentId)
     try {
       const lastUser = [...repos.messages.list(sessionId)].reverse().find((m) => m.role === 'user')
       const { final } = await this.agentLoop(run, {
@@ -285,16 +608,23 @@ export class AgentRuntime {
         role: null,
         maxSteps: settings.get().agent.maxSteps,
         task: lastUser?.content ?? '',
-        lockOwner: owner
+        lockOwner: owner,
+        agent: h
       })
+      const maxed = final?.meta?.finishReason === 'max_steps'
+      status = signal.aborted || final?.meta?.cancelled ? 'cancelled' : maxed ? 'failed' : 'completed'
+      if (maxed) failure = 'Maksimum adım sınırına ulaşıldı'
       this.d.emit({ type: 'done', sessionId, requestId, message: final })
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err)
       if (signal.aborted) {
+        status = 'cancelled'
         const message = repos.messages.add(sessionId, 'assistant', run.partial, { ...run.lastMeta, cancelled: true })
         this.d.emit({ type: 'done', sessionId, requestId, message })
         return
       }
+      status = 'failed'
+      failure = error
       log.error('ajan hatası', error)
       let message: Message | null = null
       try {
@@ -304,6 +634,7 @@ export class AgentRuntime {
       }
       this.d.emit({ type: 'error', sessionId, requestId, error, message })
     } finally {
+      this.tracker.finish(run.agentId, status, failure)
       this.locks.releaseAll(owner.id)
     }
   }
@@ -317,7 +648,8 @@ export class AgentRuntime {
     const { requestId } = run
     const main = scope.role === null
     const sid = scope.historySessionId
-    const signal = run.controller.signal
+    const h = scope.agent
+    const signal = h.signal
     const agent = settings.get().agent
 
     const session = repos.sessions.get(sid)
@@ -416,14 +748,20 @@ export class AgentRuntime {
         )
         break
       }
-      await this.waitIfPaused(run)
+      await this.waitIfPaused(run, h)
       if (signal.aborted) break
       if (main) this.state(run, 'running')
+      this.tracker.update(h.id, { steps: step })
+      // Bütçe: yeni model çağrısından önce (sürmekte olan çağrı kesilmez)
+      if ((await this.checkBudget(run, h, provider.locality, 'model_call')) === 'stop') {
+        throw new AgentError('Bütçe sınırı aşıldığı için yeni model çağrısı yapılmadı ve görev durduruldu.', 'BUDGET_EXCEEDED')
+      }
+      if (signal.aborted) break
 
       let history = buildHistory(repos.messages.list(sid), protocol, system, budget, imageOpts)
       // Otomatik bağlam sıkıştırma: bütçenin belirli bir oranı aşılınca eski turlar LLM ile özetlenir
       if (main && agent.autoCompactRatio > 0 && history.estimatedTokens > budget * agent.autoCompactRatio) {
-        const summary = await this.compact(run.sessionId, signal).catch((err: unknown) => {
+        const summary = await this.compact(run.sessionId, signal, h).catch((err: unknown) => {
           log.warn(`bağlam sıkıştırılamadı: ${err instanceof Error ? err.message : String(err)}`)
           return null
         })
@@ -435,6 +773,22 @@ export class AgentRuntime {
       let calls: ToolCallRef[] = []
       const meta: MessageMeta = { providerId, modelId, protocol: protocol === 'none' ? undefined : protocol }
       if (main) run.lastMeta = meta
+      this.setStatus(h, 'planning', { currentAction: 'Model yanıtı bekleniyor' }, 'PlanningStarted', { step, model: modelId })
+      const requestedAt = Date.now()
+      let usage: ProviderUsage | null = null
+      let finishReason: string | null = null
+      const usageBase = {
+        sessionId: scope.recordSessionId,
+        agentSessionId: sid,
+        projectId: project.id,
+        providerId,
+        modelId,
+        locality: provider.locality,
+        runId: run.requestId,
+        purpose: 'agent' as const,
+        requestedAt,
+        model
+      }
       try {
         // Anahtar her istekte yeniden çözülür (kullanıcı görev sırasında değiştirmiş olabilir)
         const auth = provider.authHeaders()
@@ -462,14 +816,19 @@ export class AgentRuntime {
           } else if (ev.type === 'tool_call') {
             calls.push({ id: ev.id, name: ev.name, args: ev.args })
           } else if (ev.type === 'usage') {
+            const { type: _t, ...u } = ev
+            usage = u
             meta.usage = { promptTokens: ev.promptTokens, completionTokens: ev.completionTokens }
-            const cost = ev.costUsd ?? estimateCost(meta.usage, model?.pricing)
+            const cost = provider.locality === 'local' ? 0 : (ev.costUsd ?? estimateCost(meta.usage, model?.pricing))
             if (cost !== undefined) meta.costUsd = cost
           } else if (ev.type === 'done') {
             meta.finishReason = ev.finishReason
+            finishReason = ev.finishReason
           }
         }
+        this.recordUsage(h, { ...usageBase, respondedAt: Date.now(), status: signal.aborted ? 'cancelled' : 'ok', finishReason, usage })
       } catch (err) {
+        this.recordUsage(h, { ...usageBase, respondedAt: Date.now(), status: signal.aborted ? 'cancelled' : 'error', finishReason: null, usage })
         const msg = err instanceof Error ? err.message : String(err)
         // Model native tool calling'i desteklemiyorsa metin protokolüne geç ve adımı tekrarla
         if (protocol === 'native' && !signal.aborted && !text && /does not support tools|tools? (?:is|are) not supported|tool_choice|function calling/i.test(msg)) {
@@ -497,6 +856,7 @@ export class AgentRuntime {
         calls = parsed.calls.map((c) => ({ id: `txt_${randomUUID().slice(0, 12)}`, name: c.name, args: c.args }))
       }
       if (calls.length) meta.toolCalls = calls
+      this.setStatus(h, 'running', { currentAction: null })
 
       const assistant = repos.messages.add(sid, 'assistant', content, meta)
       if (main) run.partial = ''
@@ -545,50 +905,126 @@ export class AgentRuntime {
     args: { role: SubagentRole; task: string; files?: string[]; context?: string },
     call: ToolCallRef,
     view: ToolCallView,
-    emit: () => void
+    emit: () => void,
+    parent: AgentHandle
+  ): Promise<{ output: string; isError: boolean }> {
+    const instruction =
+      [args.files?.length ? `İlgili dosyalar: ${args.files.join(', ')}` : '', args.context ? `Ana ajandan ek bağlam:\n${args.context}` : ''].filter(Boolean).join('\n\n') || null
+    return this.runSubagentCore(
+      run,
+      { role: args.role, task: args.task, instruction },
+      {
+        parentAgentId: parent.id,
+        toolCallId: call.id,
+        retryOf: null,
+        onChild: (childId) => {
+          view.childSessionId = childId
+          view.agentRole = args.role
+          this.d.repos.toolCalls.setChildSession(call.id, childId, args.role)
+          emit()
+        }
+      }
+    )
+  }
+
+  /** Alt ajanı kendi tutamacıyla çalıştırır; durumu (tamamlandı/başarısız/iptal) her koşulda kaydedilir. */
+  private async runSubagentCore(
+    run: Run,
+    a: { role: SubagentRole; task: string; instruction: string | null },
+    o: { parentAgentId: string | null; toolCallId: string | null; retryOf: string | null; onChild?: (childSessionId: string) => void }
   ): Promise<{ output: string; isError: boolean }> {
     const { repos, settings } = this.d
     const parent = run.sessionId
-    const child = repos.sessions.createChild(parent, args.role, `${ROLE_LABEL[args.role]}: ${args.task.replace(/\s+/g, ' ').slice(0, 60)}`)
-    view.childSessionId = child.id
-    view.agentRole = args.role
-    repos.toolCalls.setChildSession(call.id, child.id, args.role)
-    emit()
-    const content = [args.task, args.files?.length ? `İlgili dosyalar: ${args.files.join(', ')}` : '', args.context ? `Ana ajandan ek bağlam:\n${args.context}` : '']
-      .filter(Boolean)
-      .join('\n\n')
-    repos.messages.add(child.id, 'user', content)
-    const owner: LockOwner = { id: `${run.requestId}:${call.id}`, label: `${ROLE_LABEL[args.role]} (${call.id.slice(-6)})` }
-    this.subCalls.set(call.id, new Set())
+    const child = repos.sessions.createChild(parent, a.role, `${ROLE_LABEL[a.role]}: ${a.task.replace(/\s+/g, ' ').slice(0, 60)}`)
+    o.onChild?.(child.id)
+    repos.messages.add(child.id, 'user', [a.task, a.instruction].filter(Boolean).join('\n\n'))
+    const rec = this.tracker.create({
+      requestId: run.requestId,
+      rootSessionId: parent,
+      sessionId: child.id,
+      projectId: child.projectId,
+      parentAgentId: o.parentAgentId,
+      toolCallId: o.toolCallId,
+      name: ROLE_LABEL[a.role],
+      role: a.role,
+      task: a.task,
+      instruction: a.instruction,
+      category: categorize(a.task, a.role),
+      providerId: child.providerId,
+      modelId: child.modelId,
+      backend: 'native',
+      retryOf: o.retryOf
+    })
+    const controller = new AbortController()
+    const h: AgentHandle = {
+      id: rec.id,
+      name: rec.name,
+      isMain: false,
+      parentId: o.parentAgentId,
+      requestId: run.requestId,
+      controller,
+      signal: AbortSignal.any([run.controller.signal, controller.signal]),
+      paused: false,
+      waiters: [],
+      approvals: new Set(),
+      resumeStatus: 'running'
+    }
+    this.handles.set(h.id, h)
+    const owner: LockOwner = { id: `${run.requestId}:${h.id}`, label: `${ROLE_LABEL[a.role]} (${h.id.slice(-6)})` }
+    const subKey = o.toolCallId ?? h.id
+    this.subCalls.set(subKey, new Set())
+    let status: 'completed' | 'failed' | 'cancelled' = 'failed'
+    let failure: string | null = null
+    this.tracker.start(h.id)
     try {
+      const maxSteps = settings.get().agent.subagentMaxSteps
       const { final, steps } = await this.agentLoop(run, {
         historySessionId: child.id,
         recordSessionId: parent,
-        role: args.role,
-        parentToolCallId: call.id,
-        maxSteps: settings.get().agent.subagentMaxSteps,
-        task: args.task,
-        lockOwner: owner
+        role: a.role,
+        parentToolCallId: o.toolCallId ?? undefined,
+        maxSteps,
+        task: a.task,
+        lockOwner: owner,
+        agent: h
       })
-      const ids = this.subCalls.get(call.id) ?? new Set<string>()
+      const ids = this.subCalls.get(subKey) ?? new Set<string>()
       const changed = [...new Set(repos.fileChanges.listBySession(parent).filter((c) => c.toolCallId && ids.has(c.toolCallId)).map((c) => c.path))]
+      const cancelled = !!final?.meta?.cancelled || h.signal.aborted
+      const maxed = final?.meta?.finishReason === 'max_steps'
+      status = cancelled ? 'cancelled' : maxed ? 'failed' : 'completed'
+      if (maxed) failure = `Adım sınırına (${maxSteps}) ulaşıldı`
+      if (cancelled && !run.controller.signal.aborted) {
+        return { output: `[${ROLE_LABEL[a.role]} kullanıcı tarafından iptal edildi — ${steps} adım; ana görev devam ediyor]${final?.content?.trim() ? `\n${final.content.trim()}` : ''}`, isError: true }
+      }
       const report = final?.content?.trim() || '(alt ajan rapor yazmadı)'
-      const head = `[${ROLE_LABEL[args.role]} raporu — ${steps} adım${changed.length ? `; değişen dosyalar: ${changed.join(', ')}` : ''}]`
-      const incomplete = !!final?.meta?.cancelled || final?.meta?.finishReason === 'max_steps'
-      return { output: `${head}\n${report.length > 12_000 ? report.slice(0, 12_000) + '\n…' : report}`, isError: incomplete }
+      const head = `[${ROLE_LABEL[a.role]} raporu — ${steps} adım${changed.length ? `; değişen dosyalar: ${changed.join(', ')}` : ''}]`
+      return { output: `${head}\n${report.length > 12_000 ? report.slice(0, 12_000) + '\n…' : report}`, isError: cancelled || maxed }
     } catch (err) {
-      if (run.controller.signal.aborted) throw err
-      return { output: `Alt ajan hatası (${ROLE_LABEL[args.role]}): ${err instanceof Error ? err.message : String(err)}`, isError: true }
+      const msg = err instanceof Error ? err.message : String(err)
+      if (run.controller.signal.aborted) {
+        status = 'cancelled'
+        throw err
+      }
+      if (h.signal.aborted) {
+        status = 'cancelled'
+        return { output: `[${ROLE_LABEL[a.role]} kullanıcı tarafından iptal edildi; ana görev devam ediyor]`, isError: true }
+      }
+      status = 'failed'
+      failure = msg
+      return { output: `Alt ajan hatası (${ROLE_LABEL[a.role]}): ${msg}`, isError: true }
     } finally {
+      this.tracker.finish(h.id, status, failure)
       this.locks.releaseAll(owner.id)
-      this.subCalls.delete(call.id)
+      this.subCalls.delete(subKey)
+      this.handles.delete(h.id)
     }
   }
 
   // ---------------- Bağlam sıkıştırma ----------------
 
   /** Eski konuşma turlarını LLM ile özetler; özet mesajı kaydedilir, sonraki isteklerde eski mesajların yerini alır. */
-  private async compact(sessionId: string, signal?: AbortSignal): Promise<Message | null> {
+  private async compact(sessionId: string, signal?: AbortSignal, h?: AgentHandle): Promise<Message | null> {
     const { repos, catalog } = this.d
     const cand = compactionCandidates(repos.messages.list(sessionId))
     if (!cand) return null
@@ -609,6 +1045,21 @@ export class AgentRuntime {
     if (transcript.length > maxChars) transcript = '…' + transcript.slice(-maxChars)
     const { Authorization: _a, ...headers } = provider.authHeaders()
     let text = ''
+    const requestedAt = Date.now()
+    let usage: ProviderUsage | null = null
+    const base = {
+      sessionId,
+      agentSessionId: sessionId,
+      projectId: session.projectId,
+      providerId: session.providerId!,
+      modelId: session.modelId!,
+      locality: provider.locality,
+      runId: h?.requestId ?? null,
+      purpose: 'compaction' as const,
+      requestedAt,
+      model
+    }
+    try {
     for await (const ev of this.stream({
       baseUrl: provider.chatBaseUrl,
       model: session.modelId!,
@@ -624,6 +1075,15 @@ export class AgentRuntime {
       extraBody: provider.extraBody
     })) {
       if (ev.type === 'text') text += ev.delta
+      else if (ev.type === 'usage') {
+        const { type: _t, ...u } = ev
+        usage = u
+      }
+    }
+    this.recordUsage(h ?? null, { ...base, respondedAt: Date.now(), status: 'ok', usage })
+    } catch (err) {
+      this.recordUsage(h ?? null, { ...base, respondedAt: Date.now(), status: signal?.aborted ? 'cancelled' : 'error', usage })
+      throw err
     }
     const summary = text.trim()
     if (!summary) return null
@@ -713,6 +1173,7 @@ export class AgentRuntime {
     // Kayıtlar (araç çağrısı, değişiklik, kurallar) her zaman ana oturuma yazılır; alt ajan çağrıları da orada görünür
     const recordSession = scope.recordSessionId
     const tool = registry.get(call.name)
+    const h = scope.agent
     const view: ToolCallView = {
       id: call.id,
       sessionId,
@@ -731,9 +1192,11 @@ export class AgentRuntime {
       args: call.args,
       status: 'running',
       parentId: scope.parentToolCallId ?? null,
-      agentRole: scope.role
+      agentRole: scope.role,
+      agentId: h.id
     })
-    if (scope.parentToolCallId) this.subCalls.get(scope.parentToolCallId)?.add(call.id)
+    this.subCalls.get(scope.parentToolCallId ?? h.id)?.add(call.id)
+    let terminalCommand: string | null = null
 
     const emit = (): void => this.d.emit({ type: 'tool', sessionId, requestId, toolCall: { ...view } })
     const finish = (status: ToolStatus, output: string, isError: boolean, extra: Partial<ToolCallView> & { decision?: string } = {}) => {
@@ -741,6 +1204,18 @@ export class AgentRuntime {
       Object.assign(view, rest, { status, output: output.length > 20_000 ? output.slice(0, 20_000) + '\n…' : output, isError })
       repos.toolCalls.update(call.id, { status, output: clipForModel(output), isError, durationMs: view.durationMs, decision })
       emit()
+      const cur = repos.agents.find(h.id)
+      this.setStatus(h, 'running', { currentAction: null, lastAction: view.summary, toolCalls: (cur?.toolCalls ?? 0) + 1 }, 'ToolCallCompleted', {
+        toolCallId: call.id,
+        tool: call.name,
+        summary: view.summary,
+        status,
+        isError,
+        durationMs: view.durationMs ?? null
+      })
+      if (terminalCommand !== null) {
+        this.tracker.event(h.id, 'TerminalCommandCompleted', { toolCallId: call.id, command: terminalCommand, status, isError, output: output.slice(-2000) })
+      }
       return { output, isError }
     }
 
@@ -808,7 +1283,17 @@ export class AgentRuntime {
       repos.toolCalls.update(call.id, { status: 'pending_approval' })
       emit()
       this.state(run, 'awaiting_approval')
-      const answer = await new Promise<ApprovalDecision | 'cancelled'>((resolve) => run.approvals.set(call.id, resolve))
+      h.approvals.add(call.id)
+      this.setStatus(h, 'waiting_approval', { currentAction: `Onay bekleniyor: ${view.summary}` }, 'WaitingForApproval', {
+        toolCallId: call.id,
+        tool: call.name,
+        summary: view.summary,
+        reason: decision.reason
+      })
+      const answer = h.signal.aborted
+        ? 'cancelled'
+        : await new Promise<ApprovalDecision | 'cancelled'>((resolve) => run.approvals.set(call.id, resolve))
+      h.approvals.delete(call.id)
       if (answer === 'cancelled') return finish('cancelled', 'İşlem iptal edildi.', true)
       if (answer === 'deny') {
         return finish('denied', 'Kullanıcı bu işlemi reddetti. Farklı bir yaklaşım dene veya kullanıcıya ne yapmak istediğini sor.', true, { decision: 'deny' })
@@ -825,6 +1310,7 @@ export class AgentRuntime {
       view.approvedBy = 'kullanıcı'
       repos.toolCalls.update(call.id, { status: 'running', decision: answer })
       this.state(run, 'running')
+      this.setStatus(h, 'running', { currentAction: null })
     }
 
     // Görevdeki ilk değiştirici işlemden önce otomatik Git checkpoint
@@ -833,8 +1319,8 @@ export class AgentRuntime {
       await this.autoCheckpoint(run, base)
     }
 
-    await this.waitIfPaused(run)
-    if (run.controller.signal.aborted) return finish('cancelled', 'İşlem iptal edildi.', true)
+    await this.waitIfPaused(run, h)
+    if (h.signal.aborted) return finish('cancelled', 'İşlem iptal edildi.', true)
 
     // Çakışma kontrolü: aynı dosyayı başka bir ajan (alt ajan veya başka oturumdaki görev) düzenliyorsa reddet
     if (tool.category === 'file' && (risk.kind === 'write' || risk.kind === 'delete') && risk.paths?.length) {
@@ -846,26 +1332,44 @@ export class AgentRuntime {
 
     view.status = 'running'
     emit()
+    this.setStatus(h, 'waiting_tool', { currentAction: view.summary }, 'ToolCallStarted', { toolCallId: call.id, tool: call.name, summary: view.summary })
+    if (call.name === 'run_command' && risk.command) {
+      terminalCommand = risk.command
+      this.tracker.event(h.id, 'TerminalCommandStarted', { toolCallId: call.id, command: risk.command })
+    }
+    if (tool.category === 'browser' || tool.category === 'desktop') {
+      const cat = tool.category === 'browser' ? 'browser' : 'computer'
+      if (repos.agents.find(h.id)?.category !== cat) this.tracker.update(h.id, { category: cat })
+    }
 
     // Alt ajan başlatma: araç değil, çalışma zamanının kendisi yürütür
     if (call.name === 'spawn_subagent') {
       if (scope.role) return finish('denied', 'Alt ajanlar başka alt ajan başlatamaz.', true)
+      // Bütçe aşıldıysa yeni ajan görevlendirilmez (kullanıcı onayı olmadan)
+      if ((await this.checkBudget(run, h, this.d.providers.isCloud(repos.sessions.get(run.sessionId).providerId ?? '') ? 'cloud' : 'local', 'spawn')) === 'stop') {
+        return finish('denied', 'Bütçe sınırı aşıldığı için alt ajan başlatılmadı.', true)
+      }
+      if (h.signal.aborted) return finish('cancelled', 'İşlem iptal edildi.', true)
       const started = Date.now()
-      const r = await this.runSubagent(run, args as { role: SubagentRole; task: string; files?: string[]; context?: string }, call, view, emit)
+      const r = await this.runSubagent(run, args as { role: SubagentRole; task: string; files?: string[]; context?: string }, call, view, emit, h)
       view.durationMs = Date.now() - started
-      if (run.controller.signal.aborted) return finish('cancelled', r.output || 'İşlem iptal edildi.', true)
+      if (h.signal.aborted) return finish('cancelled', r.output || 'İşlem iptal edildi.', true)
       return finish(r.isError ? 'error' : 'done', r.output, r.isError, { durationMs: view.durationMs })
     }
 
     const timeout = AbortSignal.timeout(settings.get().agent.toolTimeoutSec * 1000)
-    const signal = AbortSignal.any([run.controller.signal, timeout])
+    const signal = AbortSignal.any([h.signal, timeout])
     const started = Date.now()
     try {
       const ctx: ToolContext = {
         ...base,
         toolCallId: call.id,
         signal,
-        recordChange: (c) => repos.fileChanges.add({ ...c, sessionId: recordSession, toolCallId: call.id, projectId: base.projectId }),
+        recordChange: (c) => {
+          const fc = repos.fileChanges.add({ ...c, sessionId: recordSession, toolCallId: call.id, projectId: base.projectId })
+          this.tracker.fileChanged(h.id, c.path, c.op)
+          return fc
+        },
         backupFile: (abs) => this.d.backups.save(abs)
       }
       const res = await Promise.race([
@@ -873,6 +1377,15 @@ export class AgentRuntime {
         new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }))
       ])
       view.durationMs = Date.now() - started
+      if (!res.isError && (call.name === 'read_file' || call.name === 'inspect_file') && risk.paths?.length) {
+        this.tracker.fileRead(
+          h.id,
+          risk.paths.map((p) => {
+            const rel = path.relative(base.projectRoot, p)
+            return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.split(path.sep).join('/') : p
+          })
+        )
+      }
       const out = finish(res.isError ? 'error' : 'done', res.output, !!res.isError, {
         diff: res.diff,
         fileChangeId: res.fileChangeId,
@@ -882,7 +1395,7 @@ export class AgentRuntime {
       return { ...out, attachments: res.attachments }
     } catch (err) {
       view.durationMs = Date.now() - started
-      if (run.controller.signal.aborted) return finish('cancelled', 'İşlem iptal edildi.', true)
+      if (h.signal.aborted) return finish('cancelled', 'İşlem iptal edildi.', true)
       if (timeout.aborted) return finish('error', `Araç zaman aşımına uğradı (${settings.get().agent.toolTimeoutSec} sn).`, true)
       return finish('error', `Hata: ${err instanceof Error ? err.message : String(err)}`, true)
     }

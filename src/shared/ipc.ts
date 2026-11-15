@@ -3,6 +3,16 @@
 // Preload yalnızca buradaki listelerde yer alan kanalları açar.
 
 import type {
+  AgentDetail,
+  AgentLiveEvent,
+  AgentView,
+  BudgetApprovalRequest,
+  BudgetEvent,
+  BudgetScope,
+  BudgetStatus,
+  UsageFilters,
+  UsageRecordView,
+  UsageSummary,
   AppInfo,
   AppSettings,
   ApprovalDecision,
@@ -155,6 +165,30 @@ export interface InvokeMap {
   }
   'terminal:kill': { in: { id: string }; out: void }
   'terminal:list': { in: void; out: TerminalInfo[] }
+
+  // ---------- Ajan Yönetim Merkezi (Aşama 9.0) ----------
+  'agents:list': { in: { filters: UsageFilters; limit?: number }; out: AgentView[] }
+  'agents:get': { in: { id: string }; out: AgentDetail }
+  'agents:control': { in: { id: string; action: 'pause' | 'resume' | 'cancel' | 'retry' }; out: { ok: boolean; requestId?: string } }
+  'usage:summary': { in: { filters: UsageFilters }; out: UsageSummary }
+  'usage:records': { in: { filters: UsageFilters; limit?: number }; out: UsageRecordView[] }
+  'budgets:list': { in: void; out: BudgetStatus[] }
+  'budgets:save': {
+    in: {
+      id?: string
+      scope: BudgetScope
+      scopeId: string | null
+      limitUsd: number | null
+      limitTokens: number | null
+      localLimitTokens: number | null
+      warnRatio: number
+      enabled: boolean
+    }
+    out: BudgetStatus
+  }
+  'budgets:remove': { in: { id: string }; out: void }
+  'budgets:pending': { in: void; out: BudgetApprovalRequest[] }
+  'budgets:decide': { in: { id: string; decision: 'continue' | 'stop' }; out: { ok: boolean } }
 }
 
 /** renderer → main, tek yönlü (yüksek frekanslı) mesajlar */
@@ -171,6 +205,10 @@ export interface EventMap {
   'chat:event': ChatStreamEvent
   /** Genel kısayolla (Ctrl+Alt+Q) acil durdurma yapıldı */
   'computer:stopped': { stopped: number }
+  /** Ajan durum/olay güncellemesi (canlı aktarım) */
+  'agents:event': AgentLiveEvent
+  /** Bütçe uyarısı / onay isteği / karar */
+  'budget:event': BudgetEvent
 }
 
 export type InvokeChannel = keyof InvokeMap
@@ -245,12 +283,22 @@ export const INVOKE_CHANNELS = [
   'terminal:shells',
   'terminal:create',
   'terminal:kill',
-  'terminal:list'
+  'terminal:list',
+  'agents:list',
+  'agents:get',
+  'agents:control',
+  'usage:summary',
+  'usage:records',
+  'budgets:list',
+  'budgets:save',
+  'budgets:remove',
+  'budgets:pending',
+  'budgets:decide'
 ] as const satisfies readonly InvokeChannel[]
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]
 
-export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped'] as const satisfies readonly EventChannel[]
+export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event'] as const satisfies readonly EventChannel[]
 
 /** Preload'un renderer'a açtığı API */
 export interface CodePartnerBridge {

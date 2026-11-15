@@ -1,0 +1,290 @@
+// Ajan Yönetim Merkezi, kullanım (token) ve maliyet tipleri — Aşama 9.0+.
+// Bu dosya Node veya DOM API'si içermez.
+import type { SubagentRole, ToolCallView, ToolStatus } from './types'
+
+/** Ajan durumları — yalnızca gerçek çalışma zamanı olaylarından türetilir (sahte ilerleme yüzdesi yok) */
+export type AgentStatus =
+  | 'queued'
+  | 'planning'
+  | 'running'
+  | 'waiting_tool'
+  | 'waiting_approval'
+  | 'paused'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+
+export const ACTIVE_AGENT_STATUSES: readonly AgentStatus[] = ['queued', 'planning', 'running', 'waiting_tool', 'waiting_approval', 'paused']
+export const FINAL_AGENT_STATUSES: readonly AgentStatus[] = ['completed', 'failed', 'cancelled']
+
+export type AgentEventType =
+  | 'AgentCreated'
+  | 'AgentStarted'
+  | 'TaskAssigned'
+  | 'PlanningStarted'
+  | 'ToolCallStarted'
+  | 'ToolCallCompleted'
+  | 'FileRead'
+  | 'FileChanged'
+  | 'TerminalCommandStarted'
+  | 'TerminalCommandCompleted'
+  | 'WaitingForApproval'
+  | 'AgentPaused'
+  | 'AgentResumed'
+  | 'AgentCompleted'
+  | 'AgentFailed'
+  | 'AgentCancelled'
+  | 'UsageRecorded'
+  | 'BudgetWarning'
+  | 'BudgetExceeded'
+
+export type AgentRoleId = 'main' | SubagentRole
+
+/** Görev kategorileri (Aşama 9.1 model performansı) */
+export type TaskCategory =
+  | 'architecture'
+  | 'codegen'
+  | 'bugfix'
+  | 'refactor'
+  | 'review'
+  | 'testing'
+  | 'research'
+  | 'docs'
+  | 'browser'
+  | 'computer'
+
+/** Ajanın model çağrılarını yürüten arka uç */
+export type AgentBackend = 'native' | 'claude-agent'
+
+/** Bir ajanın (veya alt ağacının) token/maliyet toplamı. Bilinmeyen değerler toplamlara katılmaz, sayıları ayrıca verilir. */
+export interface TokenTotals {
+  calls: number
+  input: number
+  output: number
+  cached: number
+  cacheWrite: number
+  reasoning: number
+  total: number
+  costUsd: number
+  /** Sağlayıcı token bildirmediği için token sayısı bilinmeyen çağrılar */
+  unknownUsageCalls: number
+  /** Fiyat/maliyet bilinmeyen çağrılar (toplam maliyete katılmadı) */
+  unknownCostCalls: number
+  /** Maliyeti tahmini olan çağrılar (eksik önbellek fiyatı, istemci tarafı tahmin vb.) */
+  estimatedCostCalls: number
+}
+
+export const EMPTY_TOTALS: TokenTotals = {
+  calls: 0,
+  input: 0,
+  output: 0,
+  cached: 0,
+  cacheWrite: 0,
+  reasoning: 0,
+  total: 0,
+  costUsd: 0,
+  unknownUsageCalls: 0,
+  unknownCostCalls: 0,
+  estimatedCostCalls: 0
+}
+
+export function addTotals(a: TokenTotals, b: TokenTotals): TokenTotals {
+  return {
+    calls: a.calls + b.calls,
+    input: a.input + b.input,
+    output: a.output + b.output,
+    cached: a.cached + b.cached,
+    cacheWrite: a.cacheWrite + b.cacheWrite,
+    reasoning: a.reasoning + b.reasoning,
+    total: a.total + b.total,
+    costUsd: a.costUsd + b.costUsd,
+    unknownUsageCalls: a.unknownUsageCalls + b.unknownUsageCalls,
+    unknownCostCalls: a.unknownCostCalls + b.unknownCostCalls,
+    estimatedCostCalls: a.estimatedCostCalls + b.estimatedCostCalls
+  }
+}
+
+export interface AgentView {
+  id: string
+  requestId: string
+  /** Kök (kullanıcıya görünen) oturum */
+  rootSessionId: string
+  /** Ajanın mesaj geçmişinin tutulduğu oturum (alt ajanlarda alt oturum) */
+  sessionId: string
+  projectId: string | null
+  parentAgentId: string | null
+  /** Alt ajanı başlatan spawn_subagent çağrısı */
+  toolCallId: string | null
+  name: string
+  role: AgentRoleId
+  task: string
+  /** Ana ajandan gelen ek talimat/bağlam */
+  instruction: string | null
+  category: TaskCategory | null
+  status: AgentStatus
+  providerId: string | null
+  modelId: string | null
+  backend: AgentBackend
+  createdAt: number
+  startedAt: number | null
+  finishedAt: number | null
+  steps: number
+  toolCalls: number
+  filesRead: string[]
+  filesChanged: string[]
+  lastAction: string | null
+  currentAction: string | null
+  /** Yalnızca gerçek veriden (plan adımı); yoksa null */
+  nextAction: string | null
+  error: string | null
+  retryOf: string | null
+  usage: TokenTotals
+  /** Kendisi + tüm alt ajanları (her kullanım kaydı tek bir ajana aittir; çift sayım yok) */
+  subtreeUsage: TokenTotals
+}
+
+export interface AgentEventRecord {
+  id: number
+  agentId: string
+  type: AgentEventType
+  data: Record<string, unknown> | null
+  createdAt: number
+}
+
+export type UsageSource = 'provider' | 'estimated' | 'unavailable' | 'cache'
+export type CostSource = 'provider' | 'pricing' | 'estimated' | 'free' | 'local' | 'cache' | 'unavailable'
+export type UsagePurpose = 'agent' | 'compaction' | 'benchmark'
+
+export interface UsageRecordView {
+  id: string
+  agentId: string | null
+  parentAgentId: string | null
+  sessionId: string | null
+  agentSessionId: string | null
+  projectId: string | null
+  providerId: string
+  modelId: string
+  locality: 'local' | 'cloud'
+  backend: AgentBackend
+  /** Sağlayıcının yanıt/generation kimliği (varsa) */
+  providerRequestId: string | null
+  runId: string | null
+  purpose: UsagePurpose
+  inputTokens: number | null
+  outputTokens: number | null
+  cachedTokens: number | null
+  cacheWriteTokens: number | null
+  reasoningTokens: number | null
+  totalTokens: number | null
+  usageSource: UsageSource
+  costUsd: number | null
+  costSource: CostSource
+  /** Hesaplamada kullanılan fiyat anlık görüntüsü (geçmiş maliyet eski fiyatla korunur) */
+  pricingId: string | null
+  requestedAt: number
+  respondedAt: number | null
+  status: 'ok' | 'error' | 'cancelled'
+  finishReason: string | null
+}
+
+export interface AgentDetail {
+  agent: AgentView
+  children: AgentView[]
+  /** Kök ajan ve tüm torunları (hiyerarşi çizimi için) */
+  tree: AgentView[]
+  events: AgentEventRecord[]
+  toolCalls: ToolCallView[]
+  terminal: Array<{ toolCallId: string; command: string; output: string; isError: boolean; status: ToolStatus }>
+  errors: string[]
+  usage: UsageRecordView[]
+}
+
+export interface UsageFilters {
+  projectId?: string
+  sessionId?: string
+  from?: number
+  to?: number
+  providerId?: string
+  modelId?: string
+  role?: AgentRoleId
+  status?: AgentStatus
+}
+
+export interface UsageSummary {
+  cards: {
+    activeAgents: number
+    completedAgents: number
+    failedAgents: number
+    cancelledAgents: number
+    input: number
+    output: number
+    total: number
+    costUsd: number
+    calls: number
+    unknownUsageCalls: number
+    unknownCostCalls: number
+    estimatedCostCalls: number
+    topTokenModel: { providerId: string; modelId: string; total: number } | null
+    topCostAgent: { agentId: string; name: string; role: AgentRoleId; costUsd: number } | null
+  }
+  bucket: 'hour' | 'day'
+  tokensOverTime: Array<{ t: number; input: number; output: number }>
+  tokensByModel: Array<{ providerId: string; modelId: string; input: number; output: number; total: number }>
+  costByModel: Array<{ providerId: string; modelId: string; costUsd: number; estimated: boolean; unknown: number }>
+  costByAgent: Array<{ agentId: string; name: string; role: AgentRoleId; costUsd: number }>
+}
+
+export type BudgetScope = 'session' | 'project' | 'agent' | 'daily'
+
+export interface CostBudget {
+  id: string
+  scope: BudgetScope
+  /** session/project kimliği; agent ve daily için null (her ajan için ayrı / günlük toplam) */
+  scopeId: string | null
+  /** Bulut API maliyet sınırı (USD) */
+  limitUsd: number | null
+  /** Bulut modellerin token sınırı */
+  limitTokens: number | null
+  /** Yerel modellerin token sınırı (API maliyeti $0 olduğundan ayrı tutulur) */
+  localLimitTokens: number | null
+  /** Bu orana ulaşılınca uyarı (0.5–0.99) */
+  warnRatio: number
+  enabled: boolean
+  createdAt: number
+}
+
+export interface BudgetStatus {
+  budget: CostBudget
+  label: string
+  spentUsd: number
+  cloudTokens: number
+  localTokens: number
+  /** Maliyeti bilinmeyen çağrı sayısı (bütçe hesabına katılamadı) */
+  unknownCostCalls: number
+  /** En yüksek doluluk oranı */
+  ratio: number
+  state: 'ok' | 'warning' | 'exceeded'
+}
+
+export interface BudgetApprovalRequest {
+  id: string
+  requestId: string
+  sessionId: string
+  agentId: string
+  agentName: string
+  budgetId: string
+  label: string
+  kind: 'model_call' | 'spawn'
+  reason: string
+  createdAt: number
+}
+
+export type BudgetEvent =
+  | { type: 'warning'; sessionId: string; agentId: string; label: string; message: string }
+  | { type: 'approval'; request: BudgetApprovalRequest }
+  | { type: 'resolved'; id: string; decision: 'continue' | 'stop' }
+
+export interface AgentLiveEvent {
+  agent: AgentView
+  event: AgentEventRecord | null
+}

@@ -10,7 +10,8 @@ interface OrModel {
   name?: string
   description?: string
   context_length?: number
-  pricing?: { prompt?: string; completion?: string }
+  /** USD/token (metin). Önbellek/akıl yürütme alanları yalnızca sağlayıcı bildirirse bulunur. */
+  pricing?: { prompt?: string; completion?: string; input_cache_read?: string; input_cache_write?: string; internal_reasoning?: string }
   architecture?: { input_modalities?: string[] }
   supported_parameters?: string[]
   top_provider?: { max_completion_tokens?: number | null }
@@ -25,10 +26,25 @@ function price(v: string | undefined): number | null {
 
 const has = (list: string[] | undefined, x: string): Capability => (list ? (list.includes(x) ? 'yes' : 'no') : 'unknown')
 
-export function mapOpenRouterModel(m: OrModel): ModelInfo {
+export function mapOpenRouterModel(m: OrModel, fetchedAt = Date.now()): ModelInfo {
   const p = price(m.pricing?.prompt)
   const c = price(m.pricing?.completion)
-  const pricing: ModelPricing | undefined = p !== null && c !== null ? { prompt: p, completion: c } : undefined
+  const cr = price(m.pricing?.input_cache_read)
+  const cw = price(m.pricing?.input_cache_write)
+  const r = price(m.pricing?.internal_reasoning)
+  const pricing: ModelPricing | undefined =
+    p !== null && c !== null
+      ? {
+          prompt: p,
+          completion: c,
+          ...(cr !== null ? { cacheRead: cr } : {}),
+          ...(cw !== null ? { cacheWrite: cw } : {}),
+          ...(r !== null && r > 0 ? { reasoning: r } : {}),
+          currency: 'USD',
+          fetchedAt
+        }
+      : undefined
+  const variable = m.pricing?.prompt === '-1' || m.pricing?.completion === '-1'
   const params = m.supported_parameters
   return {
     providerId: 'openrouter',
@@ -36,6 +52,7 @@ export function mapOpenRouterModel(m: OrModel): ModelInfo {
     displayName: m.name ?? m.id,
     description: m.description?.slice(0, 400),
     pricing,
+    ...(variable ? { pricingVariable: true } : {}),
     free: m.id.endsWith(':free') || (pricing ? pricing.prompt === 0 && pricing.completion === 0 : false),
     capabilities: {
       text: true,
@@ -52,7 +69,8 @@ export function mapOpenRouterModel(m: OrModel): ModelInfo {
 export async function fetchOpenRouterCatalog(baseUrl: string, signal?: AbortSignal): Promise<ModelInfo[]> {
   const { data } = await fetchJson<{ data: OrModel[] }>(`${baseUrl}/models`, { signal, timeoutMs: 20_000, headers: OPENROUTER_HEADERS })
   if (!Array.isArray(data)) throw new Error('OpenRouter model listesi beklenen biçimde değil')
-  return data.filter((m) => typeof m.id === 'string').map(mapOpenRouterModel)
+  const now = Date.now()
+  return data.filter((m) => typeof m.id === 'string').map((m) => mapOpenRouterModel(m, now))
 }
 
 /** GET /key — anahtarın geçerliliğini ve kullanım/limit bilgisini döndürür. */
