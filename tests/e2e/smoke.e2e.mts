@@ -103,6 +103,8 @@ const routeE2E = (b: Body, sys: string): ScriptedTurn | null => {
 const orchRoute = (b: Body): ScriptedTurn | null => {
   const sys = String(b.messages?.[0]?.content ?? '')
   if (JSON.stringify(b.messages ?? []).includes('ROUTE-E2E')) return routeE2E(b, sys)
+  // Aşama 10.6: Free Mode görevi (betik sırasını tüketmez)
+  if (JSON.stringify(b.messages ?? []).includes('FREE-E2E')) return { text: 'FREE-E2E yanıtı (yerel model).' }
   if (!JSON.stringify(b.messages ?? []).includes('ORCH-E2E')) return null
   if (sys.startsWith("Sen CodePartner'ın MERKEZİ ORCHESTRATOR")) return { text: JSON.stringify(ORCH_PLAN) }
   if (sys.startsWith("Sen CodePartner'ın merkezi orchestrator modelisin")) return { text: 'ORCH-E2E sentez: araştırma ve inceleme tamamlandı; müzik üretimi bu kurulumda desteklenmiyor.' }
@@ -798,6 +800,10 @@ try {
     await page.getByRole('button', { name: 'Ses (Türkçe)' }).click()
     await page.getByTestId('voice-install').waitFor()
     assert.match(await page.locator('main, body').first().innerText(), /Kurulu değil\. Kurulum ≈300 MB/)
+    // Lisans/atıf satırı voice:status yanıtından gelir (eşzamansız): durum yüklenene kadar beklenir, süre loglanır (10.6)
+    const tAttr = Date.now()
+    await page.getByText(/CC BY 4\.0/).first().waitFor({ timeout: 15000 })
+    console.log(`    (ses durumu ${Date.now() - tAttr} ms sonra yüklendi)`)
     assert.match(await page.locator('body').innerText(), /CC BY 4\.0/)
     const prev = await page.evaluate(async () => window.codepartner.invoke('voice:preview', { text: 'Merhaba' }))
     assert.equal(prev.ok, false)
@@ -815,6 +821,8 @@ try {
     await page.getByRole('button', { name: 'Görsel üretimi' }).click()
     await page.getByTestId('image-install').waitFor()
     assert.match(await page.locator('body').innerText(), /Kurulu değil\. Kurulum ≈\d+(\.\d)? GB indirir/)
+    // Lisans satırı image:status yanıtından gelir (eşzamansız): durum yüklenene kadar beklenir (10.6)
+    await page.getByText(/Apache-2\.0/).first().waitFor({ timeout: 15000 })
     assert.match(await page.locator('body').innerText(), /Apache-2\.0/)
     assert.equal(await page.locator('[data-testid="image-enabled"] button').isDisabled(), true)
     const gen = await page.evaluate(async () => window.codepartner.invoke('image:generate', { prompt: 'deneme' }))
@@ -840,6 +848,12 @@ try {
   })
 
   await step('Merkezi Orchestrator (10.4): ayarlar, yetenekler; plan onayı, bağımlı alt ajanlar, desteklenmeyen görev, Ajan Merkezi', async () => {
+    // Aşama 10.6: Orchestrator + görev başına yönlendirme Intelligent modun özellikleri. Mod seçimi Orchestrator'ı açtığından
+    // bu adımın kendi ayar akışı için önceki durum (kapalı, yönlendirici elle) geri yüklenir.
+    await page.evaluate(async () => {
+      await window.codepartner.invoke('modes:set', { scope: 'global', mode: 'intelligent' })
+      await window.codepartner.invoke('settings:update', { orchestrator: { enabled: false }, router: { mode: 'manual' } })
+    })
     await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
     await page.getByRole('button', { name: 'Merkezi Orchestrator', exact: true }).click()
     await page.locator('#orch-enabled').click()
@@ -987,6 +1001,96 @@ try {
     await page.evaluate(() => window.codepartner.invoke('settings:update', { orchestrator: { enabled: false } }))
   })
 
+  await step("Çalışma modları (10.6): üst menüde Manual/Intelligent/Free; Free paneli ücretsiz katalog; Free'de ücretli oturum modeli yerine yerel model; Ajan Merkezi modu ve maliyet", async () => {
+    // Önceki adım Ajan Merkezi'nde bitti: sohbete dön (nav-agents düğmesi görünümü değiştirir)
+    if (await page.getByTestId('agents-view').count()) await page.getByTestId('nav-agents').click()
+    await page.getByPlaceholder(/CodePartner'a bir görev verin/).waitFor({ timeout: 10000 })
+    const sw = page.getByTestId('opmode-switcher')
+    await sw.waitFor({ timeout: 10000 })
+    // Önceki adımlar Intelligent'ı seçti; mod arayüzden değiştirilir
+    await page.getByTestId('opmode-manual').click()
+    await page.locator('[data-testid="opmode-manual"][aria-checked="true"]').waitFor({ timeout: 10000 })
+    await page.getByTestId('opmode-intelligent').click()
+    await page.locator('[data-testid="opmode-intelligent"][aria-checked="true"]').waitFor({ timeout: 10000 })
+    const intel = await page.evaluate(() => window.codepartner.invoke('settings:get'))
+    assert.ok(intel.ok && intel.data.orchestrator.enabled && intel.data.routing.enabled, 'Intelligent: Orchestrator ve yönlendirici açık')
+    await page.getByTestId('opmode-panel-open').click()
+    await page.getByTestId('opmode-intelligent-info').waitFor({ timeout: 10000 })
+    await page.screenshot({ path: path.join(shots, '42-mode-intelligent.png') })
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => window.codepartner.invoke('settings:update', { orchestrator: { enabled: false }, router: { mode: 'manual' } }))
+    await page.getByTestId('opmode-manual').click()
+    await page.locator('[data-testid="opmode-manual"][aria-checked="true"]').waitFor({ timeout: 10000 })
+    await page.getByTestId('opmode-free').click()
+    await page.locator('[data-testid="opmode-free"][aria-checked="true"]').waitFor({ timeout: 10000 })
+    const eff = await page.evaluate(() => window.codepartner.invoke('modes:get', {}))
+    assert.ok(eff.ok && eff.data.mode === 'free' && eff.data.source === 'global', JSON.stringify(eff))
+    // Free paneli: dinamik katalog (yerel model), görev türüne göre seçenek, medya
+    await page.getByTestId('opmode-panel-open').click()
+    const panel = page.getByTestId('opmode-free-panel')
+    await panel.waitFor({ timeout: 10000 })
+    await panel.getByTestId('opmode-free-local').getByText('gemma4:12b').first().waitFor({ timeout: 20000 })
+    await panel.getByTestId('opmode-free-bytask').getByText('Günlük kodlama').waitFor()
+    await panel.getByTestId('opmode-free-media').getByText('Animasyon / hareketli grafik').waitFor()
+    await page.screenshot({ path: path.join(shots, '43-mode-free-panel.png') })
+    // Bulut izni yalnızca açık onayla; doğrulanmış $0 model listelenir, yönlendirici model gerekçeyle reddedilir
+    const denied = await page.evaluate(() => window.codepartner.invoke('modes:setFree', { allowCloud: true }))
+    assert.ok(!denied.ok && denied.code === 'CLOUD_ACK_REQUIRED', 'bulut izni onaysız açılamaz')
+    const cat = await page.evaluate(async () => {
+      await window.codepartner.invoke('modes:setFree', { allowCloud: true, cloudAck: true })
+      const c = await window.codepartner.invoke('modes:freeCatalog', { verify: true })
+      await window.codepartner.invoke('modes:setFree', { allowCloud: false })
+      return c.ok ? { cloud: c.data.cloud.map((x) => x.ref.modelId), rejected: c.data.rejected.map((x) => [x.ref.modelId, x.reason ?? '']) } : null
+    })
+    assert.ok(cat, 'katalog alınmalı')
+    assert.deepEqual(cat!.cloud, ['google/gemma-4-31b-it:free'], JSON.stringify(cat))
+    assert.ok(cat!.rejected.some(([id, r]) => id === 'openrouter/free' && /Yönlendirici/.test(String(r))), 'openrouter/free reddedilmeli')
+    await page.keyboard.press('Escape')
+    // Oturum modeli ücretli bulut modeli olsa da Free Mode görevi yerel modelle yürütür; buluta istek gitmez
+    const before = await page.evaluate(async () => {
+      const p = await window.codepartner.invoke('projects:list')
+      const s = p.ok ? await window.codepartner.invoke('sessions:list', { projectId: p.data[0]!.id }) : null
+      const main = s && s.ok ? s.data.find((x) => !x.title.startsWith('[Benchmark]')) : null
+      if (main) await window.codepartner.invoke('sessions:setModel', { id: main.id, model: { providerId: 'openrouter', modelId: 'google/gemma-4-31b-it' }, cloudAck: true })
+      return main ? { id: main.id, providerId: main.providerId, modelId: main.modelId } : null
+    })
+    assert.ok(before, 'oturum bulunmalı')
+    const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
+    await box.fill('FREE-E2E: merhaba de')
+    await box.press('Enter')
+    const t0 = Date.now()
+    let freeReqs: typeof mock.requests = []
+    while (Date.now() - t0 < 60000) {
+      freeReqs = mock.requests.filter((r) => JSON.stringify(r.body ?? '').includes('FREE-E2E'))
+      const busy = await page.evaluate(async (id) => {
+        const r = await window.codepartner.invoke('modes:get', { sessionId: id })
+        return r.ok ? r.data.running : null
+      }, before!.id)
+      if (freeReqs.length && !busy) break
+      await page.waitForTimeout(300)
+    }
+    assert.ok(freeReqs.length >= 1, 'Free görevi model isteği yapmalı')
+    assert.ok(
+      freeReqs.every((r) => r.url !== '/api/v1/chat/completions' && (r.body as { model?: string }).model === 'gemma4:12b'),
+      JSON.stringify(freeReqs.map((r) => [r.url, (r.body as { model?: string }).model]))
+    )
+    const usage = await page.evaluate(() => window.codepartner.invoke('modes:usage', {}))
+    assert.ok(usage.ok && usage.data.freeApiCostUsd === 0 && (usage.data.byMode.find((r) => r.mode === 'free')?.tasks ?? 0) >= 1, JSON.stringify(usage.ok ? usage.data.byMode : usage))
+    // Ajan Yönetim Merkezi: görev satırında mod rozeti, ayrıntıda gerçekten çağrılan model
+    await page.getByTestId('nav-agents').click()
+    await page.getByTestId('agents-tab-agents').click()
+    const row = page.locator('[data-testid="agent-row"]').filter({ hasText: 'FREE-E2E' }).first()
+    await row.waitFor({ timeout: 10000 })
+    assert.equal(await row.getByTestId('agent-opmode').innerText(), 'Free')
+    await row.click()
+    await page.getByTestId('agent-used-models').filter({ hasText: 'ollama/gemma4:12b' }).waitFor({ timeout: 10000 })
+    await page.screenshot({ path: path.join(shots, '44-mode-agents.png') })
+    await page.getByTestId('nav-agents').click()
+    await page.evaluate(async (b) => {
+      if (b && b.providerId && b.modelId) await window.codepartner.invoke('sessions:setModel', { id: b.id, model: { providerId: b.providerId, modelId: b.modelId }, cloudAck: true })
+    }, before)
+  })
+
 
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
@@ -1014,6 +1118,14 @@ try {
   const second = await launch({ tts: ttsAvailable, comfy: comfyAvailable })
   app = second.app
   page = second.page
+
+  await step("Çalışma modu yeniden başlatmada korunur (10.6): Free seçili açılır, sonra Manual'e dönülür", async () => {
+    await page.locator('[data-testid="opmode-free"][aria-checked="true"]').waitFor({ timeout: 15000 })
+    const eff = await page.evaluate(() => window.codepartner.invoke('modes:get', {}))
+    assert.ok(eff.ok && eff.data.mode === 'free', JSON.stringify(eff))
+    await page.getByTestId('opmode-manual').click()
+    await page.locator('[data-testid="opmode-manual"][aria-checked="true"]').waitFor({ timeout: 10000 })
+  })
 
   await step('Yeniden başlatmada proje, oturum ve mesajlar korunur (kabul testi 14)', async () => {
     await page.getByText('Merhaba, ben Gemma (sahte sunucu).').waitFor({ timeout: 15000 })

@@ -25,6 +25,10 @@ export interface MockOptions {
   openRouterKey?: string
   /** İsteğe göre yanıt (ör. orchestrator planlayıcı/alt ajan istemleri); null → betikteki sıradaki tur. Betik sırasını tüketmez. */
   route?: (body: { messages?: Array<{ role: string; content: unknown }> }) => ScriptedTurn | null
+  /** Aşama 10.6: /api/v1/models/{id}/endpoints yanıtı (model kimliği → uç nokta fiyatları). Verilmezse katalog fiyatı tek uç nokta olarak döner. */
+  orEndpoints?: Record<string, Array<Record<string, string>>>
+  /** Aşama 10.6: /api/v1/models yanıtına eklenecek modeller (Free Mode senaryoları) */
+  extraOrModels?: Array<Record<string, unknown>>
 }
 
 /** OpenRouter /models yanıtının küçük ama gerçekçi bir kopyası */
@@ -74,7 +78,15 @@ export async function startMockServer(opts: MockOptions = {}): Promise<MockServe
         res.end(JSON.stringify(obj))
       }
       // OpenRouter benzeri uç noktalar
-      if (req.url === '/api/v1/models') return json(200, { data: OR_MODELS })
+      if (req.url === '/api/v1/models') return json(200, { data: [...OR_MODELS, ...(opts.extraOrModels ?? [])] })
+      const ep = /^\/api\/v1\/models\/(.+)\/endpoints$/.exec(req.url ?? '')
+      if (ep) {
+        const id = decodeURIComponent(ep[1]!)
+        const m = [...OR_MODELS, ...(opts.extraOrModels ?? [])].find((x) => (x as { id: string }).id === id) as { id: string; pricing?: Record<string, string> } | undefined
+        if (!m) return json(404, { error: { message: 'Model not found' } })
+        const list = opts.orEndpoints?.[id] ?? [m.pricing ?? {}]
+        return json(200, { data: { id, endpoints: list.map((pricing, i) => ({ name: `ep-${i}`, provider_name: `Sağlayıcı ${i}`, pricing, status: 0 })) } })
+      }
       if (req.url === '/api/v1/key') {
         if (auth !== `Bearer ${opts.openRouterKey}`) return json(401, { error: { message: 'No auth credentials found' } })
         return json(200, { data: { label: 'sk-or-v1-abc...xyz', usage: 0.0123, usage_daily: 0.0021, usage_weekly: 0.0045, usage_monthly: 0.0123, limit: 10, limit_remaining: 9.9877, limit_reset: 'monthly', is_free_tier: false } })

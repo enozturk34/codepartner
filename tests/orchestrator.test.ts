@@ -114,7 +114,8 @@ function setup(
   const db = openDatabase(':memory:').db
   const repos = createRepos(db)
   const settings = new SettingsService(repos.kv)
-  settings.update({ permissions: { defaultMode: o.mode ?? 'auto' }, orchestrator: { enabled: true, planApproval: o.approval ?? 'auto', ...(o.orchestrator ?? {}) } })
+  // Aşama 10.6: ayrı merkezi model / Claude arka ucu Intelligent modun özelliği (Manual'da tek model)
+  settings.update({ modes: { default: 'intelligent' }, permissions: { defaultMode: o.mode ?? 'auto' }, orchestrator: { enabled: true, planApproval: o.approval ?? 'auto', ...(o.orchestrator ?? {}) } })
   const chat: ChatStreamEvent[] = []
   const orch: OrchestrationView[] = []
   const requests: Req[] = []
@@ -722,7 +723,7 @@ describe('Claude merkezi model (sahte CLI)', () => {
       const db = openDatabase(':memory:').db
       const repos = createRepos(db)
       const settings = new SettingsService(repos.kv)
-      settings.update({ orchestrator: { enabled: true, centralModel: { providerId: 'claude-agent', modelId: 'default' } }, claudeAgent: { dataAck: true }, permissions: { defaultMode: 'auto' } })
+      settings.update({ modes: { default: 'intelligent' }, orchestrator: { enabled: true, centralModel: { providerId: 'claude-agent', modelId: 'default' } }, claudeAgent: { dataAck: true }, permissions: { defaultMode: 'auto' } })
       const root = path.join(base, 'p2')
       mkdirSync(root, { recursive: true })
       writeFileSync(path.join(root, 'README.md'), '# demo\n')

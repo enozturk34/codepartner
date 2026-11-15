@@ -88,7 +88,8 @@ function setup(o: { models: ModelInfo[]; statuses?: ProviderStatus[]; planTasks:
   const db = openDatabase(':memory:').db
   const repos = createRepos(db)
   const settings = new SettingsService(repos.kv)
-  settings.update({ permissions: { defaultMode: 'auto' }, orchestrator: { enabled: true, planApproval: o.approval ?? 'auto' } })
+  // Aşama 10.6: görev başına yönlendirme Intelligent modun özelliği
+  settings.update({ modes: { default: 'intelligent' }, permissions: { defaultMode: 'auto' }, orchestrator: { enabled: true, planApproval: o.approval ?? 'auto' } })
   const requests: Env['requests'] = []
   const orch: OrchestrationView[] = []
   const stream: StreamFn = async function* (opts) {

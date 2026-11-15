@@ -99,7 +99,8 @@ describe('Otomatik mod (runtime)', () => {
     const { db } = openDatabase(':memory:')
     const repos: Repos = createRepos(db)
     const settings = new SettingsService(repos.kv)
-    settings.update({ router: { mode }, permissions: { defaultMode: 'auto' } })
+    // Aşama 10.6: otomatik model geçişi yalnızca Intelligent modda (Manual'da otomatik geçiş yok)
+    settings.update({ modes: { default: 'intelligent' }, router: { mode }, permissions: { defaultMode: 'auto' } })
     const secrets = new SecretStore(db, cipher)
     secrets.set(secretNameFor('openrouter'), 'sk-or-v1-123456789')
     const models = { small: info('ollama', 'small'), big: info('ollama', 'big'), cloud: info('openrouter', 'x/cloud', {}, { prompt: 1e-7, completion: 2e-7 }) }

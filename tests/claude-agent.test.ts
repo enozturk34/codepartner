@@ -205,6 +205,8 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     const settings = new SettingsService(repos.kv)
     const role = o.role ?? 'code'
     settings.update({
+      // Aşama 10.6: Claude Agent arka ucu yalnızca Intelligent modda kullanılır (Manual/Free'de engellenir)
+      modes: { default: 'intelligent' },
       permissions: { defaultMode: o.mode ?? 'auto' },
       claudeAgent: {
         backends: { research: 'native', code: 'native', test: 'native', review: 'native', [role]: 'claude-agent' },
@@ -416,7 +418,7 @@ describe('Abonelik ve API ayrımı (legal-and-compliance uygunluk kontrolü)', (
     const { db } = openDatabase(':memory:')
     const repos = createRepos(db)
     const settings = new SettingsService(repos.kv)
-    settings.update({ claudeAgent: { backends: { research: 'claude-agent', code: 'native', test: 'native', review: 'native' }, dataAck: true, authMode: 'subscription' } })
+    settings.update({ modes: { default: 'intelligent' }, claudeAgent: { backends: { research: 'claude-agent', code: 'native', test: 'native', review: 'native' }, dataAck: true, authMode: 'subscription' } })
     let n = 0
     const stream: StreamFn = async function* () {
       n++
@@ -460,6 +462,7 @@ describe('Abonelik ve API ayrımı (legal-and-compliance uygunluk kontrolü)', (
     const repos = createRepos(db)
     const settings = new SettingsService(repos.kv)
     settings.update({
+      modes: { default: 'intelligent' },
       claudeAgent: { backends: { research: 'claude-agent', code: 'native', test: 'native', review: 'native' }, dataAck: true, authMode: 'subscription', subscriptionAttest: { commercialTerms: true, ownAccount: true, at: Date.now() } }
     })
     let n = 0

@@ -1,0 +1,35 @@
+{
+  "at": "2026-11-15T23:44:36.129Z",
+  "checks": [
+    {
+      "id": "F1",
+      "title": "Gerçek katalog ön denetimi",
+      "verdict": "PASS",
+      "detail": "467 model; adı \":free\" 14, tüm fiyat alanları $0 17, adı \":free\" ama fiyatı $0 olmayan 0, değişken fiyat 8; yönlendirici modeller: openrouter/auto=reddedildi, openrouter/auto-code=reddedildi, openrouter/auto-beta=reddedildi, openrouter/fusion=reddedildi, openrouter/pareto-code=reddedildi, openrouter/free=reddedildi, openrouter/bodybuilder=reddedildi; ücretli örnek 25 → geçen 0"
+    },
+    {
+      "id": "F2",
+      "title": "Gerçek uç nokta fiyatlarıyla doğrulama",
+      "verdict": "PASS",
+      "detail": "inclusionai/ling-3.2-flash:free: DOĞRULANDI; 1 uç nokta, hepsi $0=true | baidu/ernie-5.5-flash-preview:free: DOĞRULANDI; 1 uç nokta, hepsi $0=true | thinkingmachines/inkling-2-small:free: DOĞRULANDI; 1 uç nokta, hepsi $0=true | liquid/lfm-3-1.7b:free: DOĞRULANDI; 1 uç nokta, hepsi $0=true | particle-ai/particle-1:free: DOĞRULANDI; 1 uç nokta, hepsi $0=true | recursive/flint-v1.0:free: DOĞRULANDI; 1 uç nokta, hepsi $0=true | ücretli google/gemini-4-hydrogen: reddedildi"
+    },
+    {
+      "id": "F3",
+      "title": "Gerçek katalogla Free Mode seçimi",
+      "verdict": "PASS",
+      "detail": "oturum modeli (ücretli) google/gemini-4-hydrogen yerine seçilen: liquid/lfm-3-1.7b:free (1 uç nokta, hepsi $0). Sohbet isteği gönderilmedi (akış test içinde kesildi)."
+    },
+    {
+      "id": "F4",
+      "title": "Gerçek Ollama ile Free Mode",
+      "verdict": "NOT TESTED",
+      "detail": "GPU kullanır; CP_LIVE_OLLAMA=1 verilmedi (kullanıcı onayı bekleniyor)"
+    },
+    {
+      "id": "F5",
+      "title": "Gerçek OpenRouter ücretsiz sohbet",
+      "verdict": "NOT TESTED",
+      "detail": "Geçerli OpenRouter anahtarı yok (ortamdaki değer boş). Ücretli istek başlatılmadı."
+    }
+  ]
+}
