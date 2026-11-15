@@ -19,7 +19,8 @@ import {
   Database,
   Route,
   Check,
-  AudioLines
+  AudioLines,
+  Image as ImageIcon
 } from 'lucide-react'
 import type { LocalProviderId, ProviderStatus, ShellId } from '@shared/types'
 import { useApp, type SettingsSection } from '../../stores/app'
@@ -39,6 +40,7 @@ import { ClaudeAgentSection } from './ClaudeAgentSection'
 import { CachingSection } from './CachingSection'
 import { RouterSection } from './RouterSection'
 import { LocalModelManager, VoiceSection } from './LocalAiSections'
+import { ImageSection } from './ImageSection'
 
 interface NavItem {
   id: SettingsSection | string
@@ -53,6 +55,7 @@ const NAV: NavItem[] = [
   { id: 'providers', label: 'LLM sağlayıcıları', icon: <Server /> },
   { id: 'models', label: 'Yerel modeller', icon: <Cpu /> },
   { id: 'voice', label: 'Ses (Türkçe)', icon: <AudioLines /> },
+  { id: 'image', label: 'Görsel üretimi', icon: <ImageIcon /> },
   { id: 'openrouter', label: 'OpenRouter', icon: <Cloud /> },
   { id: 'claude', label: 'Claude Agent', icon: <Sparkles /> },
   { id: 'caching', label: 'Önbellek', icon: <Database /> },
@@ -104,6 +107,7 @@ export function SettingsView() {
           {settingsSection === 'caching' && <CachingSection />}
           {settingsSection === 'router' && <RouterSection />}
           {settingsSection === 'voice' && <VoiceSection />}
+          {settingsSection === 'image' && <ImageSection />}
           {settingsSection === 'computer' && <ComputerSection />}
           {settingsSection === 'mcp' && <McpSection />}
           {settingsSection === 'memory' && <MemorySection />}

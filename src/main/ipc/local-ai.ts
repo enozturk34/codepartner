@@ -8,6 +8,9 @@ import type { OllamaManager } from '../local-ai/ollama-manager'
 import { readGpus } from '../local-ai/gpu'
 import { AHENK_ATTRIBUTION, type TtsService } from '../voice/tts-service'
 import { installTtsRuntime } from '../voice/tts-install'
+import type { ComfyService } from '../image/comfy-service'
+import { installComfyRuntime, modelsInstalled, ZIMAGE_FILES } from '../image/comfy-install'
+import { minimalEnv } from '../local-ai/env'
 import { createLogger } from '../logger'
 import type { LocalAiEvent, LocalAiStatus, TtsEngine, TtsResult, TtsStyle, VoiceStatus } from '@shared/types'
 
@@ -17,6 +20,7 @@ export interface LocalAiContext {
   settings: SettingsService
   ollama: OllamaManager
   tts: TtsService
+  comfy: ComfyService
   /** Önizleme dosyalarının klasörü (userData altında) */
   previewDir: string
   emit(ev: LocalAiEvent): void
@@ -118,4 +122,47 @@ export function registerLocalAiIpc(router: IpcRouter, ctx: LocalAiContext): void
   }
   router.handle('voice:preview', S['voice:preview'], ({ text, engine, style, speed }) => synth(text, { engine, style, speed }))
   router.handle('voice:read', S['voice:read'], ({ text }) => synth(text))
+
+  // ---------- Görsel üretimi (Aşama 10.2) ----------
+  let imgInstalling: AbortController | null = null
+  router.handle('image:status', S['image:status'], () => ({
+    appInstalled: ctx.comfy.appInstalled(),
+    modelsInstalled: modelsInstalled(ctx.comfy.runtimeDir),
+    runtimeDir: ctx.comfy.runtimeDir,
+    running: ctx.comfy.running(),
+    installing: !!imgInstalling,
+    downloadGB: Math.round((ZIMAGE_FILES.reduce((a, f) => a + f.size, 0) / 1e9 + 3.5) * 10) / 10,
+    license: 'ComfyUI GPL-3.0 (ayrı süreç) · Z-Image Turbo, Qwen3-4B ve VAE Apache-2.0'
+  }))
+  router.handle('image:install', S['image:install'], () => {
+    if (imgInstalling) return { started: false }
+    const ac = new AbortController()
+    imgInstalling = ac
+    ctx.comfy.dispose()
+    let last = 0
+    void installComfyRuntime(
+      ctx.comfy.runtimeDir,
+      minimalEnv(),
+      (line) => ctx.emit({ type: 'image-install', line }),
+      (name, done, total) => {
+        const now = Date.now()
+        if (done === total || now - last > 500) {
+          last = now
+          ctx.emit({ type: 'image-download', name, done, total })
+        }
+      },
+      ac.signal
+    )
+      .then(() => ctx.emit({ type: 'image-install-done', ok: true }))
+      .catch((err: unknown) => ctx.emit({ type: 'image-install-done', ok: false, error: err instanceof Error ? err.message : String(err) }))
+      .finally(() => {
+        imgInstalling = null
+      })
+    return { started: true }
+  })
+  router.handle('image:generate', S['image:generate'], async (req) => {
+    const s = settings.get().image
+    const { png, result } = await ctx.comfy.generate({ width: s.width, height: s.height, steps: s.steps, ...req })
+    return { result, pngBase64: png.toString('base64') }
+  })
 }

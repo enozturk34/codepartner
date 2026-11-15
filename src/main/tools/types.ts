@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import type { AgentSettings, FileChange, MemoryItem, PlanStep, ToolRisk, TtsEngine, TtsResult, TtsStyle, VoiceSettings } from '@shared/types'
+import type { AgentSettings, FileChange, ImageRequest, ImageResult, ImageSettings, MemoryItem, PlanStep, ToolRisk, TtsEngine, TtsResult, TtsStyle, VoiceSettings } from '@shared/types'
 import type { PtyManager } from '../terminal/pty-manager'
 import type { ProjectFiles } from './project-files'
 import type { UiaHost } from '../computer/uia-host'
@@ -36,6 +36,13 @@ export interface ToolContext {
   memory?: { save(kind: 'fact' | 'instruction', content: string): MemoryItem }
   /** Türkçe ses (Aşama 10.1) — yalnızca ses özelliği açıkken dolu */
   voice?: VoiceContext
+  /** Görsel üretimi (Aşama 10.2) — yalnızca özellik açıkken dolu */
+  image?: ImageContext
+}
+
+export interface ImageContext {
+  settings: ImageSettings
+  generate(req: ImageRequest, signal?: AbortSignal): Promise<{ png: Buffer; result: ImageResult }>
 }
 
 export interface VoiceContext {

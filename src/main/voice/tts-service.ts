@@ -9,12 +9,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import SERVER_PY from './tts_server.py?raw'
 import { createLogger } from '../logger'
+import { minimalEnv } from '../local-ai/env'
 import type { TtsEngine, TtsHealth, TtsResult, TtsStyle } from '@shared/types'
 
 const log = createLogger('tts')
 const PREFIX = '@@CPTTS@@'
-/** Ortam değişkenlerinden yalnızca bunlar yardımcı sürece geçer */
-const ENV_KEEP = ['SYSTEMROOT', 'SystemRoot', 'WINDIR', 'PATH', 'Path', 'PATHEXT', 'TEMP', 'TMP', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'HOMEDRIVE', 'HOMEPATH', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER', 'OS', 'COMSPEC', 'ComSpec']
 
 export const AHENK_ATTRIBUTION =
   'Ahenk Cep ses modeli: Özgür Güler, CC BY 4.0 (huggingface.co/ozgurguler/ahenk-cep-tr) · EMA Lightning tabanı: Apache-2.0'
@@ -71,21 +70,13 @@ export class TtsService {
 
   /** Sırlar içermeyen asgari ortam */
   env(): Record<string, string> {
-    const env: Record<string, string> = {}
-    for (const k of ENV_KEEP) {
-      const v = process.env[k]
-      if (v !== undefined) env[k] = v
-    }
-    return {
-      ...env,
-      PYTHONUTF8: '1',
-      PYTHONIOENCODING: 'utf-8',
+    return minimalEnv({
       PYTHONDONTWRITEBYTECODE: '1',
       HF_HOME: path.join(this.opts.runtimeDir, 'hf'),
       HF_HUB_DISABLE_TELEMETRY: '1',
       HF_HUB_DISABLE_PROGRESS_BARS: '1',
       CP_TTS_THREADS: String((typeof this.opts.threads === 'function' ? this.opts.threads() : this.opts.threads) ?? 8)
-    }
+    })
   }
 
   private scriptPath(): string {

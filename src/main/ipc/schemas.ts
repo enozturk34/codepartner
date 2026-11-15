@@ -44,6 +44,16 @@ const partialSettings = z
       })
       .partial(),
     defaultModel: modelRefSchema.nullable(),
+    image: z
+      .object({
+        enabled: z.boolean(),
+        width: z.number().int().min(256).max(2048).multipleOf(16),
+        height: z.number().int().min(256).max(2048).multipleOf(16),
+        steps: z.number().int().min(1).max(50),
+        autoUnloadLlm: z.boolean()
+      })
+      .partial()
+      .strict(),
     voice: z
       .object({
         enabled: z.boolean(),
@@ -277,6 +287,15 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'voice:status': z.object({ health: z.boolean().optional() }),
   'voice:install': none,
   'voice:read': z.object({ text: z.string().trim().min(1).max(2000) }),
+  'image:status': none,
+  'image:install': none,
+  'image:generate': z.object({
+    prompt: z.string().trim().min(1).max(4000),
+    width: z.number().int().min(256).max(2048).multipleOf(16).optional(),
+    height: z.number().int().min(256).max(2048).multipleOf(16).optional(),
+    steps: z.number().int().min(1).max(50).optional(),
+    seed: z.number().int().min(0).max(2 ** 48).optional()
+  }),
   'voice:preview': z.object({
     text: z.string().trim().min(1).max(1000),
     engine: z.enum(['ema', 'ahenk-cep']).optional(),

@@ -47,6 +47,9 @@ export type LocalAiEvent =
   | { type: 'pull-done'; name: string; ok: boolean; error?: string }
   | { type: 'voice-install'; line: string }
   | { type: 'voice-install-done'; ok: boolean; error?: string }
+  | { type: 'image-install'; line: string }
+  | { type: 'image-download'; name: string; done: number; total: number }
+  | { type: 'image-install-done'; ok: boolean; error?: string }
 
 // ---------- Türkçe ses ----------
 export type TtsEngine = 'ema' | 'ahenk-cep'
@@ -105,4 +108,44 @@ export interface VoiceStatus {
   health: TtsHealth | null
   error?: string
   attribution: string
+}
+
+// ---------- Görsel üretimi (Aşama 10.2) ----------
+export interface ImageSettings {
+  /** Ajanın `generate_image` aracını kullanabilmesi */
+  enabled: boolean
+  width: number
+  height: number
+  /** Z-Image Turbo: 8 önerilir */
+  steps: number
+  /** Üretimden önce bellekteki yerel LLM'i boşalt (VRAM yetersizse) */
+  autoUnloadLlm: boolean
+}
+
+export interface ImageRequest {
+  prompt: string
+  width?: number
+  height?: number
+  steps?: number
+  seed?: number
+}
+
+export interface ImageResult {
+  width: number
+  height: number
+  steps: number
+  seed: number
+  elapsedSec: number
+  model: string
+}
+
+export interface ImageStatus {
+  appInstalled: boolean
+  modelsInstalled: boolean
+  runtimeDir: string
+  running: boolean
+  installing: boolean
+  /** İndirme boyutu ve lisans bilgisi */
+  downloadGB: number
+  license: string
 }

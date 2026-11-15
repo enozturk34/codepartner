@@ -35,14 +35,17 @@ async function step(name: string, fn: () => Promise<void>): Promise<void> {
 // Sesli okuma (10.1): kurulu Türkçe ses ortamı varsa ikinci açılışta gerçek modelle kullanılır
 const TTS_RUNTIME = process.env.CP_E2E_TTS_RUNTIME ?? path.join(process.env.APPDATA ?? '', 'CodePartner', 'runtimes', 'tts')
 const ttsAvailable = existsSync(path.join(TTS_RUNTIME, 'venv', 'Scripts', 'python.exe'))
+// Görsel üretimi (10.2): kurulu ComfyUI + Z-Image varsa ikinci açılışta gerçek GPU üretimi denenir
+const COMFY_RUNTIME = process.env.CP_E2E_COMFY_RUNTIME ?? path.join(process.env.APPDATA ?? '', 'CodePartner', 'runtimes', 'comfyui')
+const comfyAvailable = existsSync(path.join(COMFY_RUNTIME, 'ComfyUI', 'models', 'diffusion_models', 'z_image_turbo_int8_convrot.safetensors')) && existsSync(path.join(COMFY_RUNTIME, 'venv', 'Scripts', 'python.exe'))
 
-async function launch(opts: { tts?: boolean } = {}): Promise<{ app: ElectronApplication; page: Page }> {
+async function launch(opts: { tts?: boolean; comfy?: boolean } = {}): Promise<{ app: ElectronApplication; page: Page }> {
   // --packaged veya CP_E2E_EXE verilirse paketlenmiş uygulama (release/win-unpacked/CodePartner.exe) test edilir
   const exe = process.env.CP_E2E_EXE ?? (process.argv.includes('--packaged') ? path.join(root, 'release/win-unpacked/CodePartner.exe') : undefined)
   const app = await electron.launch({
     ...(exe ? { executablePath: path.resolve(exe), args: [] } : { args: [path.join(root, 'out/main/index.js')] }),
     cwd: root,
-    env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '', ...(opts.tts ? { CODEPARTNER_TTS_RUNTIME: TTS_RUNTIME } : {}) }
+    env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '', ...(opts.tts ? { CODEPARTNER_TTS_RUNTIME: TTS_RUNTIME } : {}), ...(opts.comfy ? { CODEPARTNER_COMFY_RUNTIME: COMFY_RUNTIME } : {}) }
   })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
@@ -763,6 +766,23 @@ try {
     await page.getByRole('button', { name: 'Sohbete dön' }).click()
   })
 
+  await step('Görsel üretimi (10.2): ayrı kullanıcı verisinde kurulu değil → Kur düğmesi, anahtar pasif, lisans; kapalıyken ajana generate_image sunulmaz', async () => {
+    const toolNames = mock.requests
+      .filter((r) => /chat\/completions$/.test(r.url))
+      .flatMap((r) => ((r.body as { tools?: Array<{ function?: { name?: string } }> })?.tools ?? []).map((t) => t.function?.name))
+    assert.ok(!toolNames.includes('generate_image'), 'görsel üretimi kapalıyken generate_image sunulmamalı')
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'Görsel üretimi' }).click()
+    await page.getByTestId('image-install').waitFor()
+    assert.match(await page.locator('body').innerText(), /Kurulu değil\. Kurulum ≈\d+(\.\d)? GB indirir/)
+    assert.match(await page.locator('body').innerText(), /Apache-2\.0/)
+    assert.equal(await page.locator('[data-testid="image-enabled"] button').isDisabled(), true)
+    const gen = await page.evaluate(async () => window.codepartner.invoke('image:generate', { prompt: 'deneme' }))
+    assert.equal(gen.ok, false)
+    assert.match(gen.ok ? '' : gen.error, /kurulu değil/)
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
+  })
+
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
     const rows = page.locator('.xterm-rows')
@@ -786,7 +806,7 @@ try {
   await firstApp.close()
 
   console.log('2. oturum (yeniden başlatma)')
-  const second = await launch({ tts: ttsAvailable })
+  const second = await launch({ tts: ttsAvailable, comfy: comfyAvailable })
   app = second.app
   page = second.page
 
@@ -844,6 +864,21 @@ try {
     await page.screenshot({ path: path.join(shots, '33-auto-read.png') })
     await page.getByTestId('speak-stop').click()
     await page.getByTestId('speak-stop').waitFor({ state: 'detached', timeout: 5000 })
+  })
+
+  await step(`Görsel üretimi (10.2): ${comfyAvailable ? 'gerçek ComfyUI + Z-Image Turbo ile arayüzden üretim' : 'ortam yok — atlandı'}`, async () => {
+    if (!comfyAvailable) return
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'Görsel üretimi' }).click()
+    await page.getByText(/Kurulu · /).waitFor({ timeout: 10000 })
+    await page.getByTestId('image-prompt').fill('A tiny origami crane on a wooden desk, soft morning light, photo')
+    await page.getByTestId('image-generate').click()
+    await page.getByTestId('image-result').waitFor({ timeout: 300000 })
+    const nat = await page.locator('[data-testid="image-result"] img').evaluate((i: HTMLImageElement) => ({ w: i.naturalWidth, h: i.naturalHeight }))
+    assert.deepEqual(nat, { w: 1024, h: 1024 })
+    assert.match(await page.getByTestId('image-result').innerText(), /1024×1024 · 8 adım · seed \d+ · [\d.]+ sn · Z-Image Turbo/)
+    await page.screenshot({ path: path.join(shots, '34-image.png') })
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
   })
 
   await second.app.close()

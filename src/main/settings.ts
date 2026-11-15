@@ -78,6 +78,13 @@ export const settingsSchema = z.object({
     threads: z.number().int().min(1).max(32),
     autoRead: z.boolean()
   }),
+  image: z.object({
+    enabled: z.boolean(),
+    width: z.number().int().min(256).max(2048).multipleOf(16),
+    height: z.number().int().min(256).max(2048).multipleOf(16),
+    steps: z.number().int().min(1).max(50),
+    autoUnloadLlm: z.boolean()
+  }),
   terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number().int().min(10).max(24) }),
   providers: z.object({
     ollama: z.object({ enabled: z.boolean(), baseUrl: httpUrl }),
@@ -111,6 +118,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   permissions: { defaultMode: 'ask', allowedDirs: [], deniedDirs: [] },
   computerUse: { enabled: false, browser: true, desktop: true, browserChannel: 'msedge', cloudScreenshots: 'ask' },
   voice: { enabled: false, engine: 'ema', style: 'neutral', speed: 1, steps: 16, threads: 8, autoRead: false },
+  image: { enabled: false, width: 1024, height: 1024, steps: 8, autoUnloadLlm: true },
   terminal: { defaultShell: 'powershell', fontSize: 13 },
   providers: {
     ollama: { enabled: true, baseUrl: 'http://localhost:11434' },

@@ -4,6 +4,9 @@
 
 import type {
   LocalAiEvent,
+  ImageRequest,
+  ImageResult,
+  ImageStatus,
   LocalAiStatus,
   TtsEngine,
   TtsResult,
@@ -258,6 +261,10 @@ export interface InvokeMap {
   'voice:install': { in: undefined; out: { started: boolean } }
   /** Sohbette sesli okuma: tek bir konuşma parçası (renderer parçalara böler) */
   'voice:read': { in: { text: string }; out: { result: TtsResult; wavBase64: string } }
+  // ---------- Aşama 10.2: görsel üretimi ----------
+  'image:status': { in: undefined; out: ImageStatus }
+  'image:install': { in: undefined; out: { started: boolean } }
+  'image:generate': { in: ImageRequest; out: { result: ImageResult; pngBase64: string } }
   'voice:preview': { in: { text: string; engine?: TtsEngine; style?: TtsStyle; speed?: number }; out: { result: TtsResult; wavBase64: string } }
 }
 
@@ -395,6 +402,9 @@ export const INVOKE_CHANNELS = [
   'voice:status',
   'voice:install',
   'voice:read',
+  'image:status',
+  'image:install',
+  'image:generate',
   'voice:preview'
 ] as const satisfies readonly InvokeChannel[]
 

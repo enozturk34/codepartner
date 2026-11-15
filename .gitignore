@@ -13,3 +13,6 @@ tests/e2e/screenshots/
 tests/live/last-validation*.json
 tests/live/phase97/results/
 tests/live/last-voice.json
+tests/live/last-comfy-install.json
+tests/live/last-image.json
+tests/live/image-out/

@@ -25,6 +25,8 @@ import { registerIpc } from './ipc/register'
 import { registerLocalAiIpc } from './ipc/local-ai'
 import { OllamaManager } from './local-ai/ollama-manager'
 import { TtsService } from './voice/tts-service'
+import { ComfyService } from './image/comfy-service'
+import { freeVramFor, readGpus } from './local-ai/gpu'
 import { createMainWindow, getMainWindow, isTrustedSender, DEV_URL } from './window'
 import { createLogger } from './logger'
 import type { EventChannel, EventMap } from '@shared/ipc'
@@ -47,6 +49,7 @@ if (!app.requestSingleInstanceLock()) {
   let stopShortcutActive = false
   let mcp: McpManager | null = null
   let tts: TtsService | null = null
+  let comfy: ComfyService | null = null
 
   const emit = <C extends EventChannel>(channel: C, payload: EventMap[C]): void => {
     const win = getMainWindow()
@@ -111,6 +114,21 @@ if (!app.requestSingleInstanceLock()) {
     // CODEPARTNER_TTS_RUNTIME: testlerde kurulu ses ortamını ayrı kullanıcı verisiyle paylaşmak için
     tts = new TtsService({ runtimeDir: process.env.CODEPARTNER_TTS_RUNTIME || path.join(app.getPath('userData'), 'runtimes', 'tts'), threads: () => settings.get().voice.threads })
     const ttsRef = tts
+    // Görsel üretimi (Aşama 10.2): ComfyUI yalnızca ilk kullanımda başlar, boşta kapanır
+    const ollamaMgr = new OllamaManager(() => settings.get().providers.ollama.baseUrl)
+    comfy = new ComfyService({
+      runtimeDir: process.env.CODEPARTNER_COMFY_RUNTIME || path.join(app.getPath('userData'), 'runtimes', 'comfyui'),
+      freeVram: async () => {
+        if (!settings.get().image.autoUnloadLlm) return
+        const freed = await freeVramFor(7500, {
+          gpus: readGpus,
+          loadedModels: async () => (await ollamaMgr.list().catch(() => [])).filter((m) => m.loaded).map((m) => m.name),
+          unload: (n) => ollamaMgr.unload(n)
+        })
+        if (freed.length) log.info(`görsel üretimi için VRAM boşaltıldı: ${freed.join(', ')}`)
+      }
+    })
+    const comfyRef = comfy
     agent = new AgentRuntime({
       repos,
       settings,
@@ -121,6 +139,7 @@ if (!app.requestSingleInstanceLock()) {
       backups: new BackupStore(path.join(app.getPath('userData'), 'backups')),
       providers,
       voice: { installed: () => ttsRef.installed(), speak: (r) => ttsRef.speak(r) },
+      image: { installed: () => comfyRef.installed(), generate: (r, signal) => comfyRef.generate(r, signal) },
       computer: {
         uia,
         browser,
@@ -185,8 +204,9 @@ if (!app.requestSingleInstanceLock()) {
     })
     registerLocalAiIpc(router, {
       settings,
-      ollama: new OllamaManager(() => settings.get().providers.ollama.baseUrl),
+      ollama: ollamaMgr,
       tts: ttsRef,
+      comfy: comfyRef,
       previewDir: path.join(app.getPath('userData'), 'voice-preview'),
       emit: (ev) => emit('localAi:event', ev)
     })
@@ -224,6 +244,7 @@ if (!app.requestSingleInstanceLock()) {
     ptys?.disposeAll()
     uia?.dispose()
     tts?.dispose()
+    comfy?.dispose()
     void browser?.close()
     void mcp?.disposeAll()
     globalShortcut.unregisterAll()

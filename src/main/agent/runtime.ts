@@ -34,7 +34,7 @@ import type { ModelCatalog } from '../providers/catalog'
 import type { ToolRegistry } from '../tools/registry'
 import type { PermissionEngine } from '../permissions/permission-engine'
 import type { PtyManager } from '../terminal/pty-manager'
-import type { ToolContext, VoiceContext } from '../tools/types'
+import type { ImageContext, ToolContext, VoiceContext } from '../tools/types'
 import { ProjectFiles } from '../tools/project-files'
 import { streamChat } from '../providers/openai-compatible'
 import { estimateCost } from '../providers/openrouter'
@@ -194,6 +194,8 @@ export interface AgentDeps {
   providers: ProviderRegistry
   /** Türkçe ses (Aşama 10.1); yoksa veya ayar kapalıysa text_to_speech sunulmaz */
   voice?: { installed(): boolean; speak: VoiceContext['speak'] }
+  /** Görsel üretimi (Aşama 10.2); yoksa veya ayar kapalıysa generate_image sunulmaz */
+  image?: { installed(): boolean; generate: ImageContext['generate'] }
   /** Bilgisayar kontrolü altyapısı (yoksa ilgili araçlar devre dışı) */
   computer?: {
     uia: UiaHost
@@ -1037,6 +1039,7 @@ export class AgentRuntime {
           ? { uia: this.d.computer.uia, browser: this.d.computer.browser, saveImage: (png) => this.d.computer!.attachments.save(png), vision: o.vision }
           : undefined,
       voice: this.voiceOn() ? { settings: settings.get().voice, speak: (r) => this.d.voice!.speak(r) } : undefined,
+      image: this.imageOn() ? { settings: settings.get().image, generate: (r, sig) => this.d.image!.generate(r, sig) } : undefined,
       memory: {
         save: (kind, content) => repos.memory.add({ projectId: project.id, kind, content, source: 'agent', sessionId: scope.recordSessionId })
       },
@@ -1501,12 +1504,16 @@ export class AgentRuntime {
   }
 
   /** Araç şu an modele sunulabilir mi (bilgisayar kontrolü araçları ayara bağlı) */
-  toolEnabled(t: { category: string }): boolean {
+  toolEnabled(t: { category: string; name?: string }): boolean {
     const cu = this.d.settings.get().computerUse
     if (t.category === 'desktop') return cu.enabled && cu.desktop && !!this.d.computer && process.platform === 'win32'
     if (t.category === 'browser') return cu.enabled && cu.browser && !!this.d.computer
-    if (t.category === 'media') return this.voiceOn()
+    if (t.category === 'media') return t.name === 'generate_image' ? this.imageOn() : this.voiceOn()
     return true
+  }
+
+  private imageOn(): boolean {
+    return this.d.settings.get().image.enabled && !!this.d.image?.installed()
   }
 
   private voiceOn(): boolean {

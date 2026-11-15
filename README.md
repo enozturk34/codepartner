@@ -96,6 +96,7 @@ Gerçek model doğrulama raporu: [CODEPARTNER_REAL_MODEL_VALIDATION.md](CODEPART
 | Akıllı model yönlendirici (Manuel/Öneri/Otomatik; yerelden buluta otomatik geçiş yok) | ✅ |
 | Birleşik maliyet panosu | ✅ |
 | Yerel model yöneticisi: GPU/VRAM izleme, Ollama modeli indirme (ilerlemeli), belleğe yükleme/boşaltma, adı yazılarak silme | ✅ (Aşama 10.1; Ollama işlemleri sahte sunucuyla, GPU okuma gerçek) |
+| Yerel görsel üretimi: ComfyUI + Z-Image Turbo (Apache-2.0), uygulama içi doğrulamalı kurulum, ajan aracı `generate_image`, VRAM yetmezse yerel LLM'i boşaltma | ✅ (Aşama 10.2; gerçek GPU ile doğrulandı) |
 | Türkçe ses (yerel TTS): EMA Lightning ve Ahenk Cep (duygu stilleri), sohbette "Sesli oku" ve otomatik okuma, ajan aracı `text_to_speech`, önizleme, uygulama içi kurulum | ✅ (Aşama 10.1; gerçek modellerle doğrulandı) |
 | Açık tema | ⬜ yalnızca koyu tema |
 

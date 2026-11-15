@@ -2,7 +2,7 @@
 // Bu dosya Node veya DOM API'si içermez.
 export * from './agent-types'
 export * from './local-ai-types'
-import type { VoiceSettings } from './local-ai-types'
+import type { ImageSettings, VoiceSettings } from './local-ai-types'
 
 export type PermissionMode = 'ask' | 'auto' | 'bypass'
 
@@ -341,6 +341,8 @@ export interface AppSettings {
   computerUse: ComputerUseSettings
   /** Türkçe ses (Aşama 10.1) */
   voice: VoiceSettings
+  /** Görsel üretimi (Aşama 10.2) */
+  image: ImageSettings
   terminal: { defaultShell: ShellId; fontSize: number }
   providers: {
     ollama: ProviderEndpointSettings

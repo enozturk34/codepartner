@@ -49,3 +49,18 @@ export function planVram(needMB: number, gpu: GpuInfo | null, reserveMB = 800): 
 export function estimateModelVramMB(sizeBytes: number): number {
   return (sizeBytes / (1024 * 1024)) * 1.2
 }
+
+/**
+ * Görsel üretiminden önce VRAM aç: boş VRAM needMB'den azsa bellekteki Ollama modellerini boşaltır.
+ * Döndürür: boşaltılan model adları (Ollama sonraki istekte modeli yeniden yükler).
+ */
+export async function freeVramFor(
+  needMB: number,
+  deps: { gpus: () => Promise<GpuInfo[]>; loadedModels: () => Promise<string[]>; unload: (name: string) => Promise<void> }
+): Promise<string[]> {
+  const gpu = (await deps.gpus())[0]
+  if (!gpu || gpu.freeMB >= needMB) return []
+  const loaded = await deps.loadedModels()
+  for (const m of loaded) await deps.unload(m)
+  return loaded
+}
