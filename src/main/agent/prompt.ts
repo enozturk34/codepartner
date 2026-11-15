@@ -87,6 +87,7 @@ export async function buildAgentPrompt(opts: {
   textProtocol: string | null
   computerUse?: { browser: boolean; desktop: boolean; vision: boolean } | null
   memory?: MemoryItem[]
+  /** @deprecated 9.3: istemde kullanılmaz; contextForRequest ile kullanıcı isteğine eklenir */
   relevant?: RelevantFile[]
   subagents?: boolean
 }): Promise<string> {
@@ -116,12 +117,22 @@ export async function buildAgentPrompt(opts: {
     '- Bazı işlemler kullanıcı onayı gerektirir veya güvenlik nedeniyle engellenir. Reddedilen bir işlemi farklı yoldan zorlamaya çalışma; kullanıcıya açıkla.',
     '- .env ve anahtar dosyaları gibi hassas dosyalar erişime kapalıdır.',
     '',
-    '# Proje kökündeki öğeler',
-    top || '(boş)',
+    // Önbellek dostu sıra (9.3): sabit sistem → araç tanımları (metin protokolü) → proje talimatları →
+    // sabit proje bağlamı (kök listesi, hafıza). İsteğe özgü "ilgili dosyalar" sistem istemine girmez;
+    // güncel kullanıcı isteğine eklenir (contextForRequest).
     ...(opts.subagents ? ['', SUBAGENT_SECTION] : []),
     ...(opts.computerUse ? ['', computerSection(opts.computerUse)] : []),
+    ...(opts.textProtocol ? ['', opts.textProtocol] : []),
     ...(instr ? ['', instr] : []),
-    ...[memorySection(opts.memory ?? []), relevantSection(opts.relevant ?? [])].filter((s): s is string => !!s).flatMap((s) => ['', s]),
-    ...(opts.textProtocol ? ['', opts.textProtocol] : [])
+    '',
+    '# Proje kökündeki öğeler',
+    top || '(boş)',
+    ...[memorySection(opts.memory ?? [])].filter((s): s is string => !!s).flatMap((s) => ['', s])
   ].join('\n')
+}
+
+/** İsteğe özgü bağlam: güncel kullanıcı mesajının sonuna eklenir (sabit önek bozulmaz) */
+export function contextForRequest(relevant: RelevantFile[]): string | null {
+  const r = relevantSection(relevant)
+  return r ? `\n\n---\n${r}` : null
 }

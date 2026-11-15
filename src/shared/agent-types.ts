@@ -185,6 +185,9 @@ export interface UsageRecordView {
   respondedAt: number | null
   status: 'ok' | 'error' | 'cancelled'
   finishReason: string | null
+  /** Prompt önbelleği stratejisi (none|implicit|anthropic|explicit-block|claude-agent) ve TTL — Aşama 9.3 */
+  cacheStrategy: string | null
+  cacheTtl: string | null
 }
 
 export interface AgentDetail {
@@ -380,4 +383,29 @@ export interface BenchmarkState {
   startedAt: number
   finishedAt: number | null
   items: Array<{ providerId: string; modelId: string; taskId: string; sessionId: string; status: BenchmarkItemStatus; agentId: string | null; error: string | null }>
+}
+
+// ---------- Prompt önbelleği analitiği (Aşama 9.3) ----------
+export interface CacheAnalytics {
+  /** Token bildirilen çağrılar */
+  calls: number
+  /** Önbellek alanı (okuma/yazma) bildiren çağrılar */
+  callsWithCacheInfo: number
+  promptTokens: number
+  cachedRead: number
+  cacheWrite: number
+  uncached: number
+  /** Önbelleksiz giriş maliyeti, yazma maliyeti, okuma maliyeti (fiyatı bilinen kayıtlar) */
+  normalCost: number
+  writeCost: number
+  readCost: number
+  /** Karşı olgusal maliyet − gerçekleşen (yazma primi düşülmüş). Fiyat bilinmiyorsa null. */
+  savingsUsd: number | null
+  /** Önbellek fiyatı katalogda olmadığı için belgelenmiş çarpanla tahmin edildi */
+  savingsEstimated: boolean
+  savingsUnknownCalls: number
+  /** Önbellekten okunan / giriş (yalnızca önbellek bilgisi bildiren çağrılar) */
+  hitRate: number | null
+  byStrategy: Array<{ strategy: string; ttl: string | null; calls: number; promptTokens: number; cachedRead: number; cacheWrite: number }>
+  byModel: Array<{ providerId: string; modelId: string; promptTokens: number; cachedRead: number; cacheWrite: number; hitRate: number | null; savingsUsd: number | null }>
 }

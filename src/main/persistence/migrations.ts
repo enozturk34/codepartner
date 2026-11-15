@@ -241,5 +241,9 @@ export const MIGRATIONS: readonly string[] = [
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL
   );
+  `,
+  /* 7 — Aşama 9.3: kullanım kaydında uygulanan prompt önbelleği stratejisi ve TTL */ `
+  ALTER TABLE usage_records ADD COLUMN cache_strategy TEXT;
+  ALTER TABLE usage_records ADD COLUMN cache_ttl TEXT;
   `
 ]

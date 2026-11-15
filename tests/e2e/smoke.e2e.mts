@@ -521,6 +521,26 @@ try {
     await page.getByRole('button', { name: 'Sohbete dön' }).click()
   })
 
+  await step('Prompt önbelleği: OpenRouter isteğinde sabit session_id, desteklemeyen modelde cache_control yok; ayarlar ve analitik — Aşama 9.3', async () => {
+    const chats = mock.requests.filter((r) => r.url === '/api/v1/chat/completions').map((r) => r.body as Record<string, unknown>)
+    const agentReqs = chats.filter((b) => typeof b.session_id === 'string')
+    assert.ok(agentReqs.length > 0, 'OpenRouter ajan isteklerinde session_id olmalı')
+    assert.ok(agentReqs.every((b) => String(b.session_id).startsWith('cp-')))
+    assert.ok(chats.every((b) => !('cache_control' in b)), 'gemma modeli için cache_control gönderilmemeli')
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'Önbellek', exact: true }).click()
+    await page.getByTestId('cache-analytics').waitFor()
+    await page.getByTestId('ttl-compare').waitFor()
+    await page.getByTestId('cache-mode').getByRole('button', { name: 'Agresif' }).click()
+    await page.waitForFunction(async () => {
+      const r = await window.codepartner.invoke('settings:get')
+      return r.ok && r.data.caching.mode === 'aggressive'
+    })
+    await page.screenshot({ path: path.join(shots, '22-caching.png') })
+    await page.getByTestId('cache-mode').getByRole('button', { name: 'Otomatik' }).click()
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
+  })
+
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
     const rows = page.locator('.xterm-rows')

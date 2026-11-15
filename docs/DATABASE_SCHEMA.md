@@ -170,3 +170,9 @@ CREATE TABLE cost_budgets (id TEXT PRIMARY KEY,
   limit_usd REAL, limit_tokens INTEGER, local_limit_tokens INTEGER, warn_ratio REAL, enabled INTEGER, created_at INTEGER);
 ```
 **Çift sayım yok:** her `usage_records` satırı tek bir ajana (`agent_id`) aittir. Bir ajanın alt ağaç toplamı, kendisi ve torunlarının kayıtlarının toplamıdır; oturum toplamı kök oturumun (`session_id`) kayıtlarıdır (ajana bağlı olmayan elle sıkıştırma çağrıları dahil). Uygulama açılışında yarıda kalmış ajanlar `cancelled` olarak işaretlenir (`markInterrupted`).
+
+## Migration 7 (Aşama 9.3 — prompt önbelleği)
+```sql
+ALTER TABLE usage_records ADD COLUMN cache_strategy TEXT;  -- none|implicit|anthropic|explicit-block|claude-agent
+ALTER TABLE usage_records ADD COLUMN cache_ttl TEXT;       -- 5m|1h|NULL
+```

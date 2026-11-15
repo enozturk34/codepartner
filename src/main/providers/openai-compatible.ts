@@ -1,4 +1,5 @@
 // OpenAI uyumlu /chat/completions SSE istemcisi. Tüm sağlayıcılar bunun üzerine kurulur.
+import { withSystemBreakpoint } from './prompt-cache'
 
 export interface WireToolCall {
   id: string
@@ -9,7 +10,7 @@ export interface WireToolCall {
 export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
 
 export type ChatMessageIn =
-  | { role: 'system'; content: string }
+  | { role: 'system'; content: string | Array<{ type: 'text'; text: string; cache_control?: { type: 'ephemeral' } }> }
   | { role: 'user'; content: string | ContentPart[] }
   | { role: 'assistant'; content: string | null; tool_calls?: WireToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string }
@@ -52,6 +53,8 @@ export interface StreamChatOptions {
   stream?: boolean
   /** Sağlayıcıya özgü ek gövde alanları (ör. OpenRouter `usage: {include: true}`) */
   extraBody?: Record<string, unknown>
+  /** Prompt önbelleği (Aşama 9.3) — yalnızca prompt-cache.ts planının izin verdiği alanlar */
+  cache?: { topLevel?: { type: 'ephemeral'; ttl?: '1h' }; systemBreakpoint?: { type: 'ephemeral' }; sessionId?: string }
 }
 
 /** Sağlayıcı hata gövdesinde olası anahtar sızıntısını önlemek için kısaltır ve maskeler */
@@ -187,7 +190,9 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
     body: JSON.stringify({
       ...opts.extraBody,
       model: opts.model,
-      messages: opts.messages,
+      messages: opts.cache?.systemBreakpoint ? withSystemBreakpoint(opts.messages, opts.cache.systemBreakpoint) : opts.messages,
+      ...(opts.cache?.topLevel ? { cache_control: opts.cache.topLevel } : {}),
+      ...(opts.cache?.sessionId ? { session_id: opts.cache.sessionId } : {}),
       stream: streaming,
       ...(streaming ? { stream_options: { include_usage: true } } : {}),
       ...(opts.tools?.length ? { tools: opts.tools, tool_choice: 'auto' } : {}),

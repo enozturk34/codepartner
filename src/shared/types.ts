@@ -303,8 +303,14 @@ export interface ClaudeAgentSettings {
   dataAck: boolean
 }
 
+/** Prompt önbelleği (Aşama 9.3) */
+export interface CachingSettings {
+  mode: 'automatic' | 'aggressive' | 'disabled'
+}
+
 export interface AppSettings {
   ui: { fontSize: number }
+  caching: CachingSettings
   claudeAgent: ClaudeAgentSettings
   agent: AgentSettings
   permissions: PermissionSettings

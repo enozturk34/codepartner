@@ -28,6 +28,7 @@ import { testOpenRouterKey } from '../providers/openrouter'
 import type { CustomProvider, ModelRef, ProviderStatus } from '@shared/types'
 import { agentDetail, buildSummary, listAgents } from '../usage/summary'
 import { computePerformance } from '../usage/performance'
+import { cacheAnalytics } from '../usage/cache-analytics'
 import { BENCHMARK_TASKS, BenchmarkRunner } from '../usage/benchmark'
 import { CLAUDE_INSTALL_URL, SUBSCRIPTION_DISABLED_REASON, openOfficialLogin, type ClaudeCliStatus } from '../providers/claude-agent'
 
@@ -429,6 +430,9 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('benchmark:start', S['benchmark:start'], (p) => bench.start(p))
   router.handle('benchmark:status', S['benchmark:status'], () => bench.status())
   router.handle('benchmark:cancel', S['benchmark:cancel'], () => ({ cancelled: bench.cancel() }))
+
+  // ---------- Prompt önbelleği (Aşama 9.3) ----------
+  router.handle('cache:analytics', S['cache:analytics'], ({ filters }) => cacheAnalytics(repos, filters))
 
   // ---------- Claude Agent (Aşama 9.2) ----------
   router.handle('claudeAgent:status', S['claudeAgent:status'], async ({ refresh }) => ({

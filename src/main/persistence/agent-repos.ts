@@ -355,7 +355,9 @@ const toUsage = (r: Row): UsageRecordView => ({
   requestedAt: r.requested_at as number,
   respondedAt: (r.responded_at as number | null) ?? null,
   status: r.status as UsageRecordView['status'],
-  finishReason: (r.finish_reason as string | null) ?? null
+  finishReason: (r.finish_reason as string | null) ?? null,
+  cacheStrategy: (r.cache_strategy as string | null) ?? null,
+  cacheTtl: (r.cache_ttl as string | null) ?? null
 })
 
 /** Toplam satırı için SQL ifadeleri (bilinmeyen değerler toplama katılmaz, ayrıca sayılır) */
@@ -383,7 +385,7 @@ export const rowTotals = (r: Row | undefined): TokenTotals =>
       }
     : { ...EMPTY_TOTALS }
 
-export type NewUsageRecord = Omit<UsageRecordView, 'id'>
+export type NewUsageRecord = Omit<UsageRecordView, 'id' | 'cacheStrategy' | 'cacheTtl'> & { cacheStrategy?: string | null; cacheTtl?: string | null }
 
 export class UsageRepo {
   constructor(private readonly db: Db) {}
@@ -394,8 +396,8 @@ export class UsageRepo {
       .prepare(
         `INSERT INTO usage_records (id, agent_id, parent_agent_id, session_id, agent_session_id, project_id, provider_id, model_id, locality, backend,
          provider_request_id, run_id, purpose, input_tokens, output_tokens, cached_tokens, cache_write_tokens, reasoning_tokens, total_tokens,
-         usage_source, cost_usd, cost_source, pricing_id, requested_at, responded_at, status, finish_reason)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         usage_source, cost_usd, cost_source, pricing_id, requested_at, responded_at, status, finish_reason, cache_strategy, cache_ttl)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -424,7 +426,9 @@ export class UsageRepo {
         u.requestedAt,
         u.respondedAt,
         u.status,
-        u.finishReason
+        u.finishReason,
+        u.cacheStrategy ?? null,
+        u.cacheTtl ?? null
       )
     return toUsage(this.db.prepare('SELECT * FROM usage_records WHERE id = ?').get(id) as Row)
   }

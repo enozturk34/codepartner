@@ -3,6 +3,7 @@
 // Preload yalnızca buradaki listelerde yer alan kanalları açar.
 
 import type {
+  CacheAnalytics,
   ClaudeAgentStatus,
   ClaudeAgentSettings,
   BenchmarkState,
@@ -213,6 +214,9 @@ export interface InvokeMap {
   'claudeAgent:setBackends': { in: { backends: ClaudeAgentSettings['backends']; ack?: boolean }; out: AppSettings }
   /** Resmi giriş akışını (`claude auth login --console`) ayrı konsolda açar */
   'claudeAgent:openLogin': { in: void; out: { opened: boolean } }
+
+  // ---------- Prompt önbelleği (Aşama 9.3) ----------
+  'cache:analytics': { in: { filters: UsageFilters }; out: CacheAnalytics }
 }
 
 /** renderer → main, tek yönlü (yüksek frekanslı) mesajlar */
@@ -327,7 +331,8 @@ export const INVOKE_CHANNELS = [
   'claudeAgent:setKey',
   'claudeAgent:clearKey',
   'claudeAgent:setBackends',
-  'claudeAgent:openLogin'
+  'claudeAgent:openLogin',
+  'cache:analytics'
 ] as const satisfies readonly InvokeChannel[]
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]

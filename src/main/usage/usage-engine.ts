@@ -39,6 +39,9 @@ export interface LlmCallRecord {
   model: ModelInfo | null
   /** Yanıt önbelleğinden (9.4) geldiyse: sağlayıcıya istek gitmedi, maliyet 0 */
   fromResponseCache?: boolean
+  /** Uygulanan prompt önbelleği stratejisi ve TTL (9.3) */
+  cacheStrategy?: string | null
+  cacheTtl?: string | null
 }
 
 export function toUsageNumbers(u: ProviderUsage | null): UsageNumbers | null {
@@ -100,7 +103,9 @@ export class UsageEngine {
         requestedAt: c.requestedAt,
         respondedAt: c.respondedAt,
         status: c.status,
-        finishReason: c.finishReason ?? null
+        finishReason: c.finishReason ?? null,
+        cacheStrategy: c.cacheStrategy ?? null,
+        cacheTtl: c.cacheTtl ?? null
       })
     }
     const snap = this.pricingFor(c.providerId, c.model, c.locality)
@@ -139,7 +144,9 @@ export class UsageEngine {
       requestedAt: c.requestedAt,
       respondedAt: c.respondedAt,
       status: c.status,
-      finishReason: c.finishReason ?? null
+      finishReason: c.finishReason ?? null,
+      cacheStrategy: c.cacheStrategy ?? null,
+      cacheTtl: c.cacheTtl ?? null
     })
   }
 }

@@ -52,6 +52,7 @@ export const claudeAgentSchema = z.object({
 export const settingsSchema = z.object({
   ui: z.object({ fontSize: z.number().int().min(12).max(20) }),
   claudeAgent: claudeAgentSchema,
+  caching: z.object({ mode: z.enum(['automatic', 'aggressive', 'disabled']) }),
   agent: agentSettingsSchema,
   permissions: z.object({
     defaultMode: permissionModeSchema,
@@ -75,6 +76,7 @@ export const settingsSchema = z.object({
 
 export const DEFAULT_SETTINGS: AppSettings = {
   ui: { fontSize: 14 },
+  caching: { mode: 'automatic' },
   claudeAgent: { backends: { research: 'native', code: 'native', test: 'native', review: 'native' }, model: '', maxTurns: 30, dataAck: false },
   agent: {
     toolsEnabled: true,

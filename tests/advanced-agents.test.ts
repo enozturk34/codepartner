@@ -243,16 +243,21 @@ describe('proje hafızası ve ilgili dosyalar', () => {
     e.dispose()
   })
 
-  it('isteğe göre ilgili dosyaları seçer ve sistem promptuna ekler (içerik değil, yol)', async () => {
+  it('isteğe göre ilgili dosyaları seçer ve güncel isteğe ekler (içerik değil, yol); sistem öneki sabit kalır (9.3)', async () => {
     const e = setup({ main: [() => say('ok')] })
     const files = new ProjectFiles(e.root)
     expect(keywords('Ödeme servisindeki charge fonksiyonunu düzelt')).toEqual(expect.arrayContaining(['charge']))
     const rel = await findRelevantFiles(files, 'payment servisindeki charge hatasını düzelt')
     expect(rel[0]!.path).toBe('src/payment-service.ts')
     await e.agent.send(e.sessionId, 'payment servisindeki charge hatasını düzelt').done
-    const s = sys(e.seen[0]!.messages)
-    expect(s).toMatch(/İsteğe göre ilgili olabilecek dosyalar[\s\S]*src\/payment-service\.ts/)
-    expect(s).not.toContain('negatif tutar kontrolü')
+    const msgs = e.seen[0]!.messages
+    const lastUser = [...msgs].reverse().find((m) => m.role === 'user')!
+    expect(String(lastUser.content)).toMatch(/payment servisindeki charge hatasını düzelt[\s\S]*İsteğe göre ilgili olabilecek dosyalar[\s\S]*src\/payment-service\.ts/)
+    expect(String(lastUser.content)).not.toContain('negatif tutar kontrolü')
+    // Önbellek dostu: isteğe özgü dosya listesi sistem istemine girmez
+    expect(sys(msgs)).not.toContain('İsteğe göre ilgili olabilecek dosyalar')
+    // Kalıcı mesaj değişmez (bağlam yalnızca istek anında eklenir)
+    expect(e.repos.messages.list(e.sessionId).find((m) => m.role === 'user')!.content).toBe('payment servisindeki charge hatasını düzelt')
     e.dispose()
   })
 })

@@ -38,12 +38,13 @@ import { ProjectFiles } from '../tools/project-files'
 import { streamChat } from '../providers/openai-compatible'
 import { estimateCost } from '../providers/openrouter'
 import type { ProviderRegistry, ResolvedProvider } from '../providers/registry'
-import type { ProviderChatEvent } from '../providers/openai-compatible'
+import type { ChatMessageIn, ProviderChatEvent } from '../providers/openai-compatible'
 import { buildHistory, compactionCandidates } from './history'
 import { findRelevantFiles } from './retrieval'
 import { FileLockManager, type LockOwner } from './locks'
 import { PARALLEL_SAFE, ROLE_LABEL, ROLE_TOOLS, subagentPrompt } from './subagents'
-import { buildAgentPrompt, CHAT_ONLY_PROMPT, memorySection, relevantSection } from './prompt'
+import { buildAgentPrompt, CHAT_ONLY_PROMPT, contextForRequest, memorySection } from './prompt'
+import { planCache, type CachePlan } from '../providers/prompt-cache'
 import { buildTextProtocolPrompt, parseTextToolCalls } from './text-protocol'
 import { MODE_LABEL } from '../permissions/permission-engine'
 import { createCheckpoint } from '../changes/checkpoints'
@@ -202,6 +203,19 @@ export interface AgentDeps {
     /** Ek ortam değişkenleri (ör. 9.3 önbellek TTL) */
     env?: () => Record<string, string>
   }
+}
+
+const estimateTokensOf = (s: string): number => Math.ceil(s.length / 4)
+
+/** İsteğe özgü bağlamı (ilgili dosyalar) son kullanıcı metin mesajına ekler; sistem öneki sabit kalır (9.3) */
+function withRequestContext<T extends { messages: ChatMessageIn[] }>(h: T, ctx: string | null): T {
+  if (!ctx) return h
+  const idx = h.messages.map((m) => m.role === 'user' && typeof m.content === 'string').lastIndexOf(true)
+  if (idx < 0) return h
+  const messages = h.messages.slice()
+  const m = messages[idx] as { role: 'user'; content: string }
+  messages[idx] = { role: 'user', content: m.content + ctx }
+  return { ...h, messages }
 }
 
 function clipForModel(s: string): string {
@@ -762,11 +776,10 @@ export class AgentRuntime {
           subagents: specs.some((s) => s.function.name === 'spawn_subagent')
         })
       }
-      return [subagentPrompt(scope.role!, project.name, root), memorySection(memory), relevantSection(relevant), textProtocol]
-        .filter((s): s is string => !!s)
-        .join('\n\n')
+      return [subagentPrompt(scope.role!, project.name, root), textProtocol, memorySection(memory)].filter((s): s is string => !!s).join('\n\n')
     }
     let system = await systemFor()
+    const requestContext = protocol === 'none' ? null : contextForRequest(relevant)
     const budget = Math.floor((model?.capabilities.contextLength ?? DEFAULT_CONTEXT) * 0.75)
     const imageOpts = { vision, loadImage: (id: string) => this.d.computer?.attachments.read(id)?.toString('base64') ?? null }
 
@@ -823,14 +836,14 @@ export class AgentRuntime {
       }
       if (signal.aborted) break
 
-      let history = buildHistory(repos.messages.list(sid), protocol, system, budget, imageOpts)
+      let history = withRequestContext(buildHistory(repos.messages.list(sid), protocol, system, budget, imageOpts), requestContext)
       // Otomatik bağlam sıkıştırma: bütçenin belirli bir oranı aşılınca eski turlar LLM ile özetlenir
       if (main && agent.autoCompactRatio > 0 && history.estimatedTokens > budget * agent.autoCompactRatio) {
         const summary = await this.compact(run.sessionId, signal, h).catch((err: unknown) => {
           log.warn(`bağlam sıkıştırılamadı: ${err instanceof Error ? err.message : String(err)}`)
           return null
         })
-        if (summary) history = buildHistory(repos.messages.list(sid), protocol, system, budget, imageOpts)
+        if (summary) history = withRequestContext(buildHistory(repos.messages.list(sid), protocol, system, budget, imageOpts), requestContext)
       }
 
       let text = ''
@@ -842,7 +855,18 @@ export class AgentRuntime {
       const requestedAt = Date.now()
       let usage: ProviderUsage | null = null
       let finishReason: string | null = null
+      const cachePlan: CachePlan = planCache({
+        providerId,
+        modelId,
+        mode: settings.get().caching.mode,
+        estimatedPrefixTokens: estimateTokensOf(system),
+        multiStep: protocol !== 'none',
+        priorTurns: history.messages.filter((m) => m.role === 'assistant').length,
+        stableSessionId: `cp-${sid}`
+      })
       const usageBase = {
+        cacheStrategy: cachePlan.kind,
+        cacheTtl: cachePlan.ttl,
         sessionId: scope.recordSessionId,
         agentSessionId: sid,
         projectId: project.id,
@@ -868,7 +892,8 @@ export class AgentRuntime {
           apiKey: provider.apiKey(),
           headers: extraHeaders,
           stream: provider.streaming(modelId),
-          extraBody: provider.extraBody
+          extraBody: provider.extraBody,
+          cache: cachePlan.kind === 'none' && !cachePlan.sessionId ? undefined : { topLevel: cachePlan.topLevel, systemBreakpoint: cachePlan.systemBreakpoint, sessionId: cachePlan.sessionId }
         })) {
           if (ev.type === 'text') {
             text += ev.delta
@@ -1200,6 +1225,9 @@ export class AgentRuntime {
         providerId: 'anthropic',
         locality: 'cloud' as const,
         backend: 'claude-agent' as const,
+        // Claude Code önbelleği kendisi yönetir; API anahtarında varsayılan TTL 5 dk, agresif modda ENABLE_PROMPT_CACHING_1H
+        cacheStrategy: 'claude-agent',
+        cacheTtl: settings.get().caching.mode === 'aggressive' ? '1h' : '5m',
         runId: run.requestId,
         purpose: run.purpose,
         requestedAt,

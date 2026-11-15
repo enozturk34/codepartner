@@ -116,7 +116,8 @@ if (!app.requestSingleInstanceLock()) {
       emitBudget: (ev) => emit('budget:event', ev),
       claude: {
         status: () => claudeCli(false),
-        apiKey: () => secrets.reveal(secretNameFor('anthropic'))
+        apiKey: () => secrets.reveal(secretNameFor('anthropic')),
+        env: (): Record<string, string> => (settings.get().caching.mode === 'aggressive' ? { ENABLE_PROMPT_CACHING_1H: '1' } : {})
       }
     })
 
