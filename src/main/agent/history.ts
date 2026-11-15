@@ -1,11 +1,13 @@
 // Kalıcı mesajlardan LLM geçmişi oluşturur ve bağlam bütçesine sığdırır.
 import type { Message } from '@shared/types'
+import { estimateTextTokens } from '@shared/token-estimate'
 import type { ChatMessageIn, ContentPart } from '../providers/openai-compatible'
 import { formatToolCallBlock, formatToolResult } from './text-protocol'
 
 export type HistoryProtocol = 'native' | 'text' | 'none'
 
-export const estimateTokens = (s: string): number => Math.ceil(s.length / 4)
+/** Yaklaşık token (dile duyarlı; bkz. shared/token-estimate) */
+export const estimateTokens = (s: string): number => estimateTextTokens(s)
 
 const OLD_TOOL_OUTPUT_CHARS = 600
 const KEEP_RECENT = 8

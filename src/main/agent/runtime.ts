@@ -77,6 +77,7 @@ import { ClaudeToolBridge } from './claude-bridge'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import { saveClaudeRateLimit } from '../usage/accounts'
+import { estimateTextTokens } from '@shared/token-estimate'
 
 const log = createLogger('agent')
 
@@ -218,7 +219,7 @@ export interface AgentDeps {
   }
 }
 
-const estimateTokensOf = (s: string): number => Math.ceil(s.length / 4)
+const estimateTokensOf = (s: string): number => estimateTextTokens(s)
 
 /** İsteğe özgü bağlamı (ilgili dosyalar) son kullanıcı metin mesajına ekler; sistem öneki sabit kalır (9.3) */
 function withRequestContext<T extends { messages: ChatMessageIn[] }>(h: T, ctx: string | null): T {
@@ -1183,12 +1184,12 @@ export class AgentRuntime {
       for (const m of st.models) candidates.push({ ref: { providerId: st.providerId, modelId: m.id }, info: m, locality: st.locality, available })
     }
     const current = session.providerId && session.modelId ? { providerId: session.providerId, modelId: session.modelId } : null
-    const history = repos.messages.list(sessionId).reduce((n, m) => n + m.content.length, 0)
+    const history = repos.messages.list(sessionId).reduce((n, m) => n + estimateTextTokens(m.content), 0)
     return routeModel({
       category: categorize(task, 'main'),
       needsTools: settings.get().agent.toolsEnabled,
       needsVision: false,
-      estimatedTokens: Math.ceil((history + task.length) / 4) + 3000,
+      estimatedTokens: history + estimateTextTokens(task) + 3000,
       current,
       currentLocality: current ? (providers.isCloud(current.providerId) ? 'cloud' : 'local') : null,
       candidates,

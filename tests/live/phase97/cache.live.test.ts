@@ -9,6 +9,7 @@ import { OPENROUTER_HEADERS, fetchOpenRouterCatalog } from '../../../src/main/pr
 import { planCache, minCacheTokens, cacheFamily } from '../../../src/main/providers/prompt-cache'
 import type { ProviderUsage } from '../../../src/main/usage/usage-engine'
 import { LiveReport, SpendGuard, env, num, stablePrefix, fetchGeneration } from './common'
+import { estimateTextTokens } from '../../../src/shared/token-estimate'
 import type { ModelInfo } from '../../../src/shared/types'
 
 const KEY = env('OPENROUTER_API_KEY')
@@ -42,10 +43,10 @@ describe.skipIf(!ready)('Gerçek prompt önbelleği (OpenRouter)', () => {
     const minTokens = minCacheTokens(MODEL!)
     const prefix = stablePrefix(Math.max(1500, minTokens * 2))
     const sessionId = 'cp-live-cache-test'
-    const plan = planCache({ providerId: 'openrouter', modelId: MODEL!, mode: 'automatic', estimatedPrefixTokens: Math.ceil(prefix.length / 4), multiStep: true, priorTurns: 0, stableSessionId: sessionId })
+    const plan = planCache({ providerId: 'openrouter', modelId: MODEL!, mode: 'automatic', estimatedPrefixTokens: estimateTextTokens(prefix), multiStep: true, priorTurns: 0, stableSessionId: sessionId })
     report.meta.plan = plan
     report.meta.family = cacheFamily('openrouter', MODEL!)
-    report.meta.prefixApproxTokens = Math.ceil(prefix.length / 4)
+    report.meta.prefixApproxTokens = estimateTextTokens(prefix)
     report.meta.pricing = model.pricing ?? null
     const p = model.pricing
     const worst = p ? (prefix.length / 3) * Math.max(p.prompt, p.cacheWrite ?? p.prompt * 2) + 32 * p.completion : model.free ? 0 : null
@@ -96,7 +97,7 @@ describe.skipIf(!ready)('Gerçek prompt önbelleği (OpenRouter)', () => {
     if (!read2) {
       const reasons: string[] = []
       if (family === 'none') reasons.push('model desteği: bu model için belgelenmiş önbellek yöntemi yok')
-      if (Math.ceil(prefix.length / 4) < minTokens) reasons.push(`minimum token sınırı: önek ≈${Math.ceil(prefix.length / 4)} < ${minTokens}`)
+      if (estimateTextTokens(prefix) < minTokens) reasons.push(`minimum token sınırı: önek ≈${estimateTextTokens(prefix)} < ${minTokens}`)
       if (a.meta?.provider_name && b.meta?.provider_name && a.meta.provider_name !== b.meta.provider_name) reasons.push(`sağlayıcı değişimi: ${a.meta.provider_name} → ${b.meta.provider_name}`)
       if (b.startedAt - a.startedAt > 5 * 60_000) reasons.push('cache TTL: istekler arası 5 dakikadan uzun')
       if (b.usage && b.usage.cachedTokens === undefined) reasons.push('sağlayıcı yanıtının eksikliği: cached_tokens alanı yok')

@@ -1,6 +1,7 @@
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import type { Message, ModelInfo } from '@shared/types'
+import { estimateTextTokens } from '@shared/token-estimate'
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs))
@@ -36,12 +37,11 @@ export function relativeTime(ts: number): string {
 }
 
 /**
- * Kaba token tahmini (~4 karakter/token). Gerçek sayım sağlayıcının `usage` bilgisinden gelir;
- * bu değer yalnızca gösterge amaçlıdır ve arayüzde "~" ile belirtilir.
+ * Yaklaşık token tahmini (dile duyarlı; Türkçede karakter/4 yarı yarıya düşük kalıyordu). Gerçek sayım sağlayıcının
+ * `usage` bilgisinden gelir; bu değer yalnızca gösterge amaçlıdır ve arayüzde "~" ile belirtilir.
  */
 export function estimateTokens(messages: Pick<Message, 'content'>[], extra = ''): number {
-  const chars = messages.reduce((s, m) => s + m.content.length, 0) + extra.length
-  return Math.ceil(chars / 4) + 120
+  return messages.reduce((s, m) => s + estimateTextTokens(m.content), 0) + estimateTextTokens(extra) + 120
 }
 
 export function modelKey(m: Pick<ModelInfo, 'providerId' | 'id'>): string {
