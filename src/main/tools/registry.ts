@@ -26,6 +26,34 @@ const updatePlan = defineTool({
   }
 })
 
+// Aşama 10.7+: kullanıcıya seçenekli soru (arayüzde soru kartı; önerilen seçenek ilk sırada, "Diğer" ile serbest yanıt)
+export const askUser = defineTool({
+  name: 'ask_user',
+  description:
+    'Yalnızca kullanıcının vermesi gereken gerçek bir karar varsa (yaklaşım seçimi, onay, belirsiz gereksinim) kullanıcıya kısa bir soru sorar ve yanıtı bekler. ' +
+    '2–4 seçenek ver; önerdiğin seçeneği İLK sıraya koy ve recommended: true yap. Kod/ortamdan öğrenebileceğin şeyleri sorma. Kullanıcı seçeneklerin dışında serbest yanıt da verebilir.',
+  category: 'agent',
+  // Kullanıcının düşünmesi zaman alabilir: genel araç süre sınırı (varsayılan 5 dk) bu araçta 24 saat
+  timeoutSec: 24 * 3600,
+  schema: z.object({
+    question: z.string().min(3).max(300).describe('Tek, kendi başına anlaşılır soru'),
+    header: z.string().max(24).optional().describe('Kısa etiket (ör. "Yaklaşım")'),
+    context: z.string().max(600).optional().describe('Kararı vermek için gereken kısa bağlam (1–3 cümle)'),
+    options: z
+      .array(z.object({ label: z.string().min(1).max(60), description: z.string().max(200).optional(), recommended: z.boolean().optional() }))
+      .min(2)
+      .max(4)
+  }),
+  risk: () => ({ kind: 'none', scope: 'project' }),
+  summarize: (a) => `Soru: ${a.question.slice(0, 80)}`,
+  async execute(a, ctx) {
+    if (!ctx.askUser) return { output: 'Bu bağlamda kullanıcıya soru sorulamıyor (alt ajan / arka plan görevi). En makul varsayımla devam et ve bunu raporunda belirt.', isError: true }
+    const answer = (await ctx.askUser(ctx.toolCallId, ctx.signal)).trim()
+    const picked = a.options.find((o) => o.label === answer)
+    return { output: picked ? `Kullanıcı seçti: ${picked.label}` : `Kullanıcının yanıtı (seçenek dışı): ${answer}` }
+  }
+})
+
 const spawnSubagent = defineTool({
   name: 'spawn_subagent',
   description:
@@ -108,6 +136,7 @@ export function createDefaultRegistry(): ToolRegistry {
     ...TERMINAL_TOOLS,
     ...GIT_TOOLS,
     updatePlan as ToolDefinition,
+    askUser as ToolDefinition,
     spawnSubagent as ToolDefinition,
     memorySave as ToolDefinition,
     ...BROWSER_TOOLS,

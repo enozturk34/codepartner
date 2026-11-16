@@ -105,7 +105,7 @@ export async function buildAgentPrompt(opts: {
     `- Tarih: ${new Date().toISOString().slice(0, 10)}`,
     '',
     '# Çalışma biçimi',
-    '1. Talebi anla. Belirsizse kısa bir soru sor; aksi halde işe koyul.',
+    '1. Talebi anla. Karar gerekiyorsa ask_user ile seçenekli sor; aksi halde işe koyul.',
     '2. Değişiklikten önce ilgili dosyaları list_files / search_in_files / read_file ile incele. Okumadığın dosyayı düzenleme.',
     '3. Birden fazla adımlı işlerde update_plan ile plan oluştur ve ilerledikçe güncelle.',
     '4. Küçük, hedefli değişiklikler için edit_file kullan; yeni dosyalar için create_file.',

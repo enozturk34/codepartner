@@ -21,6 +21,12 @@ interface ChatState {
   streams: Record<string, StreamState>
   tools: Record<string, Record<string, ToolCallView>>
   plans: Record<string, PlanStep[]>
+  /** Planın ait olduğu görev (sohbet içi plan kartı yalnızca o görevde gösterilir) */
+  planRequests: Record<string, string>
+  /** Oturumun son görevi */
+  lastRequest: Record<string, string>
+  /** Yanıtlanan sorular (yanıt arayüzde gösterilir; kalıcı kayıt araç sonucundadır) */
+  answers: Record<string, string>
   changes: Record<string, FileChange[]>
   checkpoints: Record<string, Checkpoint[]>
   load(sessionId: string): Promise<void>
@@ -37,6 +43,7 @@ interface ChatState {
   pause(sessionId: string): Promise<void>
   resume(sessionId: string): Promise<void>
   approve(toolCallId: string, decision: ApprovalDecision): Promise<void>
+  answer(toolCallId: string, answer: string): Promise<boolean>
   handle(ev: ChatStreamEvent): void
 }
 
@@ -45,6 +52,9 @@ export const useChat = create<ChatState>((set, get) => ({
   streams: {},
   tools: {},
   plans: {},
+  planRequests: {},
+  lastRequest: {},
+  answers: {},
   changes: {},
   checkpoints: {},
 
@@ -181,6 +191,21 @@ export const useChat = create<ChatState>((set, get) => ({
     }
   },
 
+  async answer(toolCallId, answer) {
+    try {
+      const r = await call('agent:answer', { toolCallId, answer })
+      if (!r.ok) {
+        toast.error('Bu soru artık yanıt beklemiyor.')
+        return false
+      }
+      set((s) => ({ answers: { ...s.answers, [toolCallId]: answer } }))
+      return true
+    } catch (err) {
+      toast.error(errorMessage(err))
+      return false
+    }
+  },
+
   handle(ev) {
     const sid = ev.sessionId
     const patchStream = (p: Partial<StreamState>): void => {
@@ -192,6 +217,7 @@ export const useChat = create<ChatState>((set, get) => ({
       case 'start':
         set((s) => ({
           messages: { ...s.messages, [sid]: [...(s.messages[sid] ?? []), ev.userMessage] },
+          lastRequest: { ...s.lastRequest, [sid]: ev.requestId },
           streams: {
             ...s.streams,
             [sid]: { requestId: ev.requestId, text: '', reasoning: '', startedAt: Date.now(), state: 'running', step: 0, maxSteps: 0 }
@@ -218,7 +244,7 @@ export const useChat = create<ChatState>((set, get) => ({
         if (ev.toolCall.fileChangeId && ev.toolCall.status === 'done') void get().refreshChanges(sid)
         break
       case 'plan':
-        set((s) => ({ plans: { ...s.plans, [sid]: ev.steps } }))
+        set((s) => ({ plans: { ...s.plans, [sid]: ev.steps }, planRequests: { ...s.planRequests, [sid]: ev.requestId } }))
         break
       case 'checkpoint':
         set((s) => ({

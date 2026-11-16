@@ -130,6 +130,8 @@ export interface InvokeMap {
   'chat:cancel': { in: { requestId: string }; out: { cancelled: boolean } }
 
   'agent:approve': { in: { toolCallId: string; decision: ApprovalDecision }; out: { ok: boolean } }
+  /** ask_user sorusunun yanıtı (seçenek etiketi ya da serbest metin) */
+  'agent:answer': { in: { toolCallId: string; answer: string }; out: { ok: boolean } }
   'agent:pause': { in: { requestId: string }; out: { ok: boolean } }
   'agent:resume': { in: { requestId: string }; out: { ok: boolean } }
   'agent:plan': { in: { sessionId: string }; out: PlanStep[] }
@@ -373,6 +375,7 @@ export const INVOKE_CHANNELS = [
   'chat:send',
   'chat:cancel',
   'agent:approve',
+  'agent:answer',
   'agent:pause',
   'agent:resume',
   'agent:plan',

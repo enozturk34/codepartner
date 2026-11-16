@@ -195,6 +195,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   })
   router.handle('chat:cancel', S['chat:cancel'], ({ requestId }) => ({ cancelled: agent.cancel(requestId) }))
   router.handle('agent:approve', S['agent:approve'], ({ toolCallId, decision }) => ({ ok: agent.approve(toolCallId, decision) }))
+  router.handle('agent:answer', S['agent:answer'], ({ toolCallId, answer }) => ({ ok: agent.answer(toolCallId, answer) }))
   router.handle('agent:pause', S['agent:pause'], ({ requestId }) => ({ ok: agent.pause(requestId) }))
   router.handle('agent:resume', S['agent:resume'], ({ requestId }) => ({ ok: agent.resume(requestId) }))
   router.handle('agent:plan', S['agent:plan'], ({ sessionId }) => agent.getPlan(sessionId))

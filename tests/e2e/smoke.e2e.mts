@@ -100,8 +100,39 @@ const routeE2E = (b: Body, sys: string): ScriptedTurn | null => {
   if (sys.startsWith("Sen CodePartner'ın kod ajanısın")) return { text: 'ROUTE-E2E kod raporu (' + model + ').' }
   return null
 }
+// Sohbet içi plan kartı + soru kartı: plan → soru → (yanıt) → plan tamam → yanıt. Betik sırasını tüketmez.
+const askE2E = (b: Body): ScriptedTurn => {
+  const msgs = b.messages ?? []
+  const from = msgs.map((m) => m.role === 'user' && JSON.stringify(m.content).includes('ASK-E2E')).lastIndexOf(true)
+  const tools = msgs.slice(from + 1).filter((m) => m.role === 'tool')
+  const steps = (s: string[]) => ['Gereksinimleri incele', 'Seçilen yaklaşımı uygula', 'Sonucu raporla'].map((title, i) => ({ title, status: s[i] }))
+  if (tools.length === 0) return { toolCalls: [{ name: 'update_plan', args: { steps: steps(['done', 'in_progress', 'pending']) } }] }
+  if (tools.length === 1)
+    return {
+      toolCalls: [
+        {
+          name: 'ask_user',
+          args: {
+            header: 'Yaklaşım',
+            context: 'İki yol var; biri hızlı, diğeri daha kapsamlı.',
+            question: 'Hangi yaklaşımla ilerleyelim?',
+            options: [
+              { label: 'Kapsamlı çözüm', description: 'Testlerle birlikte, daha uzun sürer' },
+              { label: 'Hızlı çözüm', description: 'Yalnızca gerekli değişiklik', recommended: true }
+            ]
+          }
+        }
+      ]
+    }
+  if (tools.length === 2) return { toolCalls: [{ name: 'update_plan', args: { steps: steps(['done', 'done', 'done']) } }] }
+  const ans = String(tools[1]?.content ?? '')
+  return { text: `ASK-E2E tamamlandı (${ans}).` }
+}
 const orchRoute = (b: Body): ScriptedTurn | null => {
   const sys = String(b.messages?.[0]?.content ?? '')
+  // Yalnızca son kullanıcı isteği ASK-E2E ise (sonraki adımların sohbetleri betikten yürür)
+  const lastUser = [...(b.messages ?? [])].reverse().find((m) => m.role === 'user')
+  if (lastUser && JSON.stringify(lastUser.content).includes('ASK-E2E') && !sys.startsWith('Sen bir konuşma özetleyicisisin')) return askE2E(b)
   if (JSON.stringify(b.messages ?? []).includes('ROUTE-E2E')) return routeE2E(b, sys)
   // Aşama 10.6: Free Mode görevi (betik sırasını tüketmez)
   if (JSON.stringify(b.messages ?? []).includes('FREE-E2E')) return { text: 'FREE-E2E yanıtı (yerel model).' }
@@ -1164,6 +1195,49 @@ try {
     assert.equal(over.ok, false)
     await page.screenshot({ path: path.join(shots, '51-resource-settings.png') })
     await page.getByRole('button', { name: 'Sohbete dön' }).click()
+  })
+
+  await step('Sohbet içi ilerleme: animasyonlu plan kartı, çalışan işlem satırı; soru kartı (önerilen seçenek ilk sırada), yanıt ajana gider', async () => {
+    const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
+    await box.fill('ASK-E2E: küçük bir özellik ekle')
+    await box.press('Enter')
+    const plan = page.getByTestId('plan-card').last()
+    await plan.waitFor({ timeout: 20000 })
+    const q = page.locator('[data-testid="question-card"][data-status="waiting"]').last()
+    await q.waitFor({ timeout: 20000 })
+    // Plan: 1 tamam, 1 sürüyor, 1 bekliyor; ilerleme 1/3
+    assert.deepEqual(await plan.locator('li').evaluateAll((els) => els.map((e) => e.getAttribute('data-status'))), ['done', 'in_progress', 'pending'])
+    assert.match(await plan.innerText(), /1\/3/)
+    // Soru beklenirken etkinlik satırı "Yanıtınızı bekliyor" ve süre gösterir
+    await page.getByTestId('activity-line').filter({ hasText: 'Yanıtınızı bekliyor' }).waitFor({ timeout: 10000 })
+    // Önerilen seçenek (modelde ikinci sırada) ilk düğme olur
+    const opts = q.getByTestId('question-option')
+    assert.equal(await opts.count(), 2)
+    assert.match(await opts.first().innerText(), /Hızlı çözüm[\s\S]*Önerilen/)
+    assert.match(await q.innerText(), /YAKLAŞIM[\s\S]*İki yol var[\s\S]*Hangi yaklaşımla ilerleyelim\?/)
+    // Plan güncellemesi ayrı araç kartı olarak görünmez (plan kartında)
+    assert.equal(await page.locator('[data-testid="tool-card"]').filter({ hasText: 'Plan:' }).count(), 0)
+    // Plan kartı görevi başlatan mesajın hemen altında, soru kartının üstünde
+    const order = await page.evaluate(() => {
+      const p = document.querySelectorAll('[data-testid="plan-card"]')
+      const q = document.querySelectorAll('[data-testid="question-card"]')
+      const a = p[p.length - 1]
+      const b = q[q.length - 1]
+      return !!a && !!b && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    })
+    assert.ok(order, 'plan kartı soru kartından önce gelmeli')
+    await page.waitForTimeout(500)
+    await page.screenshot({ path: path.join(shots, '52-plan-question.png') })
+    await opts.first().click()
+    await page.getByText(/ASK-E2E tamamlandı \(Kullanıcı seçti: Hızlı çözüm\)/).waitFor({ timeout: 20000 })
+    await page.locator('[data-testid="question-card"][data-status="answered"]').last().getByTestId('question-answer').filter({ hasText: 'Hızlı çözüm' }).waitFor()
+    assert.deepEqual(await plan.locator('li').evaluateAll((els) => els.map((e) => e.getAttribute('data-status'))), ['done', 'done', 'done'])
+    assert.equal(await page.getByTestId('activity-line').count(), 0)
+    // Yanıt beklemeyen soruya yanıt reddedilir
+    const late = await page.evaluate(() => window.codepartner.invoke('agent:answer', { toolCallId: 'yok_1', answer: 'x' }))
+    assert.ok(late.ok && late.data.ok === false)
+    await page.waitForTimeout(500)
+    await page.screenshot({ path: path.join(shots, '53-plan-done.png') })
   })
 
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {

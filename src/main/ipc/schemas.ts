@@ -144,6 +144,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
     toolCallId: z.string().min(1).max(200).regex(/^[\w.:-]+$/),
     decision: z.enum(['allow', 'allow_session', 'allow_project', 'deny'])
   }),
+  'agent:answer': z.object({ toolCallId: z.string().min(1).max(200).regex(/^[\w.:-]+$/), answer: z.string().trim().min(1).max(2000) }),
   'files:revert': z.object({ id, force: z.boolean().optional() }),
   'files:revertSession': z.object({ sessionId: id }),
   'sessions:setMode': z.object({ id, mode: permissionModeSchema.nullable(), acknowledged: z.boolean().optional() }),

@@ -30,6 +30,8 @@ export interface ToolContext {
   /** Terminal işlemi günlüğü (9.7): komut, çalışma dizini, çıkış kodu, sonuç */
   recordCommand?(c: { tool: string; command: string; cwd: string; exitCode: number | null; timedOut: boolean; cancelled: boolean; output: string | null; startedAt: number; finishedAt: number | null }): void
   setPlan(steps: PlanStep[]): void
+  /** Kullanıcıya seçenekli soru (ask_user): yanıt gelene ya da görev iptal edilene kadar bekler. Yalnızca ana ajanda dolu. */
+  askUser?(toolCallId: string, signal: AbortSignal): Promise<string>
   /** Bilgisayar kontrolü (Aşama 6) — yalnızca özellik açıkken dolu */
   computer?: ComputerContext
   /** Proje hafızası (Aşama 7) */

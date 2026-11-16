@@ -429,7 +429,13 @@ export class AgentRuntime {
     }
     // Aşama 10.7: Free Mode denetiminden SONRA kaynak yöneticisi (yalnızca yerel modeller; model değiştirilmez)
     const notify = (message: string, queued: boolean): void => {
-      if (run.sessionId && run.requestId) this.d.emit({ type: 'resource', sessionId: run.sessionId, requestId: run.requestId, message, queued })
+      if (!run.sessionId || !run.requestId) return
+      // Aynı oturum + model + bildirim türü 10 dakikada bir gösterilir (her model çağrısında tekrarlanmaz)
+      const key = `${run.sessionId}|${ref.providerId}/${ref.modelId}|${queued ? 'q' : 'w'}`
+      const now = Date.now()
+      if (now - (this.resourceNotices.get(key) ?? 0) < 10 * 60_000) return
+      this.resourceNotices.set(key, now)
+      this.d.emit({ type: 'resource', sessionId: run.sessionId, requestId: run.requestId, message, queued })
     }
     const lease = this.d.resources
       ? await this.d.resources.acquireLlm(ref, {
@@ -1031,6 +1037,11 @@ export class AgentRuntime {
     }
   }
 
+  /** Kaynak bildirimlerinin son gösterim zamanı (tekrarı önlemek için) */
+  private readonly resourceNotices = new Map<string, number>()
+  /** Yanıt bekleyen ask_user soruları (araç çağrısı kimliği → çözümleyici) */
+  private readonly questions = new Map<string, (answer: string) => void>()
+
   approve(toolCallId: string, decision: ApprovalDecision): boolean {
     for (const run of this.runs.values()) {
       const resolve = run.approvals.get(toolCallId)
@@ -1455,8 +1466,33 @@ export class AgentRuntime {
       setPlan: (steps) => {
         this.plans.set(run.sessionId, steps)
         this.d.emit({ type: 'plan', sessionId: run.sessionId, requestId: run.requestId, steps })
-      }
+      },
+      // Soru kartı: yalnızca kullanıcının doğrudan konuştuğu ana ajan sorabilir
+      askUser: scope.agent.isMain
+        ? (toolCallId, signal) =>
+            new Promise<string>((resolve, reject) => {
+              if (signal.aborted) return reject(new Error('İptal edildi'))
+              const onAbort = (): void => {
+                this.questions.delete(toolCallId)
+                reject(new Error('İptal edildi'))
+              }
+              signal.addEventListener('abort', onAbort, { once: true })
+              this.questions.set(toolCallId, (answer) => {
+                signal.removeEventListener('abort', onAbort)
+                resolve(answer)
+              })
+            })
+        : undefined
     }
+  }
+
+  /** ask_user sorusunun yanıtı (arayüzden). Bekleyen soru yoksa false. */
+  answer(toolCallId: string, text: string): boolean {
+    const resolve = this.questions.get(toolCallId)
+    if (!resolve) return false
+    this.questions.delete(toolCallId)
+    resolve(text)
+    return true
   }
 
   // ---------------- Alt ajanlar ----------------

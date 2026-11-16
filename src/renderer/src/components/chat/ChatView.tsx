@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Cpu, MessageSquarePlus, Pause, ShieldAlert } from 'lucide-react'
 import type { ModelRef } from '@shared/types'
 import { selectActiveProject, selectActiveSession, useApp } from '../../stores/app'
@@ -6,6 +6,7 @@ import { useChat } from '../../stores/chat'
 import { useModels } from '../../stores/models'
 import { AssistantMessage, OrphanToolMessage, StreamingMessage, SummaryDivider, UserMessage } from './MessageItem'
 import { Composer } from './Composer'
+import { ActivityLine, PlanCard } from './AgentProgress'
 import { BudgetApprovals } from '../agents/BudgetApprovals'
 import { ActiveOrchestration } from '../agents/OrchestrationPanel'
 import { Button } from '../ui/button'
@@ -18,6 +19,8 @@ export function ChatView() {
   const messages = useChat((s) => (session ? s.messages[session.id] : undefined))
   const stream = useChat((s) => (session ? s.streams[session.id] : undefined))
   const tools = useChat((s) => (session ? s.tools[session.id] : undefined))
+  // Sohbet içi plan kartı: yalnızca oturumun son görevine ait plan
+  const plan = useChat((s) => (session && s.planRequests[session.id] && s.planRequests[session.id] === s.lastRequest[session.id] ? s.plans[session.id] : undefined))
   const chat = useChat()
   const statuses = useModels((s) => s.statuses)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -32,7 +35,7 @@ export function ChatView() {
   useLayoutEffect(() => {
     const el = scrollRef.current
     if (el && stickRef.current) el.scrollTop = el.scrollHeight
-  }, [messages?.length, stream?.text, stream?.reasoning, session?.id, toolCount, toolStatusKey])
+  }, [messages?.length, stream?.text, stream?.reasoning, session?.id, toolCount, toolStatusKey, plan])
 
   const model: ModelRef | null =
     session?.providerId && session.modelId
@@ -52,6 +55,7 @@ export function ChatView() {
 
   const list = messages ?? []
   // Asistan mesajlarındaki çağrılara bağlı araç sonuçları kart içinde gösterilir.
+  const lastUserIdx = useMemo(() => list.map((m) => m.role === 'user').lastIndexOf(true), [list])
   const linked = useMemo(() => new Set(list.flatMap((m) => m.meta?.toolCalls?.map((c) => c.id) ?? [])), [list])
   const noModels = statuses.length > 0 && statuses.every((s) => s.models.length === 0)
 
@@ -71,16 +75,24 @@ export function ChatView() {
           <EmptyState projectName={project?.name ?? ''} noModels={noModels} hasModel={!!model} />
         ) : (
           <div className="mx-auto flex max-w-3xl flex-col gap-2.5 px-6 py-6">
-            {list.map((m) => {
-              if (m.role === 'user') return <UserMessage key={m.id} m={m} />
+            {list.map((m, i) => {
+              // Plan kartı görevi başlatan (son) kullanıcı mesajının hemen altında; sonraki adımlar onun altında akar
+              if (m.role === 'user')
+                return i === lastUserIdx && plan ? (
+                  <Fragment key={m.id}>
+                    <UserMessage m={m} />
+                    <PlanCard steps={plan} />
+                  </Fragment>
+                ) : (
+                  <UserMessage key={m.id} m={m} />
+                )
               if (m.role === 'assistant') return <AssistantMessage key={m.id} m={m} tools={tools} />
               if (m.role === 'tool' && !(m.meta?.toolCallId && linked.has(m.meta.toolCallId))) return <OrphanToolMessage key={m.id} m={m} />
               if (m.role === 'system' && m.meta?.summary) return <SummaryDivider key={m.id} m={m} />
               return null
             })}
-            {stream && (stream.text || stream.reasoning || stream.state === 'running') && stream.state !== 'awaiting_approval' && (
-              <StreamingMessage text={stream.text} reasoning={stream.reasoning} />
-            )}
+            {stream && (stream.text || stream.reasoning) && stream.state !== 'awaiting_approval' && <StreamingMessage text={stream.text} reasoning={stream.reasoning} />}
+            {session && stream?.state === 'running' && <ActivityLine sessionId={session.id} startedAt={stream.startedAt} />}
             {stream?.state === 'paused' && (
               <div className="flex items-center gap-2 text-[12.5px] text-warning">
                 <Pause className="size-4" /> Ajan duraklatıldı. Devam ettirmek için composer'daki ▶ düğmesini kullanın.

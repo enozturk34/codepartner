@@ -5,6 +5,7 @@ import { AlertTriangle, Check, ChevronRight, Copy, GitBranch, Loader2, Square, V
 import type { Message, ToolCallView } from '@shared/types'
 import { cn } from '../../lib/utils'
 import { ToolCallCard } from './ToolCallCard'
+import { QuestionCard } from './AgentProgress'
 import { formatCost } from '../../stores/models'
 import { useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
@@ -161,9 +162,14 @@ export function AssistantMessage({ m, tools }: { m: Message; tools?: Record<stri
       {m.content ? <Markdown text={m.content} /> : !meta?.error && !meta?.cancelled && !calls.length && <p className="text-subtle">(boş yanıt)</p>}
       {calls.length > 0 && (
         <div className={cn('flex flex-col gap-1.5', m.content && 'mt-3')}>
-          {calls.map((c) => (
-            <ToolCallCard key={c.id} callRef={c} view={tools?.[c.id]} />
-          ))}
+          {calls.map((c) =>
+            // Soru: seçenekli kart; plan güncellemesi: sohbetteki canlı plan kartında gösterilir
+            c.name === 'ask_user' ? (
+              <QuestionCard key={c.id} callRef={c} view={tools?.[c.id]} />
+            ) : c.name === 'update_plan' && tools?.[c.id]?.status !== 'error' ? null : (
+              <ToolCallCard key={c.id} callRef={c} view={tools?.[c.id]} />
+            )
+          )}
         </div>
       )}
       {meta?.cancelled && (
