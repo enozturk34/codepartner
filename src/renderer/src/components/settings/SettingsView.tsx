@@ -26,6 +26,7 @@ import {
   Network
 } from 'lucide-react'
 import type { LocalProviderId, ProviderStatus, ShellId } from '@shared/types'
+import { toast } from '../../stores/toast'
 import { useApp, type SettingsSection } from '../../stores/app'
 import { useModels } from '../../stores/models'
 import { useTerminals } from '../../stores/terminal'
@@ -152,6 +153,7 @@ function GeneralSection() {
             Klasörü aç
           </Button>
         </Row>
+        <ExplorerMenuRow />
         <Row label="Gizli anahtar şifrelemesi" desc="API anahtarları Windows DPAPI (Electron safeStorage) ile şifrelenir.">
           {info?.encryptionAvailable ? <Badge tone="ok">Kullanılabilir</Badge> : <Badge tone="danger">Kullanılamıyor</Badge>}
         </Row>
@@ -162,6 +164,40 @@ function GeneralSection() {
         </Row>
       </Card>
     </>
+  )
+}
+
+/** Gezgin'de klasöre sağ tıklayınca "CodePartner ile aç" (yalnızca bu kullanıcı için, yönetici izni gerekmez) */
+function ExplorerMenuRow() {
+  const [st, setSt] = useState<{ supported: boolean; enabled: boolean; current: boolean } | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    void call('shell:contextMenu', {}).then(setSt).catch(() => setSt(null))
+  }, [])
+  if (st && !st.supported) return null
+  const toggle = async (enable: boolean): Promise<void> => {
+    setBusy(true)
+    try {
+      const r = await call('shell:contextMenu', { enable })
+      setSt(r)
+      toast.success(enable ? 'Gezgin menüsüne "CodePartner ile aç" eklendi.' : 'Gezgin menüsünden kaldırıldı.')
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Row
+      label='Gezgin sağ tık menüsü: "CodePartner ile aç"'
+      desc={
+        st?.enabled && !st.current
+          ? 'Kayıtlı menü başka bir kurulumu gösteriyor (uygulama taşınmış ya da başka sürüm). Yeniden açıp kapatarak bu kuruluma bağlayabilirsiniz.'
+          : 'Bir klasöre ya da klasörün içindeki boş alana sağ tıklayınca o klasörde yeni sohbet başlatır. Yalnızca bu Windows kullanıcısı için eklenir; yönetici izni gerekmez. Windows 11\'de "Daha fazla seçenek göster" altında görünür.'
+      }
+    >
+      <Switch checked={!!st?.enabled && st.current} disabled={!st || busy} onCheckedChange={(v) => void toggle(v)} />
+    </Row>
   )
 }
 

@@ -81,6 +81,8 @@ const partialSettings = z
 export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> } = {
   'app:info': none,
   'app:openUserData': none,
+  'app:takePendingFolder': none,
+  'shell:contextMenu': z.object({ enable: z.boolean().optional() }).strict(),
   'settings:get': none,
   'settings:update': partialSettings,
   'projects:list': none,

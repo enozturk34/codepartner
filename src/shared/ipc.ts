@@ -82,6 +82,10 @@ export type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartia
 export interface InvokeMap {
   'app:info': { in: void; out: AppInfo }
   'app:openUserData': { in: void; out: void }
+  /** "CodePartner ile aç" ile başlatıldıysa açılacak proje (bir kez döner, sonra temizlenir) */
+  'app:takePendingFolder': { in: void; out: { projectId: string } | null }
+  /** Gezgin sağ tık menüsü: durum (enable verilirse önce ekler/kaldırır) */
+  'shell:contextMenu': { in: { enable?: boolean }; out: { supported: boolean; enabled: boolean; current: boolean } }
 
   'settings:get': { in: void; out: AppSettings }
   'settings:update': { in: DeepPartial<AppSettings>; out: AppSettings }
@@ -338,6 +342,8 @@ export interface EventMap {
   'localAi:event': LocalAiEvent
   /** Kaynak yöneticisi: iş kuyruğu ve model durum değişiklikleri */
   'resources:event': ResourceEvent
+  /** Uygulama açıkken "CodePartner ile aç" ile bir klasör istendi */
+  'app:openFolder': { projectId: string }
 }
 
 export type InvokeChannel = keyof InvokeMap
@@ -347,6 +353,8 @@ export type EventChannel = keyof EventMap
 export const INVOKE_CHANNELS = [
   'app:info',
   'app:openUserData',
+  'app:takePendingFolder',
+  'shell:contextMenu',
   'settings:get',
   'settings:update',
   'projects:list',
@@ -485,7 +493,7 @@ export const INVOKE_CHANNELS = [
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]
 
-export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event', 'localAi:event', 'orchestrator:event', 'resources:event'] as const satisfies readonly EventChannel[]
+export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event', 'localAi:event', 'orchestrator:event', 'resources:event', 'app:openFolder'] as const satisfies readonly EventChannel[]
 
 /** Preload'un renderer'a açtığı API */
 export interface CodePartnerBridge {

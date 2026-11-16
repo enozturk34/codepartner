@@ -31,6 +31,9 @@ import { ffmpegCached, findFfmpeg, setFfmpegGate } from './video/ffmpeg'
 import { videoDeps } from './ipc/local-ai'
 import { ResourceManager } from './resources/manager'
 import { HardwareMonitor } from './resources/hardware'
+import { contextMenuCommand, contextMenuStatus, folderFromArgv, OPEN_FOLDER_FLAG, setContextMenu } from './shell-integration'
+import { validateProjectRoot } from './security/paths'
+import { invokeSchemas as S } from './ipc/schemas'
 import { createMainWindow, getMainWindow, isTrustedSender, DEV_URL } from './window'
 import { createLogger } from './logger'
 import type { EventChannel, EventMap } from '@shared/ipc'
@@ -42,7 +45,8 @@ app.setAppUserModelId('com.codepartner.app')
 // Uçtan uca testler gerçek kullanıcı verisine dokunmasın diye ayrı veri klasörü kullanabilir.
 if (process.env.CODEPARTNER_USER_DATA) app.setPath('userData', process.env.CODEPARTNER_USER_DATA)
 
-if (!app.requestSingleInstanceLock()) {
+// "CodePartner ile aç": açılacak klasör tek örnek kilidiyle (additionalData) çalışan örneğe de iletilir
+if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })) {
   app.quit()
 } else {
   let db: Db | null = null
@@ -61,12 +65,18 @@ if (!app.requestSingleInstanceLock()) {
     if (win && !win.webContents.isDestroyed()) win.webContents.send(channel, payload)
   }
 
-  app.on('second-instance', () => {
+  // "CodePartner ile aç": klasör proje olarak eklenir; pencere hazırsa olayla, değilse açılışta renderer'a verilir
+  let pendingFolder: string | null = null
+  let openFolderFrom: ((argv: readonly string[]) => void) | null = null
+
+  app.on('second-instance', (_e, argv, _cwd, data) => {
     const win = getMainWindow()
     if (win) {
       if (win.isMinimized()) win.restore()
       win.focus()
     }
+    const fromData = data && typeof data === 'object' && typeof (data as { openFolder?: unknown }).openFolder === 'string' ? (data as { openFolder: string }).openFolder : null
+    openFolderFrom?.(fromData ? [OPEN_FOLDER_FLAG, fromData] : argv)
   })
 
   app.whenReady().then(async () => {
@@ -245,6 +255,47 @@ if (!app.requestSingleInstanceLock()) {
       resources: rmRef,
       previewDir: path.join(app.getPath('userData'), 'voice-preview'),
       emit: (ev) => emit('localAi:event', ev)
+    })
+
+    openFolderFrom = (argv) => {
+      const raw = folderFromArgv(argv)
+      if (!raw) return
+      try {
+        const real = validateProjectRoot(raw)
+        const p = repos.projects.upsert(path.basename(real), real)
+        log.info(`"CodePartner ile aç": ${real}`)
+        const win = getMainWindow()
+        if (win && !win.webContents.isLoading()) emit('app:openFolder', { projectId: p.id })
+        else pendingFolder = p.id
+      } catch (err) {
+        log.warn(`klasör açılamadı (${raw}): ${err instanceof Error ? err.message : String(err)}`)
+        void dialog.showMessageBox({ type: 'warning', title: 'Klasör açılamadı', message: `CodePartner bu klasörü açamadı:\n${raw}`, detail: err instanceof Error ? err.message : String(err) })
+      }
+    }
+    // Açılış argümanı: pencere henüz yüklenmediği için bekleyen proje olarak saklanır
+    {
+      const raw = folderFromArgv(process.argv)
+      if (raw) {
+        try {
+          const real = validateProjectRoot(raw)
+          pendingFolder = repos.projects.upsert(path.basename(real), real).id
+        } catch (err) {
+          log.warn(`klasör açılamadı (${raw}): ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+    }
+    router.handle('app:takePendingFolder', S['app:takePendingFolder'], () => {
+      const id = pendingFolder
+      pendingFolder = null
+      return id ? { projectId: id } : null
+    })
+    // Gezgin sağ tık menüsü (yalnızca HKCU; paketlenmiş uygulamada exe, geliştirmede Electron + uygulama klasörü)
+    const menuCommand = contextMenuCommand({ execPath: process.execPath, appPath: app.isPackaged ? null : app.getAppPath() })
+    const menuIcon = app.isPackaged ? `"${process.execPath}",0` : path.join(app.getAppPath(), 'build', 'icon.ico')
+    router.handle('shell:contextMenu', S['shell:contextMenu'], async ({ enable }) => {
+      if (enable !== undefined && process.platform === 'win32') await setContextMenu(enable, menuCommand, menuIcon)
+      const st = await contextMenuStatus(menuCommand)
+      return { supported: st.supported, enabled: st.enabled, current: st.current }
     })
 
     createMainWindow()

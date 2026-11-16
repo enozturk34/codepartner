@@ -36,3 +36,5 @@ nsis:
   uninstallerIcon: build/icon.ico
   # Kaldırırken kullanıcı verisi (oturumlar, ayarlar, şifreli anahtarlar) korunur; kullanıcı isterse elle silebilir
   deleteAppDataOnUninstall: false
+  # Gezgin sağ tık menüsü kaldırmada temizlenir (yükseltmede korunur)
+  include: build/installer.nsh

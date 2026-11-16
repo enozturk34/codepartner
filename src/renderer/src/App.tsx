@@ -57,8 +57,9 @@ export function App() {
         if (app.view === 'settings') app.closeSettings()
         else app.openSettings()
       } else if (e.key.toLowerCase() === 'n' && !e.shiftKey) {
+        // Yeni sohbet: önce klasör sorulur (menüde mevcut klasör işaretli, Enter ile seçilir)
         e.preventDefault()
-        void app.newSession()
+        app.setNewChatOpen(true)
       } else if (e.key.toLowerCase() === 'b' && !e.shiftKey) {
         e.preventDefault()
         useEditor.getState().toggleRight()

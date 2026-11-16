@@ -28,6 +28,7 @@ import { Button } from '../ui/button'
 import { ConfirmDialog, Dialog, Input, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../ui/primitives'
 import { groupSessions, type SessionItem } from '@shared/session-order'
 import { Logo } from './Logo'
+import { NewChatMenu } from './NewChatMenu'
 
 export function Sidebar() {
   const app = useApp()
@@ -45,15 +46,7 @@ export function Sidebar() {
       </div>
 
       <div className="px-3 pb-2">
-        <Button
-          variant="primary"
-          className="w-full justify-start"
-          disabled={!project}
-          onClick={() => void app.newSession()}
-          title={project ? 'Yeni sohbet (Ctrl+N)' : 'Önce bir proje açın'}
-        >
-          <Plus /> Yeni sohbet
-        </Button>
+        <NewChatMenu />
       </div>
 
       <div className="px-3 pb-3">

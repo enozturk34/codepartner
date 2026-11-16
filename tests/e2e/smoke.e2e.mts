@@ -39,11 +39,11 @@ const ttsAvailable = existsSync(path.join(TTS_RUNTIME, 'venv', 'Scripts', 'pytho
 const COMFY_RUNTIME = process.env.CP_E2E_COMFY_RUNTIME ?? path.join(process.env.APPDATA ?? '', 'CodePartner', 'runtimes', 'comfyui')
 const comfyAvailable = existsSync(path.join(COMFY_RUNTIME, 'ComfyUI', 'models', 'diffusion_models', 'z_image_turbo_int8_convrot.safetensors')) && existsSync(path.join(COMFY_RUNTIME, 'venv', 'Scripts', 'python.exe'))
 
-async function launch(opts: { tts?: boolean; comfy?: boolean } = {}): Promise<{ app: ElectronApplication; page: Page }> {
+async function launch(opts: { tts?: boolean; comfy?: boolean; args?: string[] } = {}): Promise<{ app: ElectronApplication; page: Page }> {
   // --packaged veya CP_E2E_EXE verilirse paketlenmiş uygulama (release/win-unpacked/CodePartner.exe) test edilir
   const exe = process.env.CP_E2E_EXE ?? (process.argv.includes('--packaged') ? path.join(root, 'release/win-unpacked/CodePartner.exe') : undefined)
   const app = await electron.launch({
-    ...(exe ? { executablePath: path.resolve(exe), args: [] } : { args: [path.join(root, 'out/main/index.js')] }),
+    ...(exe ? { executablePath: path.resolve(exe), args: [...(opts.args ?? [])] } : { args: [path.join(root, 'out/main/index.js'), ...(opts.args ?? [])] }),
     cwd: root,
     env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '', ...(opts.tts ? { CODEPARTNER_TTS_RUNTIME: TTS_RUNTIME } : {}), ...(opts.comfy ? { CODEPARTNER_COMFY_RUNTIME: COMFY_RUNTIME } : {}) }
   })
@@ -1275,6 +1275,48 @@ try {
     assert.equal(r!.bad, false)
   })
 
+  await step('Yeni sohbet önce klasör sorar: arama, son kullanılanlar (mevcut işaretli), Klasör aç…; Ctrl+N aynı menüyü açar', async () => {
+    const count = async (): Promise<number> =>
+      page.evaluate(async () => {
+        const p = await window.codepartner.invoke('projects:list')
+        const s = p.ok ? await window.codepartner.invoke('sessions:list', { projectId: p.data[0]!.id }) : null
+        return s && s.ok ? s.data.length : -1
+      })
+    const before = await count()
+    await page.getByTestId('new-chat').click()
+    await page.getByTestId('new-chat-search').waitFor()
+    await page.getByTestId('new-chat-open-folder').waitFor()
+    // Menü açılınca oturum oluşturulmaz (klasör seçilmeden)
+    assert.equal(await count(), before)
+    const folders = page.getByTestId('new-chat-folder')
+    assert.ok((await folders.count()) >= 1)
+    assert.match(await folders.first().innerText(), /demo-proje/)
+    await page.getByTestId('new-chat-search').fill('yok-boyle-klasor')
+    await page.getByText('Eşleşen klasör yok.').waitFor()
+    await page.getByTestId('new-chat-search').fill('demo')
+    await page.screenshot({ path: path.join(shots, '55-new-chat-folder.png') })
+    await folders.first().click()
+    await page.getByTestId('new-chat-search').waitFor({ state: 'detached' })
+    const t0 = Date.now()
+    while ((await count()) !== before + 1 && Date.now() - t0 < 5000) await page.waitForTimeout(100)
+    assert.equal(await count(), before + 1)
+    // Ctrl+N: aynı menü; Enter mevcut aramanın ilk sonucunu seçer, Escape kapatır
+    await page.keyboard.press('Control+n')
+    await page.getByTestId('new-chat-search').waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByTestId('new-chat-search').waitFor({ state: 'detached' })
+    assert.equal(await count(), before + 1)
+    // Sonraki adımlar (yeniden başlatma) önceki sohbeti bekler: test için oluşturulan boş sohbet silinir
+    await page.evaluate(async () => {
+      const p = await window.codepartner.invoke('projects:list')
+      const s = p.ok ? await window.codepartner.invoke('sessions:list', { projectId: p.data[0]!.id }) : null
+      const empty = s && s.ok ? s.data.find((x) => x.title === 'Yeni sohbet') : null
+      if (empty) await window.codepartner.invoke('sessions:delete', { id: empty.id })
+    })
+    assert.equal(await count(), before)
+    await page.getByText('Merhaba! Kendini tanıt.').first().click()
+  })
+
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
     const rows = page.locator('.xterm-rows')
@@ -1408,6 +1450,75 @@ try {
   })
 
   await second.app.close()
+  app = null
+
+  // "CodePartner ile aç": Gezgin'in çalıştırdığı komutla aynı argüman (--open-folder <klasör>)
+  console.log('3. oturum (CodePartner ile aç)')
+  const folderA = path.join(work, 'Sağ tık klasörü')
+  const folderB = path.join(work, 'İkinci klasör')
+  mkdirSync(folderA, { recursive: true })
+  mkdirSync(folderB, { recursive: true })
+  // Uygulama gerçek yolu (realpath) saklar
+  const { realpathSync } = await import('node:fs')
+  const realA = realpathSync.native(folderA)
+  const realB = realpathSync.native(folderB)
+  const third = await launch({ args: ['--open-folder', folderA + '\\'] })
+  app = third.app
+  page = third.page
+  const active = async (): Promise<{ project: string | null; sessions: number }> =>
+    page.evaluate(async () => {
+      const list = await window.codepartner.invoke('projects:list')
+      const header = document.querySelector('header')?.textContent ?? ''
+      return { project: list.ok ? (list.data.find((p) => header.includes(p.name))?.path ?? null) : null, sessions: document.querySelectorAll('[data-testid="session-row"]').length }
+    })
+
+  await step('"CodePartner ile aç" (açılış): klasör proje olarak eklenir ve o klasörde yeni sohbet başlar', async () => {
+    await page.getByText('Sağ tık klasörü').first().waitFor({ timeout: 20000 })
+    const t0 = Date.now()
+    let a = await active()
+    while (a.project !== realA && Date.now() - t0 < 10000) {
+      await page.waitForTimeout(200)
+      a = await active()
+    }
+    assert.equal(a.project, realA)
+    const s = await page.evaluate(async (dir) => {
+      const list = await window.codepartner.invoke('projects:list')
+      const p = list.ok ? list.data.find((x) => x.path === dir) : null
+      const ss = p ? await window.codepartner.invoke('sessions:list', { projectId: p.id }) : null
+      return ss && ss.ok ? ss.data.length : -1
+    }, realA)
+    assert.equal(s, 1, 'klasörde tek yeni sohbet olmalı')
+    await page.screenshot({ path: path.join(shots, '56-open-with.png') })
+  })
+
+  await step('"CodePartner ile aç" (uygulama açıkken): ikinci başlatma yeni pencere açmaz, mevcut pencerede o klasörde sohbet başlar', async () => {
+    const { spawn } = await import('node:child_process')
+    const electronPath = (await import('electron')).default as unknown as string
+    // Gezgin menüsünün komutuyla aynı biçim: --open-folder="<klasör>"
+    const child = spawn(electronPath, [path.join(root, 'out/main/index.js'), `--open-folder=${folderB}`], { env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '' }, stdio: 'ignore', windowsHide: true })
+    const exit = await new Promise<number | null>((r) => child.on('exit', (c) => r(c)))
+    // Tek örnek kilidi: ikinci süreç hemen çıkar
+    assert.equal(exit, 0)
+    const t0 = Date.now()
+    let a = await active()
+    while (a.project !== realB && Date.now() - t0 < 15000) {
+      await page.waitForTimeout(200)
+      a = await active()
+    }
+    assert.equal(a.project, realB)
+    assert.equal(app!.windows().length, 1)
+    // Sistem klasörü reddedilir (proje eklenmez)
+    const child2 = spawn(electronPath, [path.join(root, 'out/main/index.js'), '--open-folder', process.env.SystemRoot ?? 'C:\\Windows'], { env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '' }, stdio: 'ignore', windowsHide: true })
+    await new Promise((r) => child2.on('exit', r))
+    await page.waitForTimeout(1500)
+    // Uyarı penceresi kapatılır (yerel ileti kutusu Playwright dışında; Escape)
+    const sys = await page.evaluate(async () => {
+      const list = await window.codepartner.invoke('projects:list')
+      return list.ok ? list.data.filter((p) => /\\Windows$/i.test(p.path)).length : -1
+    })
+    assert.equal(sys, 0)
+  })
+  await third.app.close().catch(() => {})
   app = null
 
   await step('Veritabanında API anahtarı düz metin olarak bulunmaz (DPAPI şifreli) — kabul testi 11', async () => {

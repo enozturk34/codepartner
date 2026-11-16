@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { AppInfo, AppSettings, ModelRef, PermissionMode, Project, ProjectSettings, Session } from '@shared/types'
 import type { DeepPartial } from '@shared/ipc'
-import { ApiError, call, errorMessage } from '../lib/api'
+import { ApiError, call, errorMessage, subscribe } from '../lib/api'
 import { MODE_LABEL } from '../lib/permissions'
 import { toast } from './toast'
 import { isCloudProvider, useModels } from './models'
@@ -73,6 +73,13 @@ interface AppState {
   revealProject(id: string): Promise<void>
   refreshSessions(): Promise<void>
   newSession(): Promise<Session | null>
+  /** Yeni sohbet: seçilen klasörde (gerekirse o projeye geçilir) */
+  newSessionIn(projectId: string): Promise<Session | null>
+  /** Yeni sohbet: klasör seçme penceresiyle yeni klasör ekleyip orada */
+  newSessionInNewFolder(): Promise<Session | null>
+  /** "Yeni sohbet" klasör menüsü açık mı (Ctrl+N ile de açılır) */
+  newChatOpen: boolean
+  setNewChatOpen(open: boolean): void
   selectSession(id: string | null): void
   renameSession(id: string, title: string): Promise<void>
   deleteSession(id: string): Promise<void>
@@ -111,6 +118,31 @@ export const useApp = create<AppState>((set, get) => ({
   terminalOpen: false,
   pendingCloudModel: null,
   pendingFork: null,
+  newChatOpen: false,
+
+  setNewChatOpen(open) {
+    set({ newChatOpen: open })
+  },
+
+  async newSessionIn(projectId) {
+    if (get().activeProjectId !== projectId) {
+      await get().openProject(projectId)
+      if (get().activeProjectId !== projectId) return null
+    }
+    return get().newSession()
+  },
+
+  async newSessionInNewFolder() {
+    try {
+      const p = await call('projects:pickAndAdd')
+      if (!p) return null
+      set({ projects: await call('projects:list') })
+      return get().newSessionIn(p.id)
+    } catch (err) {
+      toast.error(errorMessage(err))
+      return null
+    }
+  },
 
   async init() {
     try {
@@ -120,8 +152,21 @@ export const useApp = create<AppState>((set, get) => ({
         call('projects:list')
       ])
       set({ info, settings, projects })
-      const last = readLocal(LAST_PROJECT_KEY)
-      if (last && projects.some((p) => p.id === last)) await get().openProject(last)
+      // "CodePartner ile aç": uygulama açıkken gelen klasör istekleri (ikinci başlatma)
+      subscribe('app:openFolder', ({ projectId }) => {
+        void call('projects:list')
+          .then((list) => set({ projects: list }))
+          .then(() => get().newSessionIn(projectId))
+      })
+      // Uygulama Gezgin'den bir klasörle başlatıldıysa o klasörde yeni sohbet; değilse son proje
+      const pending = await call('app:takePendingFolder').catch(() => null)
+      if (pending) {
+        set({ projects: await call('projects:list') })
+        await get().newSessionIn(pending.projectId)
+      } else {
+        const last = readLocal(LAST_PROJECT_KEY)
+        if (last && projects.some((p) => p.id === last)) await get().openProject(last)
+      }
     } catch (err) {
       toast.error(`Başlatma hatası: ${errorMessage(err)}`)
     } finally {
