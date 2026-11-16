@@ -115,7 +115,7 @@ export function CloudConsentDialog() {
   const resolve = useApp((s) => s.resolveCloudModel)
   const statuses = useModels((s) => s.statuses)
   const provider = statuses.find((s) => s.providerId === pending?.providerId)
-  const name = provider?.name ?? (pending?.providerId === 'openrouter' ? 'OpenRouter' : 'bulut sağlayıcı')
+  const name = provider?.name ?? (pending?.providerId === 'openrouter' ? 'OpenRouter' : pending?.providerId === 'claude-agent' ? 'Claude Code (Anthropic)' : 'bulut sağlayıcı')
   return (
     <Dialog
       open={!!pending}

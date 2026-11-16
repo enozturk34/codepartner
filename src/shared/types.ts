@@ -382,6 +382,19 @@ export interface ModelRef {
 export type LocalProviderId = 'ollama' | 'lmstudio'
 /** 'ollama' | 'lmstudio' | 'openrouter' | `custom:<uuid>` */
 export type ProviderId = string
+
+/**
+ * Claude Code CLI'ı sohbet modeli olarak (oturum modeli `claude-agent/<id>`). 'default' = Ayarlar → Claude Agent'taki
+ * model (boşsa CLI varsayılanı); diğerleri CLI --model takma adları.
+ */
+export const CLAUDE_CODE_PROVIDER = 'claude-agent'
+export const CLAUDE_CODE_MODELS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'default', label: 'Claude Code (ayardaki model)' },
+  { id: 'fable', label: 'Claude Code · Fable' },
+  { id: 'opus', label: 'Claude Code · Opus' },
+  { id: 'sonnet', label: 'Claude Code · Sonnet' },
+  { id: 'haiku', label: 'Claude Code · Haiku' }
+]
 export type ProviderKind = 'ollama' | 'lmstudio' | 'openrouter' | 'custom'
 export type Capability = 'yes' | 'no' | 'unknown'
 

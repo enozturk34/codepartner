@@ -111,7 +111,7 @@ export class ProviderRegistry {
 
   isCloud(id: ProviderId): boolean {
     // Claude Agent arka ucu (9.2) kullanım kayıtlarında 'anthropic' sağlayıcısıyla görünür
-    if (id === 'anthropic') return true
+    if (id === 'anthropic' || id === 'claude-agent') return true
     try {
       return this.resolve(id).locality === 'cloud'
     } catch {

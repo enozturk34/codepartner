@@ -60,6 +60,8 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
 
   const withKeyFlag = (c: CustomProviderRecord): CustomProvider => ({ ...c, hasKey: providers.hasKey(c.id) })
   const rememberModel = (ref: ModelRef): void => {
+    // Claude Code CLI son kullanılan model listesine girmez (o liste yalnızca sağlayıcı modelleri)
+    if (ref.providerId === 'claude-agent') return
     const rest = settings.get().recentModels.filter((r) => !(r.providerId === ref.providerId && r.modelId === ref.modelId))
     settings.update({ recentModels: [ref, ...rest].slice(0, 12) })
   }

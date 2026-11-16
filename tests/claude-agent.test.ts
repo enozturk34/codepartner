@@ -353,6 +353,33 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     expect(existsSync(e.log)).toBe(false)
   })
 
+  it("Claude Code oturum modeli (model seçici): görev doğrudan CLI'da, seçilen takma ad --model olur, yanıt sohbete yazılır; Manual'da çalışır, Free'de CLI hiç başlatılmaz", async () => {
+    const e = setup({ mode: 'auto' })
+    const settings = (e.agent as unknown as { d: { settings: SettingsService } }).d.settings
+    const pid = e.repos.sessions.get(e.sessionId).projectId!
+    const s = e.repos.sessions.create(pid, 'claude', 'claude-agent', 'opus')
+    await e.agent.send(s.id, 'README dosyasını oku').done
+    const log = e.readLog()
+    expect(log.args[log.args.indexOf('--model') + 1]).toBe('opus')
+    expect(log.tools).toEqual(expect.arrayContaining(['read_file', 'edit_file', 'run_command']))
+    const last = e.repos.messages.list(s.id).filter((m) => m.role === 'assistant').at(-1)!
+    expect(last.meta?.providerId).toBe('anthropic')
+    expect(last.content).toContain('Özet')
+    expect(e.repos.agents.list({ rootSessionId: s.id }).find((a) => a.role === 'main')!.status).toBe('completed')
+    // Manual: seçilen model Claude Code ise yine CLI'da çalışır ('default' → ayardaki model)
+    settings.update({ modes: { default: 'manual' } })
+    rmSync(e.log, { force: true })
+    const s2 = e.repos.sessions.create(pid, 'claude2', 'claude-agent', 'default')
+    await e.agent.send(s2.id, 'README dosyasını oku').done
+    const log2 = e.readLog()
+    expect(log2.args[log2.args.indexOf('--model') + 1]).toBe('sonnet')
+    // Free: Claude ücretli kaynak → CLI başlatılmaz (uygun $0 model yoksa kontrollü durur)
+    settings.update({ modes: { default: 'free' } })
+    rmSync(e.log, { force: true })
+    await e.agent.send(s2.id, 'README dosyasını oku').done
+    expect(existsSync(e.log)).toBe(false)
+  }, 30_000)
+
   it('bulut veri paylaşımı onayı yoksa çalıştırılmaz', async () => {
     const e = setup({ ack: false })
     await e.agent.send(e.sessionId, 'onaysız deneme').done

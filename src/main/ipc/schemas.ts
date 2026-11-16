@@ -1,6 +1,7 @@
 import { z, type ZodType } from 'zod'
 import { OLLAMA_MODEL_RE } from '../local-ai/ollama-manager'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
+import { CLAUDE_CODE_MODELS, CLAUDE_CODE_PROVIDER } from '@shared/types'
 import { agentSettingsSchema, orchestratorSchema, routingSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema, resourcesSchema } from '../settings'
 
 const id = z.string().uuid()
@@ -91,7 +92,12 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'sessions:list': z.object({ projectId: id }),
   'sessions:create': z.object({ projectId: id, model: modelRefSchema.nullable().optional() }),
   'sessions:rename': z.object({ id, title: z.string().trim().min(1).max(200) }),
-  'sessions:setModel': z.object({ id, model: modelRefSchema, cloudAck: z.boolean().optional() }),
+  // Claude Code CLI de oturum modeli olabilir (yalnızca bilinen takma adlar)
+  'sessions:setModel': z.object({
+    id,
+    model: z.union([modelRefSchema, z.object({ providerId: z.literal(CLAUDE_CODE_PROVIDER), modelId: z.enum(CLAUDE_CODE_MODELS.map((m) => m.id) as [string, ...string[]]) })]),
+    cloudAck: z.boolean().optional()
+  }),
   'sessions:delete': z.object({ id }),
   'sessions:fork': z.object({ id, messageId: id.nullable().optional() }),
   'sessions:setPinned': z.object({ id, pinned: z.boolean() }),

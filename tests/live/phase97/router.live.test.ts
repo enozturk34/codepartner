@@ -267,7 +267,7 @@ describe('Akıllı model yönlendirici — gerçek sağlayıcılar', () => {
       return
     }
     if ('skipped' in a1) {
-      report.add({ id: 'R5', title: 'Gerçek OpenRouter çağrısı ile karar kaydı ve maliyet', verdict: 'FAIL', detail: a1.skipped })
+      report.add({ id: 'R5', title: 'Gerçek OpenRouter çağrısı ile karar kaydı ve maliyet', verdict: 'FAIL', detail: a1.skipped ?? 'Bütçe içinde model seçilemedi' })
       return
     }
     let final = a1

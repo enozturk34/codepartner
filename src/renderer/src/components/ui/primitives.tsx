@@ -167,16 +167,19 @@ export function MenuItem({
   onSelect,
   disabled,
   danger,
-  className
+  className,
+  testId
 }: {
   children: ReactNode
   onSelect?(): void
   disabled?: boolean
   danger?: boolean
   className?: string
+  testId?: string
 }) {
   return (
     <RMenu.Item
+      data-testid={testId}
       disabled={disabled}
       onSelect={onSelect}
       className={cn(

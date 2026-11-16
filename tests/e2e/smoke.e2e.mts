@@ -1240,6 +1240,41 @@ try {
     await page.screenshot({ path: path.join(shots, '53-plan-done.png') })
   })
 
+  await step('Model seçicide Claude Code: CLI bölümü ve takma adlar; seçince bulut onayı istenir; geçersiz takma ad reddedilir', async () => {
+    await page.getByTestId('model-picker').first().click()
+    const sec = page.getByTestId('claude-code-section')
+    await sec.waitFor({ timeout: 10000 })
+    const cli = await page.evaluate(() => window.codepartner.invoke('claudeAgent:status', {}))
+    assert.ok(cli.ok)
+    if (cli.ok && cli.data.cli.installed) {
+      await sec.getByText(/CLI .* · bulut/).waitFor({ timeout: 10000 })
+      for (const id of ['default', 'fable', 'opus', 'sonnet', 'haiku']) await page.getByTestId(`claude-code-${id}`).waitFor()
+      await page.screenshot({ path: path.join(shots, '54-claude-code-picker.png') })
+      await page.getByTestId('claude-code-sonnet').click()
+      await page.getByText('Bulut modeline geçilsin mi?').waitFor()
+      assert.match(await page.getByRole('dialog').innerText(), /sonnet[\s\S]*Claude Code \(Anthropic\)/)
+      await page.getByRole('button', { name: 'Vazgeç' }).click()
+      console.log(`    (Claude Code CLI ${cli.data.cli.version} bulundu; onay penceresinde vazgeçildi)`)
+    } else {
+      assert.match(await sec.innerText(), /CLI kurulu değil/)
+      await page.keyboard.press('Escape')
+      console.log('    (Claude Code CLI bu ortamda yok: bölüm "kurulu değil" gösteriyor)')
+    }
+    // Onaysız geçiş ve bilinmeyen takma ad backend'de reddedilir
+    const r = await page.evaluate(async () => {
+      const p = await window.codepartner.invoke('projects:list')
+      const s = p.ok ? await window.codepartner.invoke('sessions:list', { projectId: p.data[0]!.id }) : null
+      const main = s && s.ok ? s.data.find((x) => !x.title.startsWith('[Benchmark]')) : null
+      if (!main) return null
+      const noAck = await window.codepartner.invoke('sessions:setModel', { id: main.id, model: { providerId: 'claude-agent', modelId: 'opus' } })
+      const bad = await window.codepartner.invoke('sessions:setModel', { id: main.id, model: { providerId: 'claude-agent', modelId: 'gpt-9' }, cloudAck: true })
+      return { noAck: noAck.ok, bad: bad.ok, after: (await window.codepartner.invoke('sessions:list', { projectId: p.ok ? p.data[0]!.id : '' })) }
+    })
+    assert.ok(r, 'oturum bulunmalı')
+    assert.equal(r!.noAck, false)
+    assert.equal(r!.bad, false)
+  })
+
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
     const rows = page.locator('.xterm-rows')

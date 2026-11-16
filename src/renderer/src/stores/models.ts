@@ -79,7 +79,7 @@ export function providerOf(statuses: ProviderStatus[], providerId: string | null
 
 export function isCloudProvider(statuses: ProviderStatus[], providerId: string | null | undefined): boolean {
   if (!providerId) return false
-  if (providerId === 'openrouter') return true
+  if (providerId === 'openrouter' || providerId === 'claude-agent') return true
   return providerOf(statuses, providerId)?.locality === 'cloud'
 }
 

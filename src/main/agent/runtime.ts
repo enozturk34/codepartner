@@ -730,6 +730,11 @@ export class AgentRuntime {
     // Free Mode modeli görev başında kendisi seçer ve doğrular (oturum modeli kullanılamıyor olabilir: anahtar yok, ücretli…)
     if (this.effectiveMode(session.id).mode === 'free') return
     if (!session.providerId || !session.modelId) throw new AgentError('Önce bir model seçin.', 'NO_MODEL')
+    // Claude Code CLI oturum modeli: CLI, onay ve anahtar/abonelik denetimi görev başında claudeLoop'ta yapılır
+    if (session.providerId === 'claude-agent') {
+      if (!this.d.claude) throw new AgentError('Claude Code CLI bu kurulumda kullanılamıyor.', 'BAD_PROVIDER')
+      return
+    }
     let provider: ResolvedProvider
     try {
       provider = this.d.providers.resolve(session.providerId)
@@ -1088,6 +1093,25 @@ export class AgentRuntime {
         status = r.status
         failure = r.error
         this.d.emit({ type: 'done', sessionId, requestId, message: r.final })
+        return
+      }
+      // Claude Code oturum modeli: görev doğrudan Claude Code CLI'da (köprü + izin motoru) çalışır.
+      // Free Mode'da run.model doğrulanmış $0 modeldir; Claude'a hiç gidilmez.
+      const sess = repos.sessions.get(sessionId)
+      const claudeModel = run.model ? (run.model.providerId === 'claude-agent' ? run.model.modelId : null) : sess.providerId === 'claude-agent' ? (sess.modelId ?? 'default') : null
+      if (claudeModel !== null) {
+        if (settings.get().router.preferLocal) throw new AgentError('Gizlilik tercihi "yalnızca yerel modeller" açıkken Claude Code kullanılamaz.', 'PRIVACY')
+        if (!settings.get().claudeAgent.dataAck) throw new AgentError('Claude Code için bulut veri paylaşımı onayı gerekli (Ayarlar → Claude Agent).', 'CLOUD_ACK_REQUIRED')
+        const { final } = await this.claudeLoop(run, h, { role: null, task: lastUser?.content ?? '', instruction: this.recentContext(sessionId) }, sessionId, {
+          lockOwner: owner,
+          parentToolCallId: null,
+          maxSteps: settings.get().claudeAgent.maxTurns,
+          model: claudeModel
+        })
+        const maxed = final?.meta?.finishReason === 'max_steps'
+        status = signal.aborted || final?.meta?.cancelled ? 'cancelled' : maxed ? 'failed' : 'completed'
+        if (maxed) failure = 'Claude Code en fazla tur sınırına ulaştı'
+        this.d.emit({ type: 'done', sessionId, requestId, message: final })
         return
       }
       if (run.mode === 'intelligent') await this.autoRoute(run, lastUser?.content ?? '')
@@ -1765,10 +1789,12 @@ export class AgentRuntime {
     h: AgentHandle,
     a: { role: SubagentRole | null; task: string; instruction: string | null },
     childSessionId: string,
-    t: { lockOwner: LockOwner; parentToolCallId: string | null; maxSteps: number }
+    t: { lockOwner: LockOwner; parentToolCallId: string | null; maxSteps: number; model?: string }
   ): Promise<{ final: Message | null; steps: number }> {
     const { repos, settings, registry } = this.d
-    const cfg = settings.get().claudeAgent
+    const cfg0 = settings.get().claudeAgent
+    // Oturum modeli olarak seçilen takma ad (ör. opus) ayardaki modelin önüne geçer; 'default' → ayar
+    const cfg = t.model && t.model !== 'default' ? { ...cfg0, model: t.model } : cfg0
     // Free Mode: Claude (abonelik veya API anahtarı) ücretli kaynak → süreç hiç başlatılmaz
     if (run.mode === 'free') this.guard.assertClaude(this.guardCtx(run, h, null))
     if (run.mode === 'manual' && a.role) throw new AgentError('Manual modda alt ajanlar yalnızca seçili modelle çalışır; Claude Agent arka ucu kullanılmaz.', 'MANUAL_MODEL_ONLY')
