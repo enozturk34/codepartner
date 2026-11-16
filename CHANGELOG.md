@@ -2,6 +2,18 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
+## 1.0.3
+
+Tarih: 2026-11-16 · Önceki sürüm: 1.0.2 · Kurulum dosyası: `CodePartner-Setup-1.0.3.exe` · Veritabanı şeması değişmedi (13)
+
+### Düzeltmeler
+- **"Claude merkezi model için bulut veri paylaşımı onayı verilmemiş" hatası:** Onayı verecek bir yer yoktu. Artık model seçicide Claude modelini seçip bulut onayını vermek Claude'a veri gönderme onayını da açar; Ayarlar → Claude Agent'ta görünür "Claude'a veri gönderme onayı" anahtarı var (açmak onay penceresiyle). Hata mesajı çözüm yolunu söyler. Gerçek Claude Code CLI ve abonelikle doğrulandı.
+- Üst çubukta Claude Code için "Bulut: bulut" yerine "Bulut: Claude Code".
+- Kullanıcıyı ayarlara yönlendiren mesajlar gerçek menü adlarıyla eşleştirildi (Agent ayarları, Video üretimi, Ses (Türkçe), Uzman model seçimi).
+
+### Yükseltme
+- 1.0.2 (veya önceki) üzerine kurun; veriler korunur. Kurulumdan sonra Claude'u kullanmak için model seçiciden Claude modelini bir kez seçip onaylayın ya da Ayarlar → Claude Agent'taki anahtarı açın.
+
 ## 1.0.2
 
 Tarih: 2026-11-16 · Önceki sürüm: 1.0.1 · Kurulum dosyası: `CodePartner-Setup-1.0.2.exe` · Veritabanı şeması değişmedi (13)
