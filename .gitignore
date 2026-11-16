@@ -18,3 +18,5 @@ tests/live/last-image.json
 tests/live/image-out/
 tests/live/last-video.json
 tests/live/video-out/
+tests/live/last-resources.json
+tests/live/resources-out/

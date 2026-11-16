@@ -167,7 +167,10 @@ export class ResourceManager {
   async estimate(name: string): Promise<VramEstimate | null> {
     const i = await this.modelInfo(name)
     if (!i) return null
-    return estimateOllamaVram({ sizeBytes: i.sizeBytes, quantization: i.quantization, arch: i.arch, contextLength: this.ctxForPlanning().ctx })
+    const c = this.ctxForPlanning()
+    const e = estimateOllamaVram({ sizeBytes: i.sizeBytes, quantization: i.quantization, arch: i.arch, contextLength: c.ctx })
+    // Ollama sunucusunun bağlam uzunluğu yalnızca bir model yüklüyken (/api/ps) görülebilir
+    return c.known ? e : { ...e, basis: `${e.basis} — sunucu bağlamı henüz gözlenmedi, ${c.ctx} varsayıldı` }
   }
 
   /** Planlamada kullanılan ihtiyaç: ölçüm varsa ölçüm, yoksa tahmin */
@@ -297,7 +300,8 @@ export class ResourceManager {
     this.lastUsed.set(key, this.now())
     try {
       const loaded = (await this.ps(0)).some((m) => m.name === ref.modelId)
-      if (!loaded) await this.loadOllama(ref.modelId, o.signal)
+      // Ollama'ya ulaşılamıyorsa (ps 3 sn'de yanıt vermedi) önceden yükleme denenmez: istek sağlayıcının kendi hatasıyla sonuçlanır
+      if (!loaded && !this.ollamaError) await this.loadOllama(ref.modelId, o.signal)
     } catch (err) {
       // Yükleme hatası görevi burada durdurmaz: asıl istek sağlayıcının kendi hata iletisiyle sonuçlanır
       log.warn(`model önceden yüklenemedi ${ref.modelId}: ${err instanceof Error ? err.message : String(err)}`)
@@ -501,13 +505,15 @@ export class ResourceManager {
     if (comfy) {
       const active = comfy.activeJob()
       const running = comfy.running()
-      const state: ModelState = comfy.isStarting() ? 'loading' : active ? 'running' : comfy.resident() ? 'idle' : !running && comfy.lastError ? 'error' : 'unloaded'
+      const installed = comfy.installed()
+      // Kurulu değilse "hata" değil: model yalnızca bellekte değil (kurulum Ayarlar → Görsel üretimi)
+      const state: ModelState = comfy.isStarting() ? 'loading' : active ? 'running' : comfy.resident() ? 'idle' : installed && !running && comfy.lastError ? 'error' : 'unloaded'
       const meas = this.measurements[COMFY_KEY]
       consider(comfy.idleExpiresAt(), 'ComfyUI boşta kapanınca')
       models.push({
         key: COMFY_KEY,
         provider: 'comfyui',
-        name: 'Z-Image Turbo (ComfyUI)',
+        name: installed ? 'Z-Image Turbo (ComfyUI)' : 'Z-Image Turbo (ComfyUI) — kurulu değil',
         state,
         gpu: true,
         vram: { estimatedMB: COMFY_EST_MB, measuredMB: meas?.vramMB ?? null, measuredBasis: meas?.vramMB ? meas.basis : null },
@@ -518,7 +524,7 @@ export class ResourceManager {
         loadedAt: this.loadedAt.get(COMFY_KEY) ?? null,
         expiresAt: comfy.idleExpiresAt(),
         pinned: false,
-        error: comfy.lastError
+        error: installed ? comfy.lastError : null
       })
     }
     const tts = this.d.tts
@@ -553,7 +559,7 @@ export class ResourceManager {
         activeWorkflow: comfy?.activeJob() ?? null,
         checkpoints: ZIMAGE_FILES.map((f) => ({ name: f.name, sizeMB: Math.round(f.size / 1048576) })),
         queue: comfyQueue,
-        lastError: comfy?.lastError ?? null,
+        lastError: comfy?.installed() ? comfy.lastError : null,
         idleExpiresAt: comfy?.idleExpiresAt() ?? null
       },
       ollama: { running: tags !== null, contextLength: this.serverCtx, error: tags === null ? this.ollamaError : null },

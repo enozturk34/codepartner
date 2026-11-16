@@ -32,7 +32,7 @@ function Bar({ value, max, warnAt }: { value: number; max: number; warnAt?: numb
   const p = max > 0 ? Math.min(100, (value / max) * 100) : 0
   return (
     <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded bg-panel-2">
-      <div className={cn('h-full rounded', warnAt !== undefined && p >= warnAt ? 'bg-warn' : 'bg-accent')} style={{ width: `${p}%` }} />
+      <div className={cn('h-full rounded', warnAt !== undefined && p >= warnAt ? 'bg-warning' : 'bg-accent')} style={{ width: `${p}%` }} />
     </div>
   )
 }
@@ -62,9 +62,11 @@ function ModelCard({ m, onUnload, onPin, busy }: { m: ManagedModelView; onUnload
           </div>
           <div className="text-[11px] text-subtle">{m.provider === 'ollama' ? 'Ollama' : m.provider === 'comfyui' ? 'ComfyUI' : 'Yerel TTS'}{m.gpu ? ' · GPU' : ' · CPU'}</div>
         </div>
-        <Badge tone={STATE_TONE[m.state]} data-testid={`res-state-${m.key}`}>
-          {MODEL_STATE_LABEL[m.state]}
-        </Badge>
+        <span data-testid={`res-state-${m.key}`}>
+          <Badge tone={STATE_TONE[m.state]}>
+            {MODEL_STATE_LABEL[m.state]}
+          </Badge>
+        </span>
       </div>
       <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
         <dt className="text-muted">VRAM (ölçülen)</dt>
@@ -213,7 +215,7 @@ export function ResourcesView() {
         </div>
 
         <Card title={`Aktif modeller (${inMem.length})`} testId="res-models">
-          {!st.ollama.running && <div className="mb-2 text-[12px] text-warn">Ollama'ya ulaşılamadı{st.ollama.error ? `: ${st.ollama.error}` : ''}</div>}
+          {!st.ollama.running && <div className="mb-2 text-[12px] text-warning">Ollama'ya ulaşılamadı{st.ollama.error ? `: ${st.ollama.error}` : ''}</div>}
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
             {inMem.map((m) => (
               <ModelCard key={m.key} m={m} busy={busy === m.key} onUnload={() => unload(m)} onPin={(v) => pin(m, v)} />
@@ -241,7 +243,7 @@ export function ResourcesView() {
                         </div>
                         {a && (
                           <div className="mt-1.5 text-[12px]" data-testid={`res-advice-${m.key}`}>
-                            <div className={cn(a.verdict === 'insufficient' ? 'text-warn' : 'text-muted')}>{a.message}</div>
+                            <div className={cn(a.verdict === 'insufficient' ? 'text-warning' : 'text-muted')}>{a.message}</div>
                             {a.estimate && <div className="text-[11px] text-subtle">Dayanak: {a.estimate.basis} (ağırlık {mb(a.estimate.weightsMB)}, KV {mb(a.estimate.kvCacheMB)})</div>}
                             {a.suggestions.length > 0 && (
                               <ul className="mt-1 list-disc pl-4 text-muted">
@@ -285,8 +287,8 @@ export function ResourcesView() {
                       {PRIORITY_LABEL[w.priority]} · {w.state === 'running' ? `${since(w.startedAt)} önce başladı` : `${since(w.enqueuedAt)} bekliyor`}
                       {w.gpu && w.needMB > 0 ? ` · ≈${mb(w.needMB)} VRAM` : ''}
                     </div>
-                    {w.reason && <div className="mt-0.5 text-[11px] text-warn">{w.reason}</div>}
-                    {w.warning && <div className="mt-0.5 text-[11px] text-warn">{w.warning}</div>}
+                    {w.reason && <div className="mt-0.5 text-[11px] text-warning">{w.reason}</div>}
+                    {w.warning && <div className="mt-0.5 text-[11px] text-warning">{w.warning}</div>}
                   </li>
                 ))}
               </ul>

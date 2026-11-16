@@ -767,9 +767,15 @@ try {
     await mgr.getByText('çalışıyor').waitFor({ timeout: 10000 })
     await mgr.getByTestId('vram-bar').waitFor()
     const gemma = mgr.getByTestId('local-model-row').filter({ hasText: 'gemma4:12b' })
+    // Aşama 10.7: önceki sohbet adımlarında kaynak yöneticisi modeli görevden ÖNCE yükledi (keep-alive ayardan) →
+    // model bellekte görünür. Ardından boşaltılıp elle yükleme/boşaltma yine sınanır.
+    await gemma.getByText('bellekte').waitFor({ timeout: 10000 })
+    assert.ok(mock.requests.some((r) => r.url === '/api/generate' && (r.body as { model?: string; keep_alive?: unknown }).model === 'gemma4:12b' && (r.body as { keep_alive?: unknown }).keep_alive === '10m'), 'görev öncesi yükleme isteği gitmeli')
+    await gemma.getByRole('button', { name: 'Boşalt' }).click()
+    const nLoad = mock.requests.filter((r) => r.url === '/api/generate' && (r.body as { keep_alive?: unknown }).keep_alive === '10m').length
     await gemma.getByRole('button', { name: 'Yükle' }).click()
     await gemma.getByText('bellekte').waitFor({ timeout: 10000 })
-    assert.ok(mock.requests.some((r) => r.url === '/api/generate' && (r.body as { keep_alive?: unknown }).keep_alive === '10m'))
+    assert.equal(mock.requests.filter((r) => r.url === '/api/generate' && (r.body as { keep_alive?: unknown }).keep_alive === '10m').length, nLoad + 1)
     await gemma.getByRole('button', { name: 'Boşalt' }).click()
     await gemma.getByRole('button', { name: 'Yükle' }).waitFor({ timeout: 10000 })
     assert.ok(mock.requests.some((r) => r.url === '/api/generate' && (r.body as { keep_alive?: unknown }).keep_alive === 0))
@@ -1092,6 +1098,74 @@ try {
   })
 
 
+  await step('Kaynaklar (10.7): GPU/CPU/RAM paneli gerçek ölçümle; model kartı yükle → sabitle → boşalt; ComfyUI ve TTS kartları; kaynak ayarları', async () => {
+    await page.getByTestId('nav-resources').click()
+    await page.getByTestId('resources-view').waitFor({ timeout: 10000 })
+    // Donanım değerleri gerçek (bu bilgisayarın nvidia-smi'si); okunamazsa "—" ve neden gösterilir, uydurma değer yok
+    const st = await page.evaluate(() => window.codepartner.invoke('resources:status'))
+    assert.ok(st.ok, JSON.stringify(st))
+    const snap = st.ok ? st.data.snapshot : null
+    assert.ok(snap && snap.ram.totalMB > 0 && snap.cpu.cores > 0)
+    assert.ok(snap!.gpus.length > 0 || !!snap!.gpuError, 'GPU ya da okunamama nedeni olmalı')
+    const vramText = await page.getByTestId('res-vram').innerText()
+    if (snap!.gpus.length) assert.match(vramText, /GB \/ \d+(\.\d)? GB/)
+    else assert.match(vramText, /—/)
+    console.log(`    (GPU: ${snap!.gpus[0]?.name ?? snap!.gpuError} · CPU sıcaklığı: ${snap!.cpu.temperatureC ?? snap!.cpu.temperatureNote})`)
+    await page.getByTestId(`res-model-${'comfyui:z-image-turbo'}`).waitFor()
+    await page.getByTestId('res-model-tts:local').waitFor()
+
+    // Model kartı: elle yükle (zamanlayıcıdan geçer) → kart "Yüklendi"
+    const keyG = 'ollama:gemma4:12b'
+    await page.evaluate(() => window.codepartner.invoke('localAi:load', { name: 'gemma4:12b' }))
+    const card = page.getByTestId(`res-model-${keyG}`)
+    await card.waitFor({ timeout: 10000 })
+    await page.getByTestId(`res-state-${keyG}`).filter({ hasText: /Yüklendi|Boşta/ }).waitFor({ timeout: 10000 })
+    assert.match(await card.innerText(), /32\.768|32768/)
+    // Sabitle → Ollama'ya keep_alive -1; sabiti kaldır → keep-alive süresi
+    await page.getByTestId(`res-pin-${keyG}`).click()
+    await card.getByText('Sabiti kaldır').waitFor({ timeout: 10000 })
+    assert.ok(mock.requests.some((r) => r.url === '/api/generate' && (r.body as { keep_alive?: unknown }).keep_alive === -1), 'sabitleme keep_alive=-1 göndermeli')
+    const pinned = await page.evaluate(() => window.codepartner.invoke('settings:get'))
+    assert.ok(pinned.ok && pinned.data.resources.pinned.includes('ollama:gemma4:12b'))
+    await page.getByTestId(`res-pin-${keyG}`).click()
+    await card.getByText('Sabitle', { exact: true }).waitFor({ timeout: 10000 })
+    // Elle boşalt → keep_alive 0, kart "bellekte olmayanlar"a geçer
+    const nUnload = mock.requests.filter((r) => r.url === '/api/generate' && (r.body as { keep_alive?: unknown }).keep_alive === 0).length
+    await page.getByTestId(`res-unload-${keyG}`).click()
+    await card.waitFor({ state: 'detached', timeout: 10000 })
+    assert.equal(mock.requests.filter((r) => r.url === '/api/generate' && (r.body as { keep_alive?: unknown }).keep_alive === 0).length, nUnload + 1)
+    // VRAM değerlendirmesi (bellekte olmayan model)
+    await page.getByText(/Bellekte olmayan kurulu modeller/).click()
+    await page.getByTestId(`res-advise-${keyG}`).click()
+    await page.getByTestId(`res-advice-${keyG}`).waitFor({ timeout: 10000 })
+    assert.match(await page.getByTestId(`res-advice-${keyG}`).innerText(), /Sığar|Sınırda|VRAM yetersiz|GPU bilgisi okunamadı/)
+    // İş listesi: elle yükleme tamamlandı olarak sayıldı
+    assert.match(await page.getByTestId('res-workloads').innerText(), /[1-9]\d* tamamlandı/)
+    // Geçersiz anahtar IPC'de reddedilir
+    const bad = await page.evaluate(() => window.codepartner.invoke('resources:unload', { key: 'rastgele' }))
+    assert.equal(bad.ok, false)
+    await page.screenshot({ path: path.join(shots, '50-resources.png') })
+
+    // Ayarlar → Kaynak yönetimi: değer değişir ve kaydedilir; sınır dışı değer arayüzde kırpılır, IPC'de reddedilir
+    await page.getByRole('button', { name: 'Kaynak ayarları' }).click()
+    await page.getByTestId('res-set-maxGpuPercent').fill('80')
+    await page.getByTestId('res-set-maxGpuPercent').press('Tab')
+    await page.getByTestId('res-set-keepAliveMin').fill('5000')
+    await page.getByTestId('res-set-keepAliveMin').press('Tab')
+    await page.getByTestId('res-prio-up-background').click()
+    await page.waitForTimeout(300)
+    const cfg = await page.evaluate(() => window.codepartner.invoke('settings:get'))
+    assert.ok(cfg.ok)
+    const r = cfg.ok ? cfg.data.resources : null
+    assert.equal(r!.maxGpuPercent, 80)
+    assert.equal(r!.keepAliveMin, 1440)
+    assert.deepEqual(r!.priorities, ['interactive', 'orchestrator', 'coding', 'background', 'media'])
+    const over = await page.evaluate(() => window.codepartner.invoke('settings:update', { resources: { maxConcurrentModels: 9 } }))
+    assert.equal(over.ok, false)
+    await page.screenshot({ path: path.join(shots, '51-resource-settings.png') })
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
+  })
+
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
     const rows = page.locator('.xterm-rows')
@@ -1125,6 +1199,12 @@ try {
     assert.ok(eff.ok && eff.data.mode === 'free', JSON.stringify(eff))
     await page.getByTestId('opmode-manual').click()
     await page.locator('[data-testid="opmode-manual"][aria-checked="true"]').waitFor({ timeout: 10000 })
+  })
+
+  await step('Kaynak ayarları yeniden başlatmada korunur (10.7)', async () => {
+    const cfg = await page.evaluate(() => window.codepartner.invoke('settings:get'))
+    assert.ok(cfg.ok && cfg.data.resources.maxGpuPercent === 80 && cfg.data.resources.keepAliveMin === 1440, JSON.stringify(cfg.ok && cfg.data.resources))
+    assert.deepEqual(cfg.ok && cfg.data.resources.priorities, ['interactive', 'orchestrator', 'coding', 'background', 'media'])
   })
 
   await step('Yeniden başlatmada proje, oturum ve mesajlar korunur (kabul testi 14)', async () => {
