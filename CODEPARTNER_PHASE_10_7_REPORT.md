@@ -4,7 +4,7 @@ Tarih: 2026-11-16 · Dal: `main` · Sürüm: 0.4.0 (sürüm numarası değişmed
 
 İşaretler: **PASS (gerçek)** bu bilgisayarın gerçek donanımı ve servisleriyle · **PASS (mock)** sahte çıktı, sahte HTTP sunucusu ya da betiklenmiş modelle · **NOT TESTED** · **FAIL**.
 
-Test sırasında Unreal Editor ve Blender açıktı (GPU'da ≈4.2 GB kullanımda). Kullanıcının GPU'sunu meşgul etmemek için **GPU'ya model yükleyen gerçek testler çalıştırılmadı**; komutları hazır (§6.4).
+İlk test turunda Unreal Editor ve Blender açıktı (GPU'da ≈4.2 GB kullanımda); GPU'ya model yükleyen gerçek testler kullanıcı onayı beklenerek ertelendi. Kullanıcı Unreal'i kapattıktan sonra çalıştırıldı ve **7/7 geçti** (§5.1). O sırada `blender.exe` hâlâ çalışıyordu; GPU'da 9.2 GB boştu.
 
 ## 1. Mevcut yapı üzerine eklenenler
 Var olan altyapı yeniden yazılmadı; şu bileşenlere bağlandı: `OllamaManager`, `ComfyService`, `TtsService`, `runFfmpeg`, `AgentRuntime.modelStream` (tek LLM geçiş noktası), Free Mode güvenlik katmanı, ayarlar ve IPC.
@@ -126,17 +126,17 @@ Var olan altyapı yeniden yazılmadı; şu bileşenlere bağlandı: `OllamaManag
 | # | Senaryo | Birim / entegrasyon (mock) | Gerçek donanım |
 |---|---|---|---|
 | 1 | GPU kullanımının doğru okunması | PASS (mock): gerçek nvidia-smi satırı, `[N/A]`, nvidia-smi yok | **PASS (gerçek)**: RTX 4070 Ti; toplam ve kullanılan VRAM bağımsız nvidia-smi ölçümüyle birebir; sıcaklık 29 °C, güç 7.3 W |
-| 2 | VRAM ölçümü | PASS (mock): gemma4 mimarisinden KV (32768 bağlamda 832 MB), yükleme sırasında GPU farkı ölçümü ve kalıcılığı | **NOT TESTED** (gerçek yükleme gerekiyor; §6.4). Gerçek `/api/show` ile tahmin: PASS (gerçek), gemma4:12b 4096 bağlamda ≈8634 MB |
-| 3 | Model yükleme | PASS (mock): görev öncesi yükleme, keep-alive, tekrar yüklememe, sonrasında boşta durumu | **NOT TESTED** (GPU) |
-| 4 | Model boşaltma | PASS (mock): `keep_alive: 0`, dosya silinmez | **NOT TESTED** (GPU) |
-| 5 | Aktif görevde boşaltmama | PASS (mock): elle, otomatik, silme öncesi; görev bitince serbest | **NOT TESTED** (GPU) |
+| 2 | VRAM ölçümü | PASS (mock): gemma4 mimarisinden KV (32768 bağlamda 832 MB), yükleme sırasında GPU farkı ölçümü ve kalıcılığı | **PASS (gerçek)**: gemma4:12b ölçülen 8406 MB; bağımsız nvidia-smi farkı 8408 MB. Tahmin 32768 bağlamda 9082 MB (%8 fazla, güvenli yönde) |
+| 3 | Model yükleme | PASS (mock): görev öncesi yükleme, keep-alive, tekrar yüklememe, sonrasında boşta durumu | **PASS (gerçek)**: görev öncesi yükleme 7.1 sn; durum running → idle; gerçek üretim çalıştı; keep-alive (2 dk) uygulandı; tahmini boşalma süresi gösterildi |
+| 4 | Model boşaltma | PASS (mock): `keep_alive: 0`, dosya silinmez | **PASS (gerçek)**: 9131 MB VRAM geri verildi |
+| 5 | Aktif görevde boşaltmama | PASS (mock): elle, otomatik, silme öncesi; görev bitince serbest | **PASS (gerçek)**: aktif görev sırasında elle boşaltma reddedildi, model Ollama `/api/ps`'te bellekte kaldı |
 | 6 | VRAM yetersizliği | PASS (mock): bekleme / uyarıyla başlama / yalnızca boştaki modeli boşaltma / VRAM hedefi / öneriler | Gerçek öneri üretimi PASS (gerçek): Unreal açıkken gemma4:12b için "VRAM yetersiz" + öneri |
-| 7 | ComfyUI kaynak takibi | PASS (mock): kapı, aktif iş, `/queue`, `/free`, OOM kurtarma, kapı reddinde iş gönderilmemesi, panel görünümü | **NOT TESTED** (GPU; §6.4) |
+| 7 | ComfyUI kaynak takibi | PASS (mock): kapı, aktif iş, `/queue`, `/free`, OOM kurtarma, kapı reddinde iş gönderilmemesi, panel görünümü | **PASS (gerçek)**: soğuk başlatma + 768² görsel 30 sn; aktif iş akışı (`prompt_id`) ve `/queue` (1 çalışan) izlendi; ölçülen VRAM 8106 MB (süreç payı dahil); görsel istemle uyumlu; `/free` ile boşaltıldı |
 | 8 | Ollama kaynak takibi | PASS (mock): `/api/ps` bağlam, durum, erişilemezlik | Yüklemesiz kısım **PASS (gerçek)**: gerçek Ollama süreci izlendi, `/api/tags` + `/api/show` |
 | 9 | Paralel görev yönetimi | PASS (mock): CPU işleri GPU işini beklemez, medya ve paralel istek sınırları | **PASS (gerçek)** (CPU işi): gerçek FFmpeg işi zamanlayıcıdan `gpu:false` olarak geçti |
 | 10 | Görev kuyruğu | PASS (mock): öncelik sırası, kullanıcı sırası, GPU işinin atlanmaması, periyodik yeniden değerlendirme | — |
-| 11 | İşlem iptali | PASS (mock): sinyal, panel, çalışan iş; ComfyUI iptalde `/interrupt` + kuyruktan silme | **PASS (gerçek)**: çalışan FFmpeg süreci iptal edildi, süreç ve iş kaydı temizlendi |
-| 12 | Hata sonrası serbest bırakma | PASS (mock): zamanlayıcı ve gerçek AgentRuntime (akış hatasında `release:failed`) | — |
+| 11 | İşlem iptali | PASS (mock): sinyal, panel, çalışan iş; ComfyUI iptalde `/interrupt` + kuyruktan silme | **PASS (gerçek)**: çalışan FFmpeg süreci iptal edildi; 30 adımlık ComfyUI işi iptal edildi; iş kaydı ve aktif iş temizlendi |
+| 12 | Hata sonrası serbest bırakma | PASS (mock): zamanlayıcı ve gerçek AgentRuntime (akış hatasında `release:failed`) | PASS (gerçek): ComfyUI iptalinden sonra zamanlayıcıda iş kalmadı |
 | 13 | Kapanışta güvenli temizlik | PASS (mock): bekleyenler reddedilir, sabit model boşaltılır, yeni iş kabul edilmez | E2E: uygulama iki kez açılıp kapandı (§5) |
 | 14 | Free Mode kurallarının korunması | PASS (mock, gerçek AgentRuntime): ücretli model güvenlik katmanında engellenir ve kaynak yöneticisine **hiç ulaşılmaz**; Free + yerel modelde yalnızca seçilen yerel model hazırlanır | — |
 
@@ -145,7 +145,7 @@ Var olan altyapı yeniden yazılmadı; şu bileşenlere bağlandı: `OllamaManag
 |---|---|
 | `npm run typecheck` | PASS |
 | Birim/entegrasyon (`npm run isolated -- npx vitest run`) | PASS: 30 dosya, **416/416** (önceki 379 + 37 yeni) |
-| Gerçek donanım (`tests/live/resources.live.test.ts`, GPU yüklemesiz) | PASS: **4/4** (gerçek). GPU yükleyen 3 test bayrakla atlandı |
+| Gerçek donanım (`tests/live/resources.live.test.ts`) | PASS: **7/7** (gerçek): GPU yüklemesiz 4 + `CP_LIVE_GPU=1` ile 2 (gemma4:12b) + `CP_LIVE_COMFY=1` ile 1 (Z-Image) |
 | E2E (`npm run isolated -- npm run test:e2e`) | PASS: **44/44** (önceki 42 + 2 yeni). Gerçek ComfyUI görsel/video adımları GPU nedeniyle kapatıldı (`CP_E2E_COMFY_RUNTIME` boş yol) → "ortam yok — atlandı" = **NOT TESTED**; gerçek Türkçe ses adımı çalıştı (CPU) |
 
 Yeni birim testleri (`tests/resources.test.ts`, 35 test; `tests/image.test.ts` +2):
@@ -167,8 +167,21 @@ E2E (yeni adımlar):
 - **İkinci açılış:** Kaynak ayarları korunur.
 - **Ekran görüntüleri:** `50-resources.png`, `51-resource-settings.png`.
 
+### 5.1 Gerçek GPU ölçümleri (Unreal kapalı)
+| Ölçüm | Değer |
+|---|---|
+| gemma4:12b yükleme öncesi / sonrası VRAM | 2503 MB → 10911 MB (fark 8408 MB) |
+| Kaynak yöneticisinin ölçtüğü | 8406 MB, "yükleme öncesi/sonrası GPU belleği farkı" |
+| Tahmin (32768 bağlam, f16 KV, 600 MB pay) | 9082 MB (gerçeğin %8 üstünde) |
+| Yükleme süresi | 7.1 sn |
+| Zamanlayıcı uyarısı | "VRAM yetersiz (gereken ≈8634 MB, kullanılabilir ≈8551 MB): model kısmen CPU'da çalışabilir". Planlama, sunucu bağlamı henüz gözlenmediği için 4096 bağlamla yapıldı. Kullanılabilir alan %90 VRAM hedefiyle hesaplandı. Model gerçekte tamamen sığdı (8.4 GB); uyarı, hedefin bıraktığı payı korumak için temkinli tarafta kaldı. Bundan sonraki planlamalar ölçülen 8406 MB'ı kullanır. |
+| Görev sonrası | idle; keep-alive bitişi ≈2 dk sonra |
+| Boşaltma | 10925 MB → 1794 MB (9131 MB geri verildi) |
+| Z-Image (ComfyUI) soğuk başlatma + 768² görsel | 30 sn; ölçülen VRAM 8106 MB (ComfyUI süreç payı dahil) |
+| Test sonrası | Ollama'da yüklü model yok, ComfyUI süreci yok, VRAM 1283 MB |
+
 ## 6. Bilinen sınırlamalar ve doğrulanamayanlar
-1. **GPU'ya model yükleyen gerçek testler çalıştırılmadı.** Unreal Editor ve Blender açıktı, kullanıcı onayı olmadan GPU yükü başlatılmadı. Senaryo 2–5'in gerçek donanım ayağı ile 7 bu nedenle NOT TESTED.
+1. **E2E'de gerçek ComfyUI adımları** (arayüzden görsel/video) bu aşamada çalıştırılmadı; ilk turda GPU meşguldü. ComfyUI kaynak takibi gerçek donanımda ayrı testle doğrulandı (§5.1).
 2. **CPU sıcaklığı bu bilgisayarda okunamıyor.** Yönetici izni olmadan ACPI termal bölgesine erişim yok; çekirdek sıcaklığı için ayrıca sürücü/araç (ör. LibreHardwareMonitor) gerekir ve bu aşamada eklenmedi.
 3. **Süreç başına VRAM** Windows WDDM'de raporlanmıyor. Model VRAM'i GPU farkıyla ölçülür; aynı anda başka bir uygulama bellek değiştirirse ölçüm sapabilir. Bu nedenle 256 MB'tan küçük ya da negatif fark ölçüm sayılmaz.
 4. **KV önbelleği tahmini** f16 KV ve 600 MB sabit pay varsayar. Ollama'nın KV nicelemesi (`OLLAMA_KV_CACHE_TYPE`) ya da görsel projektör gibi ek bileşenler gerçek değeri değiştirebilir. Gerçek ölçüm alındığında planlama ölçümü kullanır.
@@ -177,7 +190,7 @@ E2E (yeni adımlar):
 7. **Çalışan GPU işinin bitiş süresi tahmin edilmiyor.** ComfyUI ilerleme akışı (websocket) okunmuyor; panel bunu açıkça yazar.
 8. **LM Studio modelleri yönetilmiyor;** yalnızca Ollama, ComfyUI, TTS ve FFmpeg yönetiliyor.
 
-### 6.4 GPU testlerini çalıştırmak için
+### 6.4 GPU testlerini yeniden çalıştırmak için
 GPU'yu kullanan uygulamalar (Unreal, oyunlar) kapalıyken:
 ```
 set CP_LIVE_GPU=1
