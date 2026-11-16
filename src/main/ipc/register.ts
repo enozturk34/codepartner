@@ -88,7 +88,12 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     const real = validateProjectRoot(picked)
     return repos.projects.upsert(path.basename(real), real)
   })
-  router.handle('projects:open', S['projects:open'], ({ id }) => repos.projects.touch(id))
+  router.handle('projects:open', S['projects:open'], ({ id }) => {
+    const p = repos.projects.touch(id)
+    // Proje MCP sunucuları (.mcp.json): onaylıysa arka planda bağlanır; açılışı yavaşlatmaz
+    void ctx.mcp.syncProject(p.id, p.path).catch(() => {})
+    return p
+  })
   router.handle('projects:setPinned', S['projects:setPinned'], ({ id, pinned }) => repos.projects.setPinned(id, pinned))
   router.handle('projects:remove', S['projects:remove'], ({ id }) => repos.projects.remove(id))
   router.handle('projects:reveal', S['projects:reveal'], async ({ id }) => {
@@ -363,6 +368,13 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     repos.mcpServers.remove(id)
   })
   router.handle('mcp:reconnect', S['mcp:reconnect'], ({ id }) => ctx.mcp.connect(id))
+  // Proje .mcp.json: her açılışta dosya yeniden okunur; onay yoksa yalnızca durum döner
+  router.handle('mcp:project', S['mcp:project'], ({ projectId }) => ctx.mcp.syncProject(projectId, repos.projects.get(projectId).path))
+  router.handle('mcp:approveProject', S['mcp:approveProject'], async ({ projectId, approve }) => {
+    await ctx.mcp.syncProject(projectId, repos.projects.get(projectId).path)
+    return ctx.mcp.approveProject(projectId, approve)
+  })
+  router.handle('mcp:reconnectProject', S['mcp:reconnectProject'], ({ projectId, name }) => ctx.mcp.reconnectProject(projectId, name))
 
   // ---------- Bilgisayar kontrolü ----------
   router.handle('computer:setEnabled', S['computer:setEnabled'], async ({ enabled, acknowledged }) => {

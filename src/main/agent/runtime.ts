@@ -605,7 +605,9 @@ export class AgentRuntime {
   }
 
   /** Mod açısından araç kullanılabilir mi (Free Mode: MCP araçları maliyeti doğrulanamadığı için izin yoksa sunulmaz) */
-  private modeAllowsTool(run: Run, t: { category: string }): boolean {
+  private modeAllowsTool(run: Run, t: { category: string; projectId?: string }): boolean {
+    // Proje .mcp.json sunucusunun araçları yalnızca o projenin oturumlarında (listeleme ve yürütme)
+    if (t.projectId && t.projectId !== this.d.repos.sessions.get(run.sessionId).projectId) return false
     return !(run.mode === 'free' && t.category === 'mcp' && !this.d.settings.get().modes.free.allowMcp)
   }
 
@@ -2684,6 +2686,10 @@ export class AgentRuntime {
     }
     if (!this.toolEnabled(tool)) {
       return finish('denied', `"${call.name}" aracı kapalı: bilgisayar kontrolü (Computer Use) Ayarlar'dan etkinleştirilmemiş.`, true)
+    }
+    // Proje .mcp.json aracı yalnızca kendi projesinde çalışır (model başka projenin araç adını uydursa bile)
+    if (tool.projectId && tool.projectId !== repos.sessions.get(run.sessionId).projectId) {
+      return finish('denied', `"${call.name}" başka bir projenin MCP aracı; bu projede kullanılamaz.`, true)
     }
     if (!this.modeAllowsTool(run, tool)) {
       try {

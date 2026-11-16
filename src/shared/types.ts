@@ -92,6 +92,20 @@ export interface McpServerStatus {
   error?: string
   tools: McpToolInfo[]
   serverVersion?: string
+  /** Genel (Ayarlar) ya da proje (.mcp.json) sunucusu */
+  scope?: 'global' | 'project'
+  transport?: 'stdio' | 'http' | 'sse'
+  projectId?: string
+}
+
+/** Projenin .mcp.json durumu (sohbetteki MCP penceresi) */
+export interface ProjectMcpView {
+  path: string | null
+  exists: boolean
+  error: string | null
+  /** Kullanıcı kararı: onaylanmadan hiçbir proje sunucusu başlatılmaz */
+  decision: 'approved' | 'denied' | 'pending' | null
+  servers: Array<{ name: string; transport: 'stdio' | 'http' | 'sse'; detail: string; status: McpServerStatus | null }>
 }
 
 export interface PermissionRule {

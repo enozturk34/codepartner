@@ -45,6 +45,7 @@ import type {
   CustomProvider,
   McpServerConfig,
   McpServerStatus,
+  ProjectMcpView,
   MemoryItem,
   ModelInfo,
   OpenRouterKeyInfo,
@@ -191,6 +192,11 @@ export interface InvokeMap {
   }
   'mcp:remove': { in: { id: string }; out: void }
   'mcp:reconnect': { in: { id: string }; out: McpServerStatus }
+  /** Projenin .mcp.json sunucuları (yeniden okunur) */
+  'mcp:project': { in: { projectId: string }; out: ProjectMcpView }
+  /** Proje sunucularını onayla / reddet (onaysız hiçbir komut çalıştırılmaz) */
+  'mcp:approveProject': { in: { projectId: string; approve: boolean }; out: ProjectMcpView }
+  'mcp:reconnectProject': { in: { projectId: string; name: string }; out: ProjectMcpView }
 
   'checkpoints:list': { in: { projectId: string }; out: Checkpoint[] }
   'checkpoints:create': { in: { projectId: string; label?: string }; out: Checkpoint }
@@ -413,6 +419,9 @@ export const INVOKE_CHANNELS = [
   'mcp:save',
   'mcp:remove',
   'mcp:reconnect',
+  'mcp:project',
+  'mcp:approveProject',
+  'mcp:reconnectProject',
   'computer:setEnabled',
   'computer:status',
   'computer:stop',

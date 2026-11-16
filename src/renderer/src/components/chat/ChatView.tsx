@@ -7,6 +7,7 @@ import { useModels } from '../../stores/models'
 import { AssistantMessage, OrphanToolMessage, StreamingMessage, SummaryDivider, UserMessage } from './MessageItem'
 import { Composer } from './Composer'
 import { ActivityLine, PlanCard } from './AgentProgress'
+import { McpDialog, useMcpDialog } from './McpDialog'
 import { BudgetApprovals } from '../agents/BudgetApprovals'
 import { ActiveOrchestration } from '../agents/OrchestrationPanel'
 import { Button } from '../ui/button'
@@ -43,6 +44,11 @@ export function ChatView() {
       : (app.settings?.defaultModel ?? null)
 
   const handleSend = async (text: string): Promise<boolean> => {
+    // /mcp: MCP sunucuları penceresi (modele gönderilmez)
+    if (text.trim().toLowerCase() === '/mcp') {
+      useMcpDialog.getState().setOpen(true)
+      return true
+    }
     let s = session
     if (!s) {
       s = await app.newSession()
@@ -61,6 +67,7 @@ export function ChatView() {
 
   return (
     <div className="flex min-h-0 min-w-[380px] flex-1 flex-col">
+      <McpDialog />
       {session && <BudgetApprovals sessionId={session.id} />}
       {session && <ActiveOrchestration sessionId={session.id} />}
       <div

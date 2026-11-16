@@ -124,7 +124,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     }))
     const attachments = new AttachmentStore(path.join(app.getPath('userData'), 'attachments'))
     // MCP sunucularının araçları kayıt defterine dinamik olarak eklenir
-    mcp = new McpManager(repos.mcpServers, secrets, attachments)
+    mcp = new McpManager(repos.mcpServers, secrets, attachments, repos.kv)
     const mcpRef = mcp
     registry.setDynamicSource(() => mcpRef.toolDefinitions())
     // Türkçe ses (Aşama 10.1): yardımcı süreç yalnızca ilk kullanımda başlar

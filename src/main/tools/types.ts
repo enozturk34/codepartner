@@ -89,6 +89,8 @@ export interface ToolDefinition<S extends z.ZodType = z.ZodType> {
   name: string
   description: string
   category: 'file' | 'terminal' | 'git' | 'agent' | 'browser' | 'desktop' | 'mcp' | 'media'
+  /** Proje sunucusundan gelen MCP aracı: yalnızca bu projenin oturumlarında sunulur ve çalıştırılabilir */
+  projectId?: string
   /** Zod yerine doğrudan JSON Schema (MCP araçları sunucunun şemasını kullanır) */
   jsonSchema?: Record<string, unknown>
   schema: S

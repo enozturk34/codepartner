@@ -4,6 +4,7 @@ import type { ModelRef, PermissionMode } from '@shared/types'
 import { MODE_DESC, MODE_LABEL } from '../../lib/permissions'
 import { Button } from '../ui/button'
 import { ModelPicker } from './ModelPicker'
+import { McpButton } from './McpDialog'
 import { RouterHint } from './RouterHint'
 
 export function Composer(props: {
@@ -74,6 +75,7 @@ export function Composer(props: {
         />
         <div className="flex items-center gap-2 px-2.5 pb-2.5">
           <ModelPicker compact current={props.model} />
+          <McpButton />
           {props.toolsEnabled ? (
             <span className="flex items-center gap-1 text-[11px] text-subtle" title={`${MODE_DESC[props.mode]} Modu üst çubuktan değiştirebilirsiniz.`}>
               <ShieldCheck className="size-3" /> Araçlar açık · {MODE_LABEL[props.mode]}

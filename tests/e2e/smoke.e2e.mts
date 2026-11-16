@@ -1317,6 +1317,37 @@ try {
     await page.getByText('Merhaba! Kendini tanıt.').first().click()
   })
 
+  await step('MCP penceresi (/mcp ve MCP düğmesi): proje .mcp.json onay ister, onayla bağlanır; Proje/Genel etiketleri, yeniden bağlan', async () => {
+    writeFileSync(path.join(projectDir, '.mcp.json'), JSON.stringify({ mcpServers: { 'proje-e2e': { command: process.execPath, args: [path.join(root, 'tests', 'fixtures', 'mcp-server.mjs')] } } }))
+    const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
+    await box.fill('/mcp')
+    await box.press('Enter')
+    const dlg = page.getByTestId('mcp-dialog')
+    await dlg.waitFor({ timeout: 10000 })
+    // /mcp modele gönderilmez
+    assert.equal(await box.inputValue(), '')
+    const trust = page.getByTestId('mcp-trust')
+    await trust.waitFor({ timeout: 10000 })
+    assert.match(await trust.innerText(), /proje-e2e: .*mcp-server\.mjs/)
+    const projRow = dlg.getByTestId('mcp-row').filter({ hasText: 'proje-e2e' })
+    assert.match(await projRow.innerText(), /Proje[\s\S]*Onay bekliyor/)
+    await page.screenshot({ path: path.join(shots, '57-mcp-trust.png') })
+    await page.getByTestId('mcp-trust-approve').click()
+    await projRow.getByText(/\d+ araç/).waitFor({ timeout: 30000 })
+    const globalRow = dlg.getByTestId('mcp-row').filter({ hasText: 'E2E MCP' })
+    assert.match(await globalRow.innerText(), /Genel/)
+    await projRow.getByTestId('mcp-reconnect').click()
+    await projRow.getByText(/\d+ araç/).waitFor({ timeout: 30000 })
+    await page.screenshot({ path: path.join(shots, '58-mcp-dialog.png') })
+    await page.getByTestId('mcp-done').click()
+    await dlg.waitFor({ state: 'detached' })
+    // Düğme bağlı/toplam sayıyı gösterir
+    await page.getByTestId('mcp-button').filter({ hasText: /MCP\s*\d+\/\d+/ }).waitFor({ timeout: 15000 })
+    await page.getByTestId('mcp-button').click()
+    await dlg.waitFor()
+    await page.keyboard.press('Escape')
+  })
+
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {
     await page.keyboard.press('Control+Backquote')
     const rows = page.locator('.xterm-rows')
