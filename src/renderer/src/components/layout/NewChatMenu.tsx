@@ -26,7 +26,9 @@ export function NewChatMenu() {
   // Son kullanılanlar: en son açılan önce (sabitlenenler aynı sırada yer alır)
   const list = useMemo(() => {
     const needle = q.trim().toLocaleLowerCase('tr-TR')
-    return [...projects]
+    // Klasörü silinmiş/taşınmış projelerde yeni sohbet başlatılamaz; listeden kaldırma proje seçicide
+    return projects
+      .filter((p) => !p.missing)
       .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
       .filter((p) => !needle || p.name.toLocaleLowerCase('tr-TR').includes(needle) || p.path.toLocaleLowerCase('tr-TR').includes(needle))
       .slice(0, 12)

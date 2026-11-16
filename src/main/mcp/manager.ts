@@ -182,6 +182,12 @@ export class McpManager {
     return this.projectView(projectId)
   }
 
+  /** Proje listeden kaldırıldığında: o projenin sunucu bağlantıları kapatılır (onay kaydı klasör yoluna bağlı kalır) */
+  async forgetProject(projectId: string): Promise<void> {
+    for (const [key, c] of [...this.conns]) if (c.projectId === projectId) await this.disconnect(key)
+    this.projects.delete(projectId)
+  }
+
   projectView(projectId: string): ProjectMcpView {
     const p = this.projects.get(projectId)
     if (!p) return { path: null, exists: false, error: null, decision: null, servers: [] }

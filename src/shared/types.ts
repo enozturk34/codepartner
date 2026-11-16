@@ -30,6 +30,8 @@ export interface Project {
   createdAt: number
   lastOpenedAt: number
   settings: ProjectSettings
+  /** Klasör diskte bulunamadı (silinmiş/taşınmış); yalnızca listeleme sırasında hesaplanır */
+  missing?: boolean
 }
 
 export interface Session {

@@ -74,6 +74,8 @@ interface AppState {
   closeProject(): void
   setPinned(id: string, pinned: boolean): Promise<void>
   removeProject(id: string): Promise<void>
+  /** Proje listesini yeniden okur (klasörü silinmiş projeler "missing" olarak işaretlenir) */
+  refreshProjects(): Promise<void>
   revealProject(id: string): Promise<void>
   refreshSessions(): Promise<void>
   newSession(): Promise<Session | null>
@@ -204,7 +206,8 @@ export const useApp = create<AppState>((set, get) => ({
         await get().newSessionIn(pending.projectId)
       } else {
         const last = readLocal(LAST_PROJECT_KEY)
-        if (last && projects.some((p) => p.id === last)) await get().openProject(last)
+        // Klasörü silinmiş/taşınmış son proje açılmaz (hata göstermek yerine hoş geldin ekranı)
+        if (last && projects.some((p) => p.id === last && !p.missing)) await get().openProject(last)
       }
     } catch (err) {
       toast.error(`Başlatma hatası: ${errorMessage(err)}`)
@@ -266,11 +269,20 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
+  async refreshProjects() {
+    try {
+      set({ projects: await call('projects:list') })
+    } catch {
+      // liste yenilenemezse eldeki liste kalır
+    }
+  },
+
   async removeProject(id) {
     try {
       await call('projects:remove', { id })
       if (get().activeProjectId === id) get().closeProject()
       set({ projects: await call('projects:list') })
+      if (get().sidebarScope === 'all') void get().refreshAllSessions()
       toast.info('Proje listeden kaldırıldı (dosyalar silinmedi).')
     } catch (err) {
       toast.error(errorMessage(err))

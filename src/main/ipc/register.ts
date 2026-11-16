@@ -83,7 +83,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('settings:update', S['settings:update'], (patch) => settings.update(patch))
 
   // ---------- Projeler ----------
-  router.handle('projects:list', S['projects:list'], () => repos.projects.list())
+  router.handle('projects:list', S['projects:list'], () => repos.projects.list().map((p) => (existsSync(p.path) ? p : { ...p, missing: true })))
   router.handle('projects:pickAndAdd', S['projects:pickAndAdd'], async () => {
     const win = ctx.getWindow()
     const opts = { title: 'Proje klasörü seç', properties: ['openDirectory' as const, 'createDirectory' as const] }
@@ -95,13 +95,21 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     return repos.projects.upsert(path.basename(real), real)
   })
   router.handle('projects:open', S['projects:open'], ({ id }) => {
+    const found = repos.projects.get(id)
+    if (!existsSync(found.path)) throw new Error(`Proje klasörü bulunamadı (silinmiş ya da taşınmış olabilir): ${found.path}. Projeyi listeden kaldırabilirsiniz.`)
     const p = repos.projects.touch(id)
     // Proje MCP sunucuları (.mcp.json): onaylıysa arka planda bağlanır; açılışı yavaşlatmaz
     void ctx.mcp.syncProject(p.id, p.path).catch(() => {})
     return p
   })
   router.handle('projects:setPinned', S['projects:setPinned'], ({ id, pinned }) => repos.projects.setPinned(id, pinned))
-  router.handle('projects:remove', S['projects:remove'], ({ id }) => repos.projects.remove(id))
+  // Yalnızca CodePartner kaydı silinir (oturumlar, hafıza vb. ON DELETE CASCADE); diskteki klasöre dokunulmaz
+  router.handle('projects:remove', S['projects:remove'], async ({ id }) => {
+    repos.projects.get(id)
+    if (repos.sessions.listByProject(id).some((s) => agent.isBusy(s.id))) throw new Error('Bu projede çalışan bir görev var; önce durdurun veya bitmesini bekleyin.')
+    await ctx.mcp.forgetProject(id)
+    repos.projects.remove(id)
+  })
   router.handle('projects:reveal', S['projects:reveal'], async ({ id }) => {
     const p = repos.projects.get(id)
     const err = await shell.openPath(p.path)

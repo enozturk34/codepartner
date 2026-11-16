@@ -1740,6 +1740,66 @@ try {
     await page.getByTestId('scope-project').first().click()
     await all.waitFor({ state: 'detached' })
   })
+  await step('Proje listeden kaldırma: proje seçicide çöp kutusu + onay; klasörü silinen proje "bulunamadı" görünür, açılamaz, kaldırılır; diskteki klasöre dokunulmaz', async () => {
+    const projectOf = (dir: string) =>
+      page.evaluate(async (d) => {
+        const list = await window.codepartner.invoke('projects:list')
+        const p = list.ok ? list.data.find((x) => x.path === d) : undefined
+        return p ? { id: p.id, missing: !!p.missing } : null
+      }, dir)
+    // Kullanıcının masaüstünden bir proje klasörünü silmesi (testin geçici klasörü)
+    rmSync(folderB, { recursive: true, force: true })
+    const b = await projectOf(realB)
+    assert.ok(b, 'İkinci klasör listede olmalı')
+    assert.equal(b.missing, true, 'silinen klasör "missing" işaretlenmeli')
+    const opened = await page.evaluate(async (id) => window.codepartner.invoke('projects:open', { id }), b.id)
+    assert.equal(opened.ok, false, 'klasörü olmayan proje açılmamalı')
+    assert.match(opened.ok ? '' : opened.error, /bulunamadı/)
+
+    // 1) Var olan klasör: satırdaki çöp kutusu → onay → listeden kalkar, klasör diskte kalır, sohbetleri silinir
+    const a = await projectOf(realA)
+    assert.ok(a && !a.missing)
+    await page.getByTestId('project-switcher').click()
+    const rowA = page.getByTestId('recent-project-Sağ tık klasörü')
+    await rowA.waitFor()
+    await rowA.hover()
+    await page.getByTestId('recent-project-remove-Sağ tık klasörü').click()
+    const dialog = page.getByRole('dialog')
+    await dialog.waitFor()
+    assert.match(await dialog.innerText(), /Sağ tık klasörü[\s\S]*Diskteki dosyalarınız silinmez/)
+    await page.screenshot({ path: path.join(shots, '62-remove-project.png') })
+    await dialog.getByRole('button', { name: 'Kaldır' }).click()
+    await dialog.waitFor({ state: 'detached' })
+    const t0 = Date.now()
+    while ((await projectOf(realA)) && Date.now() - t0 < 5000) await page.waitForTimeout(100)
+    assert.equal(await projectOf(realA), null, 'proje listeden kalkmalı')
+    assert.ok(existsSync(folderA), 'diskteki klasör silinmemeli')
+    const orphan = await page.evaluate(async (id) => {
+      const all = await window.codepartner.invoke('sessions:listAll')
+      return all.ok ? all.data.filter((s) => s.projectId === id).length : -1
+    }, a.id)
+    assert.equal(orphan, 0, 'kaldırılan projenin sohbetleri kalmamalı')
+
+    // 2) Klasörü silinmiş proje: seçicide "bulunamadı"; tıklayınca açmak yerine kaldırma onayı gelir
+    await page.getByTestId('project-switcher').click()
+    const rowB = page.getByTestId('recent-project-İkinci klasör')
+    await rowB.waitFor()
+    assert.match(await rowB.innerText(), /bulunamadı/)
+    assert.equal(await page.getByTestId('recent-project-Sağ tık klasörü').count(), 0)
+    await rowB.click()
+    await dialog.waitFor()
+    assert.match(await dialog.innerText(), /Klasör zaten diskte bulunamıyor/)
+    await dialog.getByRole('button', { name: 'Kaldır' }).click()
+    await dialog.waitFor({ state: 'detached' })
+    const t1 = Date.now()
+    while ((await projectOf(realB)) && Date.now() - t1 < 5000) await page.waitForTimeout(100)
+    assert.equal(await projectOf(realB), null)
+    // Diğer projeler etkilenmez
+    assert.ok(await page.evaluate(async () => {
+      const list = await window.codepartner.invoke('projects:list')
+      return list.ok && list.data.some((p) => p.name === 'demo-proje')
+    }))
+  })
   await third.app.close().catch(() => {})
   app = null
 

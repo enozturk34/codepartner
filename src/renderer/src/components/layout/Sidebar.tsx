@@ -31,6 +31,7 @@ import { ConfirmDialog, Dialog, Input, Menu, MenuContent, MenuItem, MenuLabel, M
 import { groupSessions, type SessionItem } from '@shared/session-order'
 import { Logo } from './Logo'
 import { NewChatMenu } from './NewChatMenu'
+import { RemoveProjectDialog } from './RemoveProjectDialog'
 
 export function Sidebar() {
   const app = useApp()
@@ -289,10 +290,25 @@ function ProjectSwitcher() {
   const app = useApp()
   const project = useApp(selectActiveProject)
   const recent = app.projects.slice(0, 12)
+  const [open, setOpen] = useState(false)
+  const [removing, setRemoving] = useState<Project | null>(null)
+  // Satırdaki çöp kutusu: menü öğesinin "aç" seçimini tetiklemeden onay penceresini açar
+  const stop = (e: { stopPropagation(): void; preventDefault(): void }) => {
+    e.stopPropagation()
+    e.preventDefault()
+  }
   return (
-    <Menu>
+    <>
+    <Menu
+      open={open}
+      onOpenChange={(v) => {
+        setOpen(v)
+        // Menü açılırken klasörlerin hâlâ diskte olup olmadığı yeniden denetlenir
+        if (v) void app.refreshProjects()
+      }}
+    >
       <MenuTrigger asChild>
-        <button className="flex w-full items-center gap-2 rounded-md border border-border bg-panel-2 px-2.5 py-2 text-left hover:border-border-strong">
+        <button data-testid="project-switcher" className="flex w-full items-center gap-2 rounded-md border border-border bg-panel-2 px-2.5 py-2 text-left hover:border-border-strong">
           <FolderOpen className="size-4 shrink-0 text-accent" />
           <div className="min-w-0 flex-1">
             <div className="truncate text-[13px] font-medium">{project?.name ?? 'Proje seçilmedi'}</div>
@@ -315,6 +331,9 @@ function ProjectSwitcher() {
             <MenuItem onSelect={() => app.closeProject()}>
               <X /> Projeyi kapat
             </MenuItem>
+            <MenuItem danger testId="project-remove-active" onSelect={() => setRemoving(project)}>
+              <Trash2 /> Projeyi listeden kaldır
+            </MenuItem>
           </>
         )}
         {recent.length > 0 && (
@@ -322,15 +341,41 @@ function ProjectSwitcher() {
             <MenuSeparator />
             <MenuLabel>Son projeler</MenuLabel>
             {recent.map((p) => (
-              <MenuItem key={p.id} onSelect={() => void app.openProject(p.id)}>
+              <MenuItem
+                key={p.id}
+                className="group/proj"
+                testId={`recent-project-${p.name}`}
+                onSelect={() => (p.missing ? setRemoving(p) : void app.openProject(p.id))}
+              >
                 {p.pinned ? <Pin className="text-accent" /> : <FolderOpen className="text-subtle" />}
-                <span className="truncate">{p.name}</span>
+                <span className={cn('min-w-0 flex-1 truncate', p.missing && 'text-subtle line-through')} title={p.missing ? `Klasör bulunamadı: ${p.path}` : p.path}>
+                  {p.name}
+                </span>
+                {p.missing && <span className="shrink-0 text-[10px] text-danger">bulunamadı</span>}
+                <button
+                  type="button"
+                  aria-label={`${p.name} projesini listeden kaldır`}
+                  title="Listeden kaldır"
+                  data-testid={`recent-project-remove-${p.name}`}
+                  className="shrink-0 rounded p-0.5 text-subtle opacity-0 hover:bg-panel-2 hover:text-danger group-hover/proj:opacity-100 group-data-[highlighted]/proj:opacity-100"
+                  onPointerDown={stop}
+                  onPointerUp={stop}
+                  onClick={(e) => {
+                    stop(e)
+                    setOpen(false)
+                    setRemoving(p)
+                  }}
+                >
+                  <Trash2 className="!size-3.5" />
+                </button>
               </MenuItem>
             ))}
           </>
         )}
       </MenuContent>
     </Menu>
+    <RemoveProjectDialog project={removing} onClose={() => setRemoving(null)} />
+    </>
   )
 }
 

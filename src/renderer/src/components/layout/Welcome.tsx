@@ -1,5 +1,8 @@
-import { FolderOpen, FolderPlus, RefreshCw, Pin } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { FolderOpen, FolderPlus, RefreshCw, Pin, Trash2 } from 'lucide-react'
+import type { Project } from '@shared/types'
 import { useApp } from '../../stores/app'
+import { RemoveProjectDialog } from './RemoveProjectDialog'
 import { useModels } from '../../stores/models'
 import { cn, relativeTime } from '../../lib/utils'
 import { Button } from '../ui/button'
@@ -8,6 +11,12 @@ import { Logo } from './Logo'
 export function Welcome() {
   const { projects, pickProject, openProject } = useApp()
   const { statuses, loading, refresh } = useModels()
+  const [removing, setRemoving] = useState<Project | null>(null)
+  // Hoş geldin ekranı her açıldığında klasörlerin diskte olup olmadığı yeniden denetlenir
+  const refreshProjects = useApp((s) => s.refreshProjects)
+  useEffect(() => {
+    void refreshProjects()
+  }, [refreshProjects])
 
   return (
     <div className="flex min-h-0 flex-1 items-start justify-center overflow-y-auto px-6 py-16">
@@ -29,22 +38,43 @@ export function Welcome() {
             <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-subtle">Son projeler</h2>
             <div className="overflow-hidden rounded-lg border border-border">
               {projects.slice(0, 8).map((p, i) => (
-                <button
+                <div
                   key={p.id}
-                  onClick={() => void openProject(p.id)}
-                  className={cn('flex w-full items-center gap-3 bg-panel px-3.5 py-2.5 text-left hover:bg-hover', i > 0 && 'border-t border-border')}
+                  data-testid={`welcome-project-${p.name}`}
+                  className={cn('group flex w-full items-center bg-panel hover:bg-hover', i > 0 && 'border-t border-border')}
                 >
-                  {p.pinned ? <Pin className="size-4 shrink-0 text-accent" /> : <FolderOpen className="size-4 shrink-0 text-muted" />}
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[13px] font-medium">{p.name}</div>
-                    <div className="truncate text-[11px] text-subtle">{p.path}</div>
-                  </div>
-                  <span className="shrink-0 text-[11px] text-subtle">{relativeTime(p.lastOpenedAt)}</span>
-                </button>
+                  <button
+                    onClick={() => (p.missing ? setRemoving(p) : void openProject(p.id))}
+                    className="flex min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 text-left"
+                  >
+                    {p.pinned ? <Pin className="size-4 shrink-0 text-accent" /> : <FolderOpen className="size-4 shrink-0 text-muted" />}
+                    <div className="min-w-0 flex-1">
+                      <div className={cn('truncate text-[13px] font-medium', p.missing && 'text-subtle line-through')}>{p.name}</div>
+                      <div className="truncate text-[11px] text-subtle">
+                        {p.missing ? <span className="text-danger">Klasör bulunamadı · </span> : null}
+                        {p.path}
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-[11px] text-subtle">{relativeTime(p.lastOpenedAt)}</span>
+                  </button>
+                  <button
+                    aria-label={`${p.name} projesini listeden kaldır`}
+                    title="Listeden kaldır"
+                    data-testid={`welcome-project-remove-${p.name}`}
+                    onClick={() => setRemoving(p)}
+                    className={cn(
+                      'mr-2 shrink-0 rounded-md p-1.5 text-subtle hover:bg-panel-2 hover:text-danger focus-visible:opacity-100',
+                      p.missing ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                    )}
+                  >
+                    <Trash2 className="size-4" />
+                  </button>
+                </div>
               ))}
             </div>
           </div>
         )}
+        <RemoveProjectDialog project={removing} onClose={() => setRemoving(null)} />
 
         <div className="mt-8">
           <div className="mb-2 flex items-center justify-between">
