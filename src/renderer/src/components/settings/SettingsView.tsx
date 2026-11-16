@@ -238,6 +238,8 @@ function ProviderCard({ id, title, hint, status }: { id: LocalProviderId; title:
 
   const shown = result ?? status
   const dirty = url.trim().replace(/\/+$/, '') !== conf.baseUrl
+  // Servis çalışmıyorsa (bağlantı reddedildi) bu bir hata değil, bilgi: uygulama kurulu/açık olmayabilir
+  const notRunning = !!shown && !shown.connected && /ulaşılamadı/.test(shown.error ?? '')
 
   return (
     <div className="rounded-lg border border-border bg-panel p-4">
@@ -245,7 +247,7 @@ function ProviderCard({ id, title, hint, status }: { id: LocalProviderId; title:
         <div className="flex items-center gap-2">
           <span className="text-[14px] font-semibold">{title}</span>
           <Badge tone="accent">Yerel</Badge>
-          {shown && conf.enabled && (shown.connected ? <Badge tone="ok">Bağlı{shown.version ? ` · v${shown.version}` : ''}</Badge> : <Badge tone="danger">Bağlı değil</Badge>)}
+          {shown && conf.enabled && (shown.connected ? <Badge tone="ok">Bağlı{shown.version ? ` · v${shown.version}` : ''}</Badge> : notRunning ? <Badge tone="warn">Çalışmıyor</Badge> : <Badge tone="danger">Bağlı değil</Badge>)}
         </div>
         <Switch
           checked={conf.enabled}
@@ -266,8 +268,8 @@ function ProviderCard({ id, title, hint, status }: { id: LocalProviderId; title:
       </div>
       <p className="mt-1.5 text-[11px] text-subtle">{hint}</p>
       {shown && conf.enabled && (
-        <div className={cn('mt-3 rounded-md px-3 py-2 text-[12px]', shown.connected ? 'bg-ok/10 text-ok' : 'bg-danger/10 text-danger')}>
-          {shown.connected ? `Bağlantı başarılı — ${shown.models.length} sohbet modeli bulundu.` : shown.error}
+        <div className={cn('mt-3 rounded-md px-3 py-2 text-[12px]', shown.connected ? 'bg-ok/10 text-ok' : notRunning ? 'bg-panel-2 text-muted' : 'bg-danger/10 text-danger')}>
+          {shown.connected ? `Bağlantı başarılı — ${shown.models.length} sohbet modeli bulundu.` : notRunning ? `${shown.error} Kullanmıyorsanız sağ üstteki anahtarla kapatabilirsiniz.` : shown.error}
         </div>
       )}
     </div>

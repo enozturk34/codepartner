@@ -44,6 +44,8 @@ const providers = new ProviderRegistry(settings, secrets, repos.customProviders)
 const catalog = new ModelCatalog(settings, providers, repos.customProviders, repos.kv)
 settings.update({
   permissions: { defaultMode: 'auto' },
+  // Aşama 10.6: Orchestrator + görev başına yönlendirme Intelligent modun özelliği (varsayılan Manual'da kapalı)
+  modes: { default: 'intelligent' },
   orchestrator: { enabled: true, centralModel: null, planApproval: 'auto', maxTasks: 4, maxAgents: 4, maxConcurrent: 2 },
   routing: { enabled: true },
   agent: { subagentMaxSteps: 8, maxSteps: 10 }

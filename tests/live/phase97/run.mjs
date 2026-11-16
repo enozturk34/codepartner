@@ -1,5 +1,6 @@
-// Aşama 9.7 gerçek sağlayıcı testleri çalıştırıcısı. Anahtarlar YALNIZCA ortam değişkeninden okunur:
-//   OPENROUTER_API_KEY  (openrouter, cache)      ANTHROPIC_API_KEY  (anthropic, claude)
+// Aşama 9.7 gerçek sağlayıcı testleri çalıştırıcısı. Anahtar sırası: ortam değişkeni → uygulamanın şifreli deposu
+// (Ayarlar → OpenRouter'da kaydedilen anahtar; DPAPI, scripts/app-secret.cjs) → gizli soru. Anahtar hiçbir yere yazılmaz.
+//   OPENROUTER_API_KEY  (openrouter, cache, router, free)      ANTHROPIC_API_KEY  (anthropic, claude)
 // Örnekler (PowerShell: $env:OPENROUTER_API_KEY = "...")
 //   npm run test:real -- openrouter --model openai/gpt-4.1-nano --max-usd 0.02
 //   npm run test:real -- cache --model anthropic/claude-haiku-4.5 --max-usd 0.03
@@ -20,10 +21,19 @@ const opt = (name) => {
   const i = args.indexOf(`--${name}`)
   return i >= 0 ? args[i + 1] : undefined
 }
-const FILES = { openrouter: 'openrouter.live.test.ts', cache: 'cache.live.test.ts', anthropic: 'anthropic.live.test.ts', claude: 'claude-code.live.test.ts', router: 'router.live.test.ts' }
-const list = suite === 'all' ? Object.values(FILES) : [FILES[suite]]
+const FILES = {
+  openrouter: 'openrouter.live.test.ts',
+  cache: 'cache.live.test.ts',
+  anthropic: 'anthropic.live.test.ts',
+  claude: 'claude-code.live.test.ts',
+  router: 'router.live.test.ts',
+  // Aşama 10.6 Free Mode (yalnızca $0 modeller) ve 10.4 Orchestrator gerçek testleri
+  free: '../free-mode.live.test.ts',
+  orchestrator: '../orchestrator.live.test.ts'
+}
+const list = suite === 'all' ? ['openrouter', 'cache', 'anthropic', 'claude', 'router'].map((k) => FILES[k]) : [FILES[suite]]
 if (list.some((f) => !f)) {
-  console.error(`Bilinmeyen paket: ${suite} (openrouter | cache | anthropic | claude | router | all)`)
+  console.error(`Bilinmeyen paket: ${suite} (openrouter | cache | anthropic | claude | router | free | orchestrator | all)`)
   process.exit(2)
 }
 const model = opt('model')
@@ -91,7 +101,26 @@ function checkKey(name, prefix) {
 checkKey('OPENROUTER_API_KEY', 'sk-or-')
 checkKey('ANTHROPIC_API_KEY', 'sk-ant-')
 
-const needsOr = ['openrouter', 'cache', 'router', 'all'].includes(suite)
+const needsOr = ['openrouter', 'cache', 'router', 'free', 'orchestrator', 'all'].includes(suite)
+
+/** Uygulamanın şifreli deposundan anahtar (Electron safeStorage gerekir); yoksa null. Değer yalnızca bellekte kalır. */
+function appSecret(name, prefix) {
+  try {
+    const electron = path.join(root, 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron')
+    const r = spawnSync(electron, [path.join(root, 'scripts', 'app-secret.cjs'), name], { encoding: 'utf8', windowsHide: true, timeout: 30_000 })
+    const v = (r.stdout ?? '').trim()
+    return r.status === 0 && v.startsWith(prefix) ? v : null
+  } catch {
+    return null
+  }
+}
+if (needsOr && !env.OPENROUTER_API_KEY) {
+  const k = appSecret('provider:openrouter', 'sk-or-')
+  if (k) {
+    env.OPENROUTER_API_KEY = k
+    console.log(`OpenRouter anahtarı uygulamanın şifreli deposundan alındı (${k.length} karakter).`)
+  }
+}
 // Abonelik modunda Claude Code testi API anahtarı kullanmaz (alt süreç ortamından da temizlenir)
 const needsAnthropic = suite === 'anthropic' || suite === 'all' || (suite === 'claude' && env.CP_CLAUDE_AUTH !== 'subscription')
 if (process.stdin.isTTY) {

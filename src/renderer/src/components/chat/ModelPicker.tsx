@@ -66,7 +66,7 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
           <div key={s.providerId}>
             <MenuLabel>
               <span className="flex items-center gap-2">
-                <span className={cn('size-1.5 rounded-full', s.connected ? 'bg-ok' : s.enabled ? 'bg-danger' : 'bg-subtle')} />
+                <span className={cn('size-1.5 rounded-full', s.connected ? 'bg-ok' : !s.enabled || /ulaşılamadı/.test(s.error ?? '') ? 'bg-subtle' : 'bg-danger')} />
                 {s.name}
                 <span className="font-normal normal-case tracking-normal text-subtle">
                   {!s.enabled
@@ -75,7 +75,9 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
                       ? `${s.catalogSize ?? 0} model · bulut`
                       : s.connected || s.kind === 'custom'
                         ? `${s.models.length} model · ${s.locality === 'local' ? 'yerel' : 'bulut'}`
-                        : 'bağlı değil'}
+                        : /ulaşılamadı/.test(s.error ?? '')
+                          ? 'çalışmıyor'
+                          : 'bağlı değil'}
                 </span>
               </span>
             </MenuLabel>
