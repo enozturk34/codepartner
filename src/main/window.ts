@@ -1,5 +1,6 @@
 import { app, BrowserWindow, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import path from 'node:path'
+import { existsSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { createLogger } from './logger'
 
@@ -54,6 +55,13 @@ function hardenSession(): void {
   }
 }
 
+/** Geliştirmede uygulama simgesi (out/main → proje kökü/build/icon.ico); paketlenmişte exe'nin simgesi kullanılır */
+function devIcon(): string | null {
+  if (app.isPackaged) return null
+  const p = path.resolve(__dirname, '../../build/icon.ico')
+  return existsSync(p) ? p : null
+}
+
 export function createMainWindow(): BrowserWindow {
   hardenSession()
   const win = new BrowserWindow({
@@ -63,6 +71,8 @@ export function createMainWindow(): BrowserWindow {
     minHeight: 600,
     show: false,
     title: 'CodePartner',
+    // Görev çubuğu/pencere simgesi: paketlenmiş exe zaten CodePartner simgesini taşır; geliştirmede (npm start) Electron simgesi yerine
+    ...(devIcon() ? { icon: devIcon()! } : {}),
     backgroundColor: '#0d0f12',
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#0d0f12', symbolColor: '#9aa3ae', height: 44 },
