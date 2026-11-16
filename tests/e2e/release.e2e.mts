@@ -149,7 +149,8 @@ try {
     for (const f of outFiles) {
       const local = path.join(root, f)
       if (!existsSync(local)) diff.push(`${f} (yerelde yok)`)
-      else if (sha(asar.extractFile(archive, f)) !== sha(readFileSync(local))) diff.push(f)
+      // @electron/asar arşiv içi yolu işletim sisteminin ayırıcısıyla bekler (Windows: ters eğik çizgi)
+      else if (sha(asar.extractFile(archive, f.split('/').join(path.sep))) !== sha(readFileSync(local))) diff.push(f)
     }
     assert.deepEqual(diff, [], `farklı dosyalar: ${diff.join(', ')}`)
     const pkg = JSON.parse(asar.extractFile(archive, 'package.json').toString('utf8')) as { version: string }

@@ -1,0 +1,57 @@
+{
+  "at": "2026-11-16T13:35:14.754Z",
+  "version": "1.0.0",
+  "setup": "C:\\Users\\oztur\\Desktop\\codepartner\\release\\CodePartner-Setup-1.0.0.exe",
+  "results": [
+    {
+      "name": "Kurulum dosyası: boyut, SHA-256, imza durumu",
+      "ok": true,
+      "detail": "CodePartner-Setup-1.0.0.exe · 128254132 bayt · SHA-256 CD95CFE7DD69D389589A4A9AA9796463487343A9B192CE1F9590A2DDDBD161C7 · imza: NotSigned"
+    },
+    {
+      "name": "Temiz kurulum: çıkış 0, exe, kaldırma kaydında doğru sürüm",
+      "ok": true,
+      "detail": "6 sn · CodePartner 1.0.0 (1.0.0)"
+    },
+    {
+      "name": "Paket son kaynak kodunu içerir: asar içindeki out/ dosyaları yerel derlemeyle birebir",
+      "ok": true,
+      "detail": "101 dosya birebir (main, preload, renderer) · package.json 1.0.0"
+    },
+    {
+      "name": "Çalışma zamanı bağımlılıkları: node-pty yerel modülleri ve konsol yardımcıları asar dışında",
+      "ok": true,
+      "detail": "build\\Release\\conpty\\OpenConsole.exe, prebuilds\\win32-x64\\conpty\\OpenConsole.exe, prebuilds\\win32-x64\\conpty.node, prebuilds\\win32-x64\\conpty_console_list.node, prebuilds\\win32-x64\\pty.node, prebuilds\\win32-x64\\winpty-agent.exe"
+    },
+    {
+      "name": "İlk açılış ve gerçek veri: sürüm, proje, oturum, ayar, hafıza",
+      "ok": true,
+      "detail": "app:info 1.0.0"
+    },
+    {
+      "name": "Aynı sürüm üzerine kurulum: uygulama ve sağ tık menüsü korunur",
+      "ok": true,
+      "detail": "10 sn"
+    },
+    {
+      "name": "Kaldırma: exe, sağ tık menüsü ve kaldırma kaydı silinir; kullanıcı verisi kalır",
+      "ok": true,
+      "detail": "çıkış 0"
+    },
+    {
+      "name": "Yeniden kurulum ve ilk açılış: veriler korunur",
+      "ok": true,
+      "detail": "6 sn · ayar, proje, oturum, hafıza korundu"
+    },
+    {
+      "name": "Son kaldırma: temiz",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Yükseltme: CodePartner-Setup-0.5.0.exe → 1.0.0 (upgrade.e2e.mts)",
+      "ok": true,
+      "detail": "    0.5.0 (şema 13) → 1.0.0 (şema 13) | 9/9 adım başarılı"
+    }
+  ]
+}

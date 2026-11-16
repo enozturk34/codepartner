@@ -167,6 +167,7 @@ describe('Free Mode — gerçek sağlayıcılar', () => {
     }
     const base = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'cp-live-free-')))
     const ptys = new PtyManager({ onData: () => {}, onExit: () => {} })
+    let usedModel: string | null = null
     try {
       const db = openDatabase(':memory:').db
       const repos = createRepos(db)
@@ -184,6 +185,7 @@ describe('Free Mode — gerçek sağlayıcılar', () => {
       const t0 = Date.now()
       await agent.send(s.id, 'Tek cümleyle merhaba de.').done
       const mode = events.find((e) => e.type === 'mode') as Extract<ChatStreamEvent, { type: 'mode' }> | undefined
+      if (mode?.model?.providerId === 'ollama') usedModel = mode.model.modelId
       const usage = repos.usage.listByAgents(repos.agents.listByRoots([s.id]).map((a) => a.id))
       const last = repos.messages.list(s.id).at(-1)
       const ok = mode?.model?.providerId === 'ollama' && usage.length > 0 && usage.every((u) => u.locality === 'local' && (u.costUsd ?? 0) === 0) && !!last?.content && !last.meta?.error
@@ -191,6 +193,8 @@ describe('Free Mode — gerçek sağlayıcılar', () => {
     } finally {
       ptys.disposeAll()
       rmSync(base, { recursive: true, force: true })
+      // GPU'yu temiz bırak (diğer gerçek testler gibi): kullanılan yerel model hemen boşaltılır
+      if (usedModel) await fetch('http://127.0.0.1:11434/api/generate', { method: 'POST', body: JSON.stringify({ model: usedModel, keep_alive: 0 }) }).catch(() => null)
     }
   }, 300_000)
 

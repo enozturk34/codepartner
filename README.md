@@ -2,6 +2,8 @@
 
 Windows 11 için masaüstü AI kodlama ajanı. Yerel modellerle (Ollama, LM Studio; hedef Gemma 4 12B) ve bulut modellerle (OpenRouter, OpenAI uyumlu özel sağlayıcılar) çalışır. Arayüz Türkçedir.
 
+> **Sürüm 1.0.0 (Stable):** Son kalite kontrol sürümü — yeni özellik yok. Uzun model yanıtlarının 120 sn'de kesilmesi düzeltildi (bağlantı + boşta kalma zaman aşımı), yanıt vermeyen bulut model akıllı yönlendirmede 15 dk seçilmez, kapanışta Creative Studio süreçleri sonlanır. Gerçek modellerle (gemma4:12b, Claude Opus 5.5, OpenRouter), gerçek GPU'yla (Z-Image, TTS, FFmpeg) ve gerçek kurulumla (temiz kurulum, 0.5.0'dan yükseltme, kaldırma/yeniden kurulum) test edildi. Kurulum dosyası imzasızdır (SmartScreen uyarısı). Ayrıntı: [CODEPARTNER_1.0.0_RELEASE_REPORT.md](CODEPARTNER_1.0.0_RELEASE_REPORT.md) · [sürüm notları](CODEPARTNER_RELEASE_NOTES.md) · [test raporu](CODEPARTNER_FINAL_TEST_REPORT.md) · [güvenlik](CODEPARTNER_SECURITY_REPORT.md).
+>
 > **Sürüm 0.5.0:** Sohbet içi animasyonlu plan listesi ve ajanın seçenekli soru kartı; **Claude Code** (Fable/Opus/Sonnet/Haiku, sürüm adları canlı katalogdan) model seçicide ve bölümlere ayrılmış seçici (Yerel · Ücretsiz → Claude Code · Ücretli → OpenRouter · son 5 model); **Yeni sohbet** önce klasör sorar; Gezgin'de **"CodePartner ile aç"** (Ayarlar → Genel); proje **.mcp.json** sunucuları (onaylı) ve `/mcp` penceresi; **masaüstü bildirimleri**; **Skills** (`.codepartner/skills`, `.claude/skills`) ve **özel komutlar** (`/` menüsü); canlı komut çıktısı; `CLAUDE.md` desteği; kenar çubuğunda **Tümü** görünümü ve çalışan/tamamlanan oturum göstergeleri. Ayrıntı: [CODEPARTNER_RELEASE_0_5_0_REPORT.md](CODEPARTNER_RELEASE_0_5_0_REPORT.md).
 >
 > **Aşama 10.8 (Creative Studio ve yaratıcı yetenek kaydı):** Kenar çubuğunda **Creative Studio**: yaratıcı yetenekler altı kategoride (Image Generation, Image Editing, Design & Styling, Marketing Creatives, Brand Design, Creative Analysis). Merkezi kayıt bilgisayardaki skill'leri keşfeder (kurulum/indirme yapmaz), bağımlılık, lisans, maliyet, Local/Cloud ve sağlık durumunu gösterir. Entegre: **mg-styles-15** ve **Lemo-Opuscar** (ajanın yazdığı HTML tasarım/film sayfasını kütüphanenin kendi oluşturucusuyla PNG/JPG kareye ya da MP4'e çevirir), **Z-Image Turbo** (mevcut ComfyUI) ve **görsel kompozisyon analizi** (vision). Entegre edilemeyenler (ör. ücretli bulut TTS kullanan kukumavnet-video) nedenleriyle ayrı listede; görsel düzenleme ve stil dönüştürme için kurulu iş akışı olmadığı açıkça yazılır. Ajan `creative_catalog` / `creative_run` araçlarını kullanır; Orchestrator yaratıcı görevleri kayda yönlendirir; Manual'da kullanıcının görev seçimi değişmez, Free'de yalnızca ücretsiz ve yerel yetenek çalışır (backend). Ajan Merkezi → Yaratıcı yetenekler sekmesi. Ayrıntı: [CODEPARTNER_PHASE_10_8_REPORT.md](CODEPARTNER_PHASE_10_8_REPORT.md).
@@ -50,11 +52,12 @@ npm 11, yükleme betiklerini yalnızca `package.json → allowScripts` içindeki
 ## Testler
 ```bash
 npm run typecheck          # main/preload, renderer ve e2e için TypeScript
-npm test                   # Vitest birim/entegrasyon testleri (379 test, 29 dosya)
-npm run build && npm run test:e2e        # gerçek Electron penceresiyle uçtan uca test (42 adım)
+npm test                   # Vitest birim/entegrasyon testleri (483 test, 37 dosya)
+npm run build && npm run test:e2e        # gerçek Electron penceresiyle uçtan uca test (53 adım)
 npx vitest run -c vitest.live.config.mts tests/live/free-mode.live.test.ts   # Free Mode, gerçek OpenRouter kataloğu (anahtarsız, $0); CP_LIVE_OLLAMA=1 → gerçek Ollama
 npm run isolated -- node tests/e2e/upgrade.e2e.mts --old <eski-setup.exe>   # kurulum/yükseltme/kaldırma (9 adım; yeni installer package.json sürümünden)
-npm run test:real -- openrouter --model <model> --max-usd 0.02   # gerçek sağlayıcı testleri (anahtar ortam değişkeninden; bkz. 9.7 raporu)
+npm run test:real -- openrouter --model <model> --max-usd 0.02   # gerçek sağlayıcı testleri (anahtar uygulamanın şifreli deposundan; --grep ile tek madde)
+npm run isolated -- node tests/e2e/release.e2e.mts --old <eski-setup.exe>   # sürüm installer yaşam döngüsü (kurulum, paket kaynağı, kurulu exe E2E, kaldırma/yeniden kurulum, yükseltme)
 npm run dist:dir && npm run test:e2e:packaged   # aynı E2E, paketlenmiş CodePartner.exe ile
 npm run test:live          # gerçek yerel modelle canlı test (Ollama/LM Studio çalışıyorsa)
 npm run test:validate      # gerçek modelle tam doğrulama — LM Studio (varsayılan)
@@ -148,7 +151,8 @@ Ayrıntılar: [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md)
 ## Bilinen sınırlamalar
 - Gerçek Gemma 4 12B (Ollama) ile ajan doğrulaması: 15 PASS / 0 FAIL / 3 NOT TESTED; hız ölçümleri GPU paylaşıldığı için temsili değil ([CODEPARTNER_REAL_MODEL_VALIDATION.md](CODEPARTNER_REAL_MODEL_VALIDATION.md)).
 - Türkçe ses CPU'da çalışır; Ahenk Cep ağırlıkları CC BY 4.0 (yayımlanan seslerde atıf gerekir). Ayrıntı: [CODEPARTNER_PHASE_10_1_REPORT.md](CODEPARTNER_PHASE_10_1_REPORT.md).
-- Aşama 9 gerçek sağlayıcılarla (OpenRouter, Anthropic API, yerel model) doğrulanmadı; ayrıntı [CODEPARTNER_PHASE_9_REPORT.md](CODEPARTNER_PHASE_9_REPORT.md).
+- 1.0.0'da gerçek sağlayıcılarla doğrulandı: Ollama, OpenRouter, Anthropic API, Claude Code (API anahtarı modu). Claude Code abonelik modu bu bilgisayarda kapalı (kullanıcı kararı); LM Studio gerçek ortamda test edilmedi.
+- Kararsız küçük bulut modelleri bir görevde bağlam sınırına ulaşabilir (kontrollü hata); bulut modellerde oturum/proje bütçesi tanımlayın.
 - Claude Agent'ın kendi araçlarıyla yaptığı düzenlemeler CodePartner değişiklik günlüğünde görünmez (Git checkpoint ile geri alınır); Bash verilmez.
 - Ollama'nın OpenAI uyumlu uç noktası `num_ctx` almaz; Ollama'nın varsayılan bağlamı küçükse uzun araç tanımları kırpılabilir.
 - Komut sınıflandırıcı desen tabanlı bir güvenlik ağıdır, kum havuzu değildir.

@@ -1,0 +1,13 @@
+{
+  "suite": "orchestrator-live",
+  "at": "2026-11-16T12:49:04.668Z",
+  "model": "ollama/gemma4:12b",
+  "checks": [
+    {
+      "id": "S7",
+      "title": "Merkezi model değiştirilir",
+      "verdict": "NOT TESTED",
+      "detail": "1. görev: gemma4:12b; 2. görev: inclusionai/ling-3.2-flash:free (inclusionai/ling-3.2-flash:free, $0); oturum modeli: gemma4:12b; 2. görev durumu: failed; sağlayıcı hatası: Sağlayıcı hatası (HTTP 429) — Hız sınırı aşıldı, biraz sonra tekrar deneyin.: {\"error\":{\"message\":\"Provider returned error\",\"code\":429,\"metadata\":{\"raw\":\"inclus"
+    }
+  ]
+}

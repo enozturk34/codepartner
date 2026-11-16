@@ -1,6 +1,6 @@
 {
   "suite": "orchestrator-live",
-  "at": "2026-11-15T21:55:50.133Z",
+  "at": "2026-11-16T12:47:56.354Z",
   "model": "ollama/gemma4:12b",
   "checks": [
     {
@@ -13,7 +13,7 @@
       "id": "S2",
       "title": "Karmaşık görev alt görevlere ayrılır (merkezi model JSON planı)",
       "verdict": "PASS",
-      "detail": "1 plan çağrısı; mod=delegate; görevler=T1:research, T2:review←T1, T3:research←T1+T2; özet=\"src/math.ts dosyasının fonksiyonlarının özetlenmesi, olası hataların tespiti ve sonuçların raporlanm\"; 57 sn"
+      "detail": "1 plan çağrısı; mod=delegate; görevler=T1:research, T2:review←T1, T3:research←T2; özet=\"src/math.ts dosyası analiz edilip fonksiyon özetleri çıkarılacak, ardından bu özet üzerinden olası h\"; 80 sn"
     },
     {
       "id": "S3",
@@ -25,7 +25,7 @@
       "id": "S4",
       "title": "Görev bağımlılıkları doğru uygulanır",
       "verdict": "PASS",
-      "detail": "T2 başladı 32190 ms; bağımlılıklar bitti 32190 ms; T3 başladı 39237 ms; bağımlılıklar bitti 32190/39237 ms"
+      "detail": "T2 başladı 33259 ms; bağımlılıklar bitti 33259 ms; T3 başladı 39027 ms; bağımlılıklar bitti 39027 ms"
     },
     {
       "id": "S5",
@@ -37,37 +37,37 @@
       "id": "S6",
       "title": "Görev sonuçları birleştirilir (tek nihai yanıt)",
       "verdict": "PASS",
-      "detail": "durum=completed; yanıt=\"**Özet** `src/math.ts` dosyası içerisindeki matematiksel fonksiyonların işlevleri analiz edilmiş, bu fonksiyonlarda karşılaşılabilecek kritik hatalar (sıfıra bö\""
+      "detail": "durum=completed; yanıt=\"**Özet** `src/math.ts` dosyası üzerinde gerçekleştirilen araştırma ve inceleme süreçleri başarıyla tamamlanmıştır. Dosyadaki temel matematiksel fonksiyonların i\""
     },
     {
       "id": "S8",
       "title": "Token ve maliyet kayıtları doğru (merkezi/alt ajan ayrı, çift sayım yok)",
       "verdict": "PASS",
-      "detail": "7 kayıt (kaynak: provider); merkezi 7558 tk (2 orchestration çağrısı), alt ajanlar 9194 tk, görünüm toplamı 16752; maliyet $0 (yerel); tahmini $0; token bildirimi sağlayıcıdan"
+      "detail": "8 kayıt (kaynak: provider); merkezi 7664 tk (2 orchestration çağrısı), alt ajanlar 9982 tk, görünüm toplamı 17646; maliyet $0 (yerel); tahmini $0; token bildirimi sağlayıcıdan"
     },
     {
       "id": "S7",
       "title": "Merkezi model değiştirilir",
-      "verdict": "NOT TESTED",
-      "detail": "İkinci gerçek model yok (yalnızca tek yerel model; OPENROUTER_API_KEY yok)"
+      "verdict": "FAIL",
+      "detail": "1. görev: gemma4:12b; 2. görev: gemma4:12b (inclusionai/ling-3.2-flash:free, $0); oturum modeli: gemma4:12b; 2. görev durumu: completed"
     },
     {
       "id": "S9",
       "title": "Ajan iptal edilir",
-      "verdict": "PASS",
-      "detail": "T1 iptal → cancelled; bağımlılar: T2:skipped, T3:skipped; görev failed ile bitti (ana görev devam etti)"
+      "verdict": "NOT TESTED",
+      "detail": "İptal edilecek çalışan alt ajan olmadı (mod=direct)"
     },
     {
       "id": "S10",
       "title": "Plan onayı çalışır",
-      "verdict": "FAIL",
-      "detail": "onay aşamasına gelmedi (mod=null, durum=failed)"
+      "verdict": "PASS",
+      "detail": "onay bekledi (3 görev), reddedildi → durum=rejected, alt ajan=0"
     },
     {
       "id": "S11",
       "title": "İzin motoru korunur (alt ajan yazması onaysız yapılamaz)",
       "verdict": "PASS",
-      "detail": "2 yazma denemesi (2 alt ajandan: code) → denied,denied; onay istendi: 3; NOTES.md var mı: false; mod=delegate"
+      "detail": "3 yazma denemesi (3 alt ajandan: code) → denied,denied,denied; onay istendi: 4; NOTES.md var mı: false; mod=delegate"
     },
     {
       "id": "S12",
