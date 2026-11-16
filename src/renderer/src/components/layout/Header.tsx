@@ -10,7 +10,6 @@ import { useModels, findModel, formatCost, isCloudProvider, providerOf } from '.
 import { cn, estimateTokens, formatTokens } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Badge } from '../ui/primitives'
-import { ModelPicker } from '../chat/ModelPicker'
 import type { ModelRef } from '@shared/types'
 
 export function Header() {
@@ -113,7 +112,7 @@ export function Header() {
           <span className="xl:hidden">Bulut</span>
         </Badge>
       )}
-      {project && <ModelPicker compact current={currentRef} />}
+      {/* Model seçici yalnızca yazma kutusunda (aynı bilgi üstte tekrarlanmaz) */}
 
       <Button
         variant="ghost"

@@ -315,7 +315,7 @@ export const useApp = create<AppState>((set, get) => ({
     }
     try {
       const s = await call('sessions:create', { projectId })
-      set((st) => ({ sessions: [s, ...st.sessions], activeSessionId: s.id, view: 'chat' }))
+      set((st) => ({ sessions: [s, ...st.sessions], allSessions: [s, ...st.allSessions], activeSessionId: s.id, view: 'chat' }))
       return s
     } catch (err) {
       toast.error(errorMessage(err))
@@ -347,7 +347,13 @@ export const useApp = create<AppState>((set, get) => ({
     if (!confirm || !req) return
     try {
       const r = await call('sessions:fork', { id: req.sessionId, messageId: req.messageId })
-      set((st) => ({ sessions: [r.session, ...st.sessions], activeSessionId: r.session.id, view: 'chat' }))
+      set((st) => ({ allSessions: [r.session, ...st.allSessions] }))
+      if (r.session.projectId && r.session.projectId !== get().activeProjectId) {
+        // "Tümü" görünümünde başka klasörün oturumu dallandırıldı: o klasöre geçilir, dal açılır
+        await get().openSessionAnywhere(r.session.projectId, r.session.id)
+      } else {
+        set((st) => ({ sessions: [r.session, ...st.sessions], activeSessionId: r.session.id, view: 'chat' }))
+      }
       toast.success(`Dal oluşturuldu (${r.copied} mesaj kopyalandı).`)
     } catch (err) {
       toast.error(errorMessage(err))
@@ -377,6 +383,7 @@ export const useApp = create<AppState>((set, get) => ({
         const sessions = st.sessions.filter((s) => s.id !== id)
         return {
           sessions,
+          allSessions: st.allSessions.filter((s) => s.id !== id),
           activeSessionId: st.activeSessionId === id ? (sessions[0]?.id ?? null) : st.activeSessionId
         }
       })
@@ -468,7 +475,8 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   patchSession(s) {
-    set((st) => ({ sessions: st.sessions.map((x) => (x.id === s.id ? s : x)) }))
+    // Oturum iki listede tutulur: etkin klasörün oturumları ve "Tümü" görünümü — değişiklik ikisine birden yazılır
+    set((st) => ({ sessions: st.sessions.map((x) => (x.id === s.id ? s : x)), allSessions: st.allSessions.map((x) => (x.id === s.id ? s : x)) }))
   },
 
   openSettings(section) {

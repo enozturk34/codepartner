@@ -167,6 +167,10 @@ export interface ChatAttachment {
   chars?: number
   /** Metin sınırı aşıldığı için kesildi */
   truncated?: boolean
+  /** Resim: küçültüldüyse özgün boyut (bayt) */
+  originalSize?: number
+  /** Ses eki: süre (sn) — metni yerel Whisper ile çıkarılır */
+  seconds?: number
 }
 
 /** Yazma kutusundaki taslak ek (resimlerde önizleme verisiyle) */

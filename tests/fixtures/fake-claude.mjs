@@ -18,6 +18,8 @@ if (args[0] === 'auth' && args[1] === 'status') {
   process.exit(1)
 }
 const key = process.env.ANTHROPIC_API_KEY ?? ''
+// 1.0.4: resimli/uzun istem standart girdiden stream-json mesajı olarak gelir (--input-format stream-json)
+const stdinText = args.includes('--input-format') ? readFileSync(0, 'utf8') : null
 const cfgPath = args[args.indexOf('--mcp-config') + 1]
 const cfg = cfgPath ? JSON.parse(readFileSync(cfgPath, 'utf8')) : null
 const log = (extra = {}) => {
@@ -32,6 +34,7 @@ const log = (extra = {}) => {
       hasAuthToken: !!process.env.ANTHROPIC_AUTH_TOKEN,
       cache1h: process.env.ENABLE_PROMPT_CACHING_1H ?? null,
       mcpConfig: cfg,
+      stdin: stdinText,
       ...extra
     })
   )

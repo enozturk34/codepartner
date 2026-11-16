@@ -30,8 +30,11 @@ import {
   subscriptionCompliance,
   SUBSCRIPTION_DISABLED_REASON,
   type ClaudeCliStatus,
-  type ExecFn
+  type ExecFn,
+  claudeStdinMessage,
+  claudeUsesStdin
 } from '../src/main/providers/claude-agent'
+import { ChatAttachmentStore } from '../src/main/attachments/chat-attachments'
 import type { ModelCatalog } from '../src/main/providers/catalog'
 import type { ChatStreamEvent, ModelInfo } from '../src/shared/types'
 import type { ProviderChatEvent } from '../src/main/providers/openai-compatible'
@@ -196,7 +199,7 @@ describe('MCP köprüsünün kendi güvenliği', () => {
 })
 
 describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CLI)', () => {
-  function setup(o: { key?: string | null; ack?: boolean; mode?: 'ask' | 'auto' | 'bypass'; role?: 'code' | 'research'; auth?: 'api_key' | 'subscription'; cli?: Partial<ClaudeCliStatus>; sig?: { status: string; subject: string | null }; attest?: boolean; decide?: 'allow' | 'deny' } = {}) {
+  function setup(o: { key?: string | null; ack?: boolean; mode?: 'ask' | 'auto' | 'bypass'; role?: 'code' | 'research'; auth?: 'api_key' | 'subscription'; cli?: Partial<ClaudeCliStatus>; sig?: { status: string; subject: string | null }; attest?: boolean; decide?: 'allow' | 'deny'; store?: ChatAttachmentStore } = {}) {
     const root = path.join(base, 'proj')
     mkdirSync(root, { recursive: true })
     writeFileSync(path.join(root, 'README.md'), '# demo\n')
@@ -231,6 +234,7 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     const agent = new AgentRuntime({
       repos,
       settings,
+      ...(o.store ? { chatAttachments: o.store } : {}),
       catalog: { find: async () => model, status: async () => [] } as unknown as ModelCatalog,
       registry: createDefaultRegistry(),
       permissions: new PermissionEngine(),
@@ -254,7 +258,7 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     const s = repos.sessions.create(p.id, 's', 'ollama', 'gemma')
     const log = path.join(base, 'fake.json')
     process.env.FAKE_CLAUDE_LOG = log
-    const readLog = () => JSON.parse(readFileSync(log, 'utf8')) as { args: string[]; cwd: string; keyHash: string | null; hasOauthEnv: boolean; hasAuthToken: boolean; tools: string[]; results?: Array<{ text: string; isError: boolean }>; mcpConfig: { mcpServers: Record<string, { url: string }> } }
+    const readLog = () => JSON.parse(readFileSync(log, 'utf8')) as { stdin: string | null; args: string[]; cwd: string; keyHash: string | null; hasOauthEnv: boolean; hasAuthToken: boolean; tools: string[]; results?: Array<{ text: string; isError: boolean }>; mcpConfig: { mcpServers: Record<string, { url: string }> } }
     return { repos, agent, sessionId: s.id, root, log, readLog, chat }
   }
 
@@ -378,6 +382,32 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     rmSync(e.log, { force: true })
     await e.agent.send(s2.id, 'README dosyasını oku').done
     expect(existsSync(e.log)).toBe(false)
+  }, 30_000)
+
+  it("1.0.4: resim eki Claude Code'a stdin üzerinden image bloğu olarak gider (istem argümanda değil); uzun istem de stdin'den", async () => {
+    const store = new ChatAttachmentStore(path.join(base, 'ekler'))
+    const e = setup({ mode: 'auto', store })
+    const pid = e.repos.sessions.get(e.sessionId).projectId!
+    const s = e.repos.sessions.create(pid, 'claude-resim', 'claude-agent', 'opus')
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32, 3)])
+    const img = await store.add('kart.png', png)
+    await e.agent.send(s.id, 'Resmi incele', { attachments: [img.id] }).done
+    const log = e.readLog()
+    expect(log.args).toEqual(expect.arrayContaining(['-p', '--input-format', 'stream-json']))
+    expect(log.args.some((a) => a.includes('Resmi incele'))).toBe(false)
+    const msg = JSON.parse(log.stdin!.trim()) as { type: string; message: { role: string; content: Array<{ type: string; text?: string; source?: { type: string; media_type: string; data: string } }> } }
+    expect(msg.type).toBe('user')
+    expect(msg.message.content[0]!.text).toMatch(/Resmi incele/)
+    expect(msg.message.content[1]).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: png.toString('base64') } })
+    // Görsel okunamadı uyarısı artık eklenmez
+    expect(e.repos.messages.list(s.id).find((m) => m.role === 'user')!.content).not.toMatch(/iletilemiyor/)
+    // Resimsiz kısa istem argüman olarak kalır (davranış değişmedi)
+    expect(buildClaudeArgs({ prompt: 'kısa', mcpConfigPath: 'x', auth: 'api_key' })).toContain('kısa')
+    // Uzun istem (ör. ekli belge) Windows komut satırı sınırına takılmadan stdin'den gider, kesilmez
+    const long = 'x'.repeat(40_000)
+    expect(claudeUsesStdin({ prompt: long })).toBe(true)
+    expect(buildClaudeArgs({ prompt: long, mcpConfigPath: 'x', auth: 'api_key' }).some((a) => a.length > 30_000)).toBe(false)
+    expect(JSON.parse(claudeStdinMessage({ prompt: long })).message.content[0].text.length).toBe(40_000)
   }, 30_000)
 
   it('bulut veri paylaşımı onayı yoksa çalıştırılmaz', async () => {

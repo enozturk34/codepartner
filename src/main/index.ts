@@ -12,6 +12,7 @@ import { ModelCatalog } from './providers/catalog'
 import { ProviderRegistry } from './providers/registry'
 import { DescriptionTranslator } from './providers/description-translator'
 import { ChatAttachmentStore } from './attachments/chat-attachments'
+import { optimizeChatImage } from './attachments/optimize-image'
 import { SpeechToText } from './voice/speech-to-text'
 import { createDefaultRegistry } from './tools/registry'
 import { PermissionEngine } from './permissions/permission-engine'
@@ -134,8 +135,15 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     }))
     const attachments = new AttachmentStore(path.join(app.getPath('userData'), 'attachments'))
     // 1.0.2: sohbete eklenen dosyalar ve sesli mesaj (yerel Whisper; indirme yapılmaz)
-    const chatAttachments = new ChatAttachmentStore(path.join(app.getPath('userData'), 'chat-attachments'))
     const speech = new SpeechToText()
+    const chatAttachments = new ChatAttachmentStore(path.join(app.getPath('userData'), 'chat-attachments'), {
+      optimizeImage: optimizeChatImage,
+      // Ses ekleri (mp3/wav/m4a/ogg…) yerel Whisper ile yazıya çevrilir; dil otomatik algılanır
+      transcribe: async (bytes, mime) => {
+        const r = await speech.transcribe(bytes, mime, 'auto')
+        return { text: r.text, seconds: r.seconds }
+      }
+    })
     // MCP sunucularının araçları kayıt defterine dinamik olarak eklenir
     mcp = new McpManager(repos.mcpServers, secrets, attachments, repos.kv)
     const mcpRef = mcp

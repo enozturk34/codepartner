@@ -18,6 +18,9 @@ import { PermissionEngine } from '../../src/main/permissions/permission-engine'
 import { PtyManager } from '../../src/main/terminal/pty-manager'
 import { BackupStore } from '../../src/main/changes/revert'
 import { claudeCliStatus, readSignature, subscriptionCompliance } from '../../src/main/providers/claude-agent'
+import { ChatAttachmentStore } from '../../src/main/attachments/chat-attachments'
+import { findFfmpeg, runFfmpeg } from '../../src/main/video/ffmpeg'
+import { readFileSync, copyFileSync } from 'node:fs'
 import type { ModelCatalog } from '../../src/main/providers/catalog'
 
 const cipher: Cipher = { isEncryptionAvailable: () => true, encryptString: (s) => Buffer.from(s).reverse(), decryptString: (b) => Buffer.from(b).reverse().toString() }
@@ -46,9 +49,11 @@ describe.skipIf(!comp.allowed)('gerçek Claude Code oturum modeli (abonelik, Man
       permissions: { defaultMode: 'ask' },
       claudeAgent: { dataAck: false, maxTurns: 3, authMode: 'subscription', subscriptionAttest: { commercialTerms: true, ownAccount: true, at: Date.now() } }
     })
+    const store = new ChatAttachmentStore(path.join(base, 'ekler'))
     const agent = new AgentRuntime({
       repos,
       settings,
+      chatAttachments: store,
       catalog: { find: async () => null, status: async () => [], openRouterCatalog: async () => [] } as unknown as ModelCatalog,
       registry: createDefaultRegistry(),
       permissions: new PermissionEngine(),
@@ -78,5 +83,21 @@ describe.skipIf(!comp.allowed)('gerçek Claude Code oturum modeli (abonelik, Man
     const usage = repos.usage.list({}, 100)
     results.usage = usage.map((u) => ({ backend: u.backend, costUsd: u.costUsd, costSource: u.costSource, input: u.inputTokens, output: u.outputTokens }))
     expect(usage.some((u) => u.backend === 'claude-subscription' && u.costUsd === 0)).toBe(true)
+
+    // 3) 1.0.4: resim ekli mesaj — Claude Code'a stdin üzerinden image bloğu olarak gider ve gerçekten okunur
+    const f = await findFfmpeg()
+    expect(f, 'FFmpeg yok').toBeTruthy()
+    const png = path.join(base, 'kart.png')
+    // Yazı tipi geçici klasöre kopyalanır (drawtext yolunda sürücü harfindeki ':' kaçış sorunu olmasın)
+    copyFileSync('C:/Windows/Fonts/arialbd.ttf', path.join(base, 'font.ttf'))
+    await runFfmpeg(f!.ffmpeg, ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=640x360', '-vf', 'drawtext=fontfile=font.ttf:text=CP 42:fontsize=150:fontcolor=white:x=(w-tw)/2:y=(h-th)/2', '-frames:v', '1', 'kart.png'], { cwd: base })
+    const img = await store.add('kart.png', readFileSync(png))
+    await agent.send(s.id, 'Ekteki resimde hangi sayı yazıyor ve arka plan ne renk? Tek satırda, Türkçe yaz. Araç kullanma.', { attachments: [img.id] }).done
+    const seen = last()
+    results.image = { content: seen?.content, error: seen?.meta?.error ?? null }
+    console.log(JSON.stringify(results.image))
+    expect(seen?.meta?.error ?? null).toBeNull()
+    expect(seen?.content ?? '').toMatch(/42/)
+    expect(seen?.content ?? '').toMatch(/kırmızı/i)
   })
 })

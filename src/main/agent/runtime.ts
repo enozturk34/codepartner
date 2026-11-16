@@ -7,7 +7,7 @@ import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { listSkills, readSkillFile, type SkillInfo } from './extensions'
 import { CLAUDE_CODE_PROVIDER, FINAL_AGENT_STATUSES } from '@shared/types'
-import type { ChatAttachment } from '@shared/types'
+import type { ChatAttachment, ProviderStatus } from '@shared/types'
 import { composeUserContent, type ChatAttachmentStore } from '../attachments/chat-attachments'
 import type {
   AgentEventType,
@@ -48,7 +48,7 @@ import { streamChat } from '../providers/openai-compatible'
 import { estimateCost } from '../providers/openrouter'
 import type { ProviderRegistry, ResolvedProvider } from '../providers/registry'
 import type { ChatMessageIn, ProviderChatEvent } from '../providers/openai-compatible'
-import { buildHistory, compactionCandidates } from './history'
+import { buildHistory, compactionCandidates, IMAGE_DESCRIBE_PROMPT, imageDescriptionsBlock } from './history'
 import { findRelevantFiles } from './retrieval'
 import { FileLockManager, type LockOwner } from './locks'
 import { NESTING_ROLES, PARALLEL_SAFE, ROLE_LABEL, ROLE_TOOLS, subagentPrompt } from './subagents'
@@ -77,6 +77,9 @@ import { BudgetService } from '../usage/budget'
 import {
   bridgeMcpConfig,
   buildClaudeArgs,
+  claudeStdinMessage,
+  claudeUsesStdin,
+  type ClaudeImage,
   buildClaudeEnv,
   CLAUDE_INSTALL_URL,
   startClaudeProcess,
@@ -674,11 +677,7 @@ export class AgentRuntime {
     // 1.0.2: ekler — belge metinleri içeriğe gömülür (her yol görür), resimler meta'da kalır (görsel modele ayrıca gönderilir)
     const atts = (opts.attachments ?? []).map((id) => this.d.chatAttachments?.meta(id) ?? null).filter((a): a is ChatAttachment => !!a)
     if ((opts.attachments?.length ?? 0) !== atts.length) throw new AgentError('Ek bulunamadı; dosyayı yeniden ekleyin.', 'ATTACHMENT_MISSING')
-    const notes: string[] = []
-    if (session.providerId === CLAUDE_CODE_PROVIDER && atts.some((a) => a.kind === 'image')) {
-      notes.push('(Not: Görseller Claude Code yolunda modele iletilemiyor; yalnızca adları bildirildi. Görseli incelemek için görsel okuyabilen başka bir model seçin.)')
-    }
-    const content = atts.length ? composeUserContent(typed, atts, (id) => this.d.chatAttachments?.text(id) ?? null, notes) : typed
+    const content = atts.length ? composeUserContent(typed, atts, (id) => this.d.chatAttachments?.text(id) ?? null) : typed
     const attMeta = atts.length ? { userAttachments: atts, displayText: typed.trim() } : {}
     const running = this.runFor(sessionId)
     if (running) {
@@ -1140,7 +1139,13 @@ export class AgentRuntime {
       await this.applyMode(run, h, lastUser?.content ?? '')
       // Merkezi AI Orchestrator (Aşama 10.4): açıksa görev önce analiz edilir; basit iş yine aynı döngüyle yapılır
       if (settings.get().orchestrator.enabled && settings.get().agent.toolsEnabled) {
-        const r = await this.orchestrate(run, h, lastUser?.content ?? '', owner)
+        // Orchestrator görevi alt ajanlara metin olarak dağıtır: ekli resimler yerel görsel modelle açıklanıp göreve eklenir
+        let orchTask = lastUser?.content ?? ''
+        if (lastUser?.meta?.userAttachments?.some((a) => a.kind === 'image')) {
+          await this.describeUserImages(run, h, [lastUser], null)
+          orchTask = `${orchTask}${imageDescriptionsBlock(lastUser, (id) => this.d.chatAttachments?.description(id) ?? null)}`
+        }
+        const r = await this.orchestrate(run, h, orchTask, owner)
         status = r.status
         failure = r.error
         this.d.emit({ type: 'done', sessionId, requestId, message: r.final })
@@ -1153,7 +1158,7 @@ export class AgentRuntime {
       if (claudeModel !== null) {
         if (settings.get().router.preferLocal) throw new AgentError('Gizlilik tercihi "yalnızca yerel modeller" açıkken Claude Code kullanılamaz.', 'PRIVACY')
         if (!settings.get().claudeAgent.dataAck) throw new AgentError(`Claude'a veri gönderme onayı verilmemiş. Ayarlar → Claude Agent → "Claude'a veri gönderme onayı" anahtarını açın ya da model seçiciden Claude modelini yeniden seçip onaylayın.`, 'CLOUD_ACK_REQUIRED')
-        const { final } = await this.claudeLoop(run, h, { role: null, task: lastUser?.content ?? '', instruction: this.recentContext(sessionId) }, sessionId, {
+        const { final } = await this.claudeLoop(run, h, { role: null, task: lastUser?.content ?? '', instruction: this.recentContext(sessionId), images: this.userImages(lastUser) }, sessionId, {
           lockOwner: owner,
           parentToolCallId: null,
           maxSteps: settings.get().claudeAgent.maxTurns,
@@ -1236,6 +1241,8 @@ export class AgentRuntime {
     const specs = registry.toOpenAI((t) => this.toolAvailable(t, scope.role, h.depth) && this.modeAllowsTool(run, t))
     const vision = model?.capabilities.vision === 'yes'
     if (main) run.cloud = provider.locality === 'cloud'
+    // 1.0.4: resim okuyamayan modelde ekli resimler yerel görsel modelle (ör. gemma4:12b) açıklanır ve metin olarak eklenir
+    if (main && !vision) await this.describeUserImages(run, h, repos.messages.list(sid), { providerId, modelId })
 
     let protocol: 'native' | 'text' | 'none' = !agent.toolsEnabled
       ? 'none'
@@ -1272,8 +1279,9 @@ export class AgentRuntime {
     const imageOpts = {
       vision,
       loadImage: (id: string) => this.d.computer?.attachments.read(id)?.toString('base64') ?? null,
-      // 1.0.2: kullanıcının eklediği resimler (görsel modelde image_url; değilse metin notu)
-      loadUserImage: (id: string) => this.d.chatAttachments?.image(id) ?? null
+      // 1.0.2: kullanıcının eklediği resimler (görsel modelde image_url; değilse yerel açıklama ya da not)
+      loadUserImage: (id: string) => this.d.chatAttachments?.image(id) ?? null,
+      loadUserImageDescription: (id: string) => this.d.chatAttachments?.description(id) ?? null
     }
 
     const toolCtx = this.toolContextFor(run, scope, project, root, files, { computerOn, vision })
@@ -1893,10 +1901,78 @@ export class AgentRuntime {
     return { claude, st: st as ClaudeCliStatus & { path: string }, auth, key }
   }
 
+  /** Yerel (Ollama / LM Studio) görsel okuyabilen model: tercihen Gemma; yoksa null */
+  private async localVisionModel(): Promise<ModelRef | null> {
+    const statuses = await this.d.catalog.status().catch(() => [] as ProviderStatus[])
+    const cands = statuses
+      .filter((x) => (x.providerId === 'ollama' || x.providerId === 'lmstudio') && x.enabled && x.connected)
+      .flatMap((x) => x.models.filter((m) => m.capabilities.vision === 'yes').map((m) => ({ providerId: x.providerId, modelId: m.id })))
+    return cands.find((c) => /gemma/i.test(c.modelId)) ?? cands[0] ?? null
+  }
+
+  /**
+   * Görsel okuyamayan model ya da metin tabanlı dağıtım (Orchestrator) için: son kullanıcı mesajlarındaki resimler yerel
+   * görsel modelle bir kez açıklanır ve ek deposunda önbelleğe alınır. Yerel model yoksa ya da hata olursa sessizce atlanır
+   * (geçmişte "okunamadı" notu kalır). Çağrı modelStream'den geçer (Free Mode ve kaynak yöneticisi geçerli).
+   */
+  private async describeUserImages(run: Run, h: AgentHandle, messages: Message[], current: ModelRef | null): Promise<void> {
+    const store = this.d.chatAttachments
+    if (!store) return
+    const pending = messages
+      .filter((m) => m.role === 'user')
+      .slice(-3)
+      .flatMap((m) => (m.meta?.userAttachments ?? []).filter((a) => a.kind === 'image' && !store.description(a.id)))
+    if (!pending.length) return
+    const ref = await this.localVisionModel()
+    if (!ref || (current && ref.providerId === current.providerId && ref.modelId === current.modelId)) return
+    const provider = this.d.providers.resolve(ref.providerId)
+    const { Authorization: _a, ...headers } = provider.authHeaders()
+    this.setStatus(h, 'running', { currentAction: `Görsel yerel modelle açıklanıyor (${ref.modelId})` })
+    for (const a of pending) {
+      const img = store.image(a.id)
+      if (!img || h.signal.aborted) continue
+      try {
+        let text = ''
+        for await (const ev of this.modelStream(run, h, ref, {
+          baseUrl: provider.chatBaseUrl,
+          model: ref.modelId,
+          messages: [
+            { role: 'system', content: IMAGE_DESCRIBE_PROMPT },
+            { role: 'user', content: [{ type: 'text', text: `Görsel: ${a.name}` }, { type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.b64}` } }] }
+          ],
+          signal: h.signal,
+          temperature: 0,
+          apiKey: provider.apiKey(),
+          headers,
+          stream: provider.streaming(ref.modelId),
+          extraBody: provider.extraBody
+        }, 'interactive')) {
+          if (ev.type === 'text') text += ev.delta
+        }
+        if (text.trim()) store.setDescription(a.id, text.trim(), ref.modelId)
+      } catch (err) {
+        log.warn(`görsel açıklanamadı (${a.name}): ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    this.setStatus(h, 'running', { currentAction: null })
+  }
+
+  /** Kullanıcı mesajına eklenmiş resimler (Claude Code'a stream-json image bloğu olarak); API sınırını aşan (>5 MB) resim atlanır */
+  private userImages(m: Message | undefined): ClaudeImage[] {
+    const out: ClaudeImage[] = []
+    for (const a of m?.meta?.userAttachments ?? []) {
+      if (a.kind !== 'image') continue
+      const img = this.d.chatAttachments?.image(a.id)
+      if (img && img.b64.length <= 6_900_000) out.push(img)
+      else if (img) log.warn(`resim Claude'a gönderilmedi (5 MB sınırı): ${a.name}`)
+    }
+    return out
+  }
+
   private async claudeLoop(
     run: Run,
     h: AgentHandle,
-    a: { role: SubagentRole | null; task: string; instruction: string | null },
+    a: { role: SubagentRole | null; task: string; instruction: string | null; images?: ClaudeImage[] },
     childSessionId: string,
     t: { lockOwner: LockOwner; parentToolCallId: string | null; maxSteps: number; model?: string }
   ): Promise<{ final: Message | null; steps: number }> {
@@ -1958,12 +2034,14 @@ export class AgentRuntime {
       maxTurns: cfg.maxTurns,
       appendSystemPrompt: `CodePartner adlı uygulamanın ${label.toLocaleLowerCase('tr-TR')} olarak çalışıyorsun. Dosya, terminal ve Git işlemleri için YALNIZCA codepartner MCP araçlarını kullan (yollar proje köküne göre göreli). Yalnızca verilen görevi yap; bitince ana ajana yönelik kısa bir Türkçe rapor yaz (Özet, Bulgular/Yapılanlar, Kalan sorunlar).`,
       maxBudgetUsd: auth === 'api_key' && remaining.length ? Math.min(...remaining) : null,
-      version: st.version
+      version: st.version,
+      images: a.images
     })
     const env = buildClaudeEnv(process.env, auth === 'api_key' ? key : null, claude.env?.() ?? {})
     const requestedAt = Date.now()
     this.setStatus(h, 'planning', { currentAction: 'Claude Agent çalışıyor' }, 'PlanningStarted', { step: 1, model: cfg.model || 'CLI varsayılanı', backend: 'claude-agent', auth })
-    const proc = startClaudeProcess({ command: claude.command?.command ?? st.path, prefixArgs: claude.command?.prefixArgs, args, cwd: root, env, signal: h.signal })
+    const stdin = claudeUsesStdin({ prompt, images: a.images }) ? claudeStdinMessage({ prompt, images: a.images }) : undefined
+    const proc = startClaudeProcess({ command: claude.command?.command ?? st.path, prefixArgs: claude.command?.prefixArgs, args, cwd: root, env, signal: h.signal, stdin })
     let text = ''
     let sawPartial = false
     let result: Extract<ClaudeEvent, { type: 'result' }> | null = null
@@ -2367,7 +2445,8 @@ export class AgentRuntime {
     const args = buildClaudeArgs({ prompt: user, mcpConfigPath, auth, model: cfg.model || null, maxTurns: 1, appendSystemPrompt: system, maxBudgetUsd: null, version: st.version })
     const env = buildClaudeEnv(process.env, auth === 'api_key' ? key : null, claude.env?.() ?? {})
     const requestedAt = Date.now()
-    const proc = startClaudeProcess({ command: claude.command?.command ?? st.path, prefixArgs: claude.command?.prefixArgs, args, cwd: root, env, signal: h.signal })
+    const stdin = claudeUsesStdin({ prompt: user }) ? claudeStdinMessage({ prompt: user }) : undefined
+    const proc = startClaudeProcess({ command: claude.command?.command ?? st.path, prefixArgs: claude.command?.prefixArgs, args, cwd: root, env, signal: h.signal, stdin })
     let text = ''
     let sawPartial = false
     let result: Extract<ClaudeEvent, { type: 'result' }> | null = null
@@ -2528,7 +2607,8 @@ export class AgentRuntime {
       complete: (system, user) => this.centralComplete(run, h, central, system, user),
       runDirect: async () => {
         if (central.kind === 'claude') {
-          const { final } = await this.claudeLoop(run, h, { role: null, task, instruction: this.recentContext(run.sessionId) }, run.sessionId, {
+          const lastUserMsg = [...this.d.repos.messages.list(run.sessionId)].reverse().find((m) => m.role === 'user')
+          const { final } = await this.claudeLoop(run, h, { role: null, task, instruction: this.recentContext(run.sessionId), images: this.userImages(lastUserMsg) }, run.sessionId, {
             lockOwner: owner,
             parentToolCallId: null,
             maxSteps: settings.get().claudeAgent.maxTurns

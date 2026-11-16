@@ -14,7 +14,8 @@ export const ATTACHMENT_LIMITS = {
   textBytes: 2 * 1024 * 1024,
   /** Belge başına mesaja eklenen en fazla metin (fazlası kesilir ve işaretlenir) */
   textChars: 120_000,
-  pdfPages: 300
+  pdfPages: 300,
+  audioBytes: 100 * 1024 * 1024
 } as const
 
 const TEXT_EXT = new Set([
@@ -27,7 +28,7 @@ export class AttachmentError extends Error {
   readonly code = 'ATTACHMENT_REJECTED'
 }
 
-type Sniffed = { kind: 'image'; mime: string } | { kind: 'pdf' } | { kind: 'docx' } | { kind: 'text' } | { kind: 'unknown' }
+type Sniffed = { kind: 'image'; mime: string } | { kind: 'audio'; mime: string } | { kind: 'pdf' } | { kind: 'docx' } | { kind: 'text' } | { kind: 'unknown' }
 
 /** Uzantı + dosya imzası: uzantısı .png olan bir PDF ya da çalıştırılabilir dosya kabul edilmez */
 export function sniff(name: string, b: Buffer): Sniffed {
@@ -38,6 +39,13 @@ export function sniff(name: string, b: Buffer): Sniffed {
   if (b.length >= 12 && head(4) === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP') return { kind: 'image', mime: 'image/webp' }
   if (b.length >= 6 && (head(6) === 'GIF87a' || head(6) === 'GIF89a')) return { kind: 'image', mime: 'image/gif' }
   if (head(5) === '%PDF-') return { kind: 'pdf' }
+  // Ses: WAV, MP3 (ID3 ya da MPEG çerçeve başı), OGG/Opus, M4A/MP4 ses, WebM, FLAC
+  if (b.length >= 12 && head(4) === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WAVE') return { kind: 'audio', mime: 'audio/wav' }
+  if (head(3) === 'ID3' || (b.length >= 2 && b[0] === 0xff && (b[1]! & 0xe0) === 0xe0 && ['mp3', 'mpga'].includes(ext))) return { kind: 'audio', mime: 'audio/mpeg' }
+  if (head(4) === 'OggS') return { kind: 'audio', mime: 'audio/ogg' }
+  if (head(4) === 'fLaC') return { kind: 'audio', mime: 'audio/flac' }
+  if (b.length >= 12 && b.subarray(4, 8).toString('latin1') === 'ftyp' && ['m4a', 'mp4', 'aac'].includes(ext)) return { kind: 'audio', mime: 'audio/mp4' }
+  if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3 && ['webm', 'weba'].includes(ext)) return { kind: 'audio', mime: 'audio/webm' }
   if (b.length >= 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04 && ext === 'docx') return { kind: 'docx' }
   if (TEXT_EXT.has(ext) || /^(readme|license|makefile|dockerfile)$/i.test(name)) {
     // Metin: NUL bayt yok ve geçerli UTF-8 (BOM kabul edilir)
@@ -93,8 +101,16 @@ export async function extractDocxText(b: Buffer): Promise<string> {
 
 const sizeText = (n: number): string => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
 
+/** Resmi gönderime uygun hale getirir (ör. Electron nativeImage ile küçültme); değişiklik gerekmiyorsa null */
+export type ImageOptimizer = (bytes: Buffer, mime: string) => { bytes: Buffer; mime: string } | null
+/** Ses dosyasını yazıya çevirir (yerel Whisper); kullanılamıyorsa hata fırlatır */
+export type AudioTranscriber = (bytes: Buffer, mime: string) => Promise<{ text: string; seconds: number }>
+
 export class ChatAttachmentStore {
-  constructor(private readonly dir: string) {}
+  constructor(
+    private readonly dir: string,
+    private readonly o: { optimizeImage?: ImageOptimizer; transcribe?: AudioTranscriber } = {}
+  ) {}
 
   private file(id: string, ext: string): string | null {
     return ID_RE.test(id) ? path.join(this.dir, `${id}.${ext}`) : null
@@ -109,9 +125,30 @@ export class ChatAttachmentStore {
     mkdirSync(this.dir, { recursive: true })
     let meta: ChatAttachment
     if (s.kind === 'image') {
-      if (bytes.length > ATTACHMENT_LIMITS.imageBytes) throw new AttachmentError(`${name}: resim çok büyük (${sizeText(bytes.length)}; en fazla ${sizeText(ATTACHMENT_LIMITS.imageBytes)})`)
-      writeFileSync(path.join(this.dir, `${id}.bin`), bytes)
-      meta = { id, kind: 'image', name, mime: s.mime, size: bytes.length }
+      // Büyük fotoğraflar küçültülür: daha az token/ücret, sağlayıcı boyut sınırlarına takılmaz (okunabilirlik korunur).
+      // Boyut sınırı küçültmeden SONRA uygulanır: büyük bir fotoğraf reddedilmek yerine küçültülüp kabul edilir.
+      let out = { bytes, mime: s.mime }
+      try {
+        out = this.o.optimizeImage?.(bytes, s.mime) ?? out
+      } catch {
+        // küçültülemezse özgün resim kullanılır
+      }
+      if (out.bytes.length > ATTACHMENT_LIMITS.imageBytes) throw new AttachmentError(`${name}: resim çok büyük (${sizeText(out.bytes.length)}; en fazla ${sizeText(ATTACHMENT_LIMITS.imageBytes)})`)
+      writeFileSync(path.join(this.dir, `${id}.bin`), out.bytes)
+      meta = { id, kind: 'image', name, mime: out.mime, size: out.bytes.length, ...(out.bytes !== bytes ? { originalSize: bytes.length } : {}) }
+    } else if (s.kind === 'audio') {
+      if (bytes.length > ATTACHMENT_LIMITS.audioBytes) throw new AttachmentError(`${name}: ses dosyası çok büyük (${sizeText(bytes.length)}; en fazla ${sizeText(ATTACHMENT_LIMITS.audioBytes)})`)
+      if (!this.o.transcribe) throw new AttachmentError(`${name}: ses dosyaları için sesli mesaj (yerel Whisper) gerekli; bu bilgisayarda kullanılamıyor.`)
+      let r: { text: string; seconds: number }
+      try {
+        r = await this.o.transcribe(bytes, s.mime)
+      } catch (err) {
+        throw new AttachmentError(`${name}: ses yazıya çevrilemedi (${err instanceof Error ? err.message.slice(0, 200) : String(err)})`)
+      }
+      if (!r.text.trim()) throw new AttachmentError(`${name}: seste konuşma algılanamadı`)
+      const text = `(Ses kaydının yerel Whisper ile çıkarılmış dökümü, ${Math.round(r.seconds)} sn)\n${r.text.trim()}`
+      writeFileSync(path.join(this.dir, `${id}.txt`), text.slice(0, ATTACHMENT_LIMITS.textChars), 'utf8')
+      meta = { id, kind: 'document', name, mime: s.mime, size: bytes.length, format: 'Ses', chars: Math.min(text.length, ATTACHMENT_LIMITS.textChars), seconds: Math.round(r.seconds) }
     } else if (s.kind === 'pdf' || s.kind === 'docx' || s.kind === 'text') {
       const limit = s.kind === 'pdf' ? ATTACHMENT_LIMITS.pdfBytes : s.kind === 'docx' ? ATTACHMENT_LIMITS.docxBytes : ATTACHMENT_LIMITS.textBytes
       if (bytes.length > limit) throw new AttachmentError(`${name}: dosya çok büyük (${sizeText(bytes.length)}; en fazla ${sizeText(limit)})`)
@@ -165,6 +202,22 @@ export class ChatAttachmentStore {
   text(id: string): string | null {
     const p = this.file(id, 'txt')
     return p && existsSync(p) ? readFileSync(p, 'utf8') : null
+  }
+
+  /** Görsel okuyamayan modeller için yerel görsel modelin ürettiği açıklama (önbellek) */
+  description(id: string): { text: string; model: string } | null {
+    const p = this.file(id, 'desc.json')
+    if (!p || !existsSync(p)) return null
+    try {
+      return JSON.parse(readFileSync(p, 'utf8')) as { text: string; model: string }
+    } catch {
+      return null
+    }
+  }
+
+  setDescription(id: string, text: string, model: string): void {
+    const p = this.file(id, 'desc.json')
+    if (p) writeFileSync(p, JSON.stringify({ text, model }), 'utf8')
   }
 
   dataUrl(id: string): string | null {

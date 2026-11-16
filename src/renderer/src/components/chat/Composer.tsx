@@ -43,12 +43,12 @@ export function Composer(props: {
   const statuses = useModels((s) => s.statuses)
   const orCatalog = useModels((s) => s.orCatalog)
   const modelInfo = findModel(statuses, props.model, orCatalog)
+  // Claude Code görselleri okur (stream-json). Görsel okuyamayan modelde resim yerel görsel modelle açıklanıp metin olarak eklenir.
   const isClaudeCode = props.model?.providerId === CLAUDE_CODE_PROVIDER
-  const imageWarn = isClaudeCode
-    ? 'Claude Code yolunda görseller modele iletilemez'
-    : modelInfo && modelInfo.capabilities.vision !== 'yes'
-      ? 'Seçili model görsel okuyamıyor'
-      : null
+  const localVision = statuses.some((s) => (s.providerId === 'ollama' || s.providerId === 'lmstudio') && s.connected && s.models.some((m) => m.capabilities.vision === 'yes'))
+  const noVision = !isClaudeCode && !!modelInfo && modelInfo.capabilities.vision !== 'yes'
+  const imageWarn = noVision && !localVision ? 'Seçili model görsel okuyamıyor; yerel görsel model de yok' : null
+  const imageInfo = noVision && localVision ? 'Yerel görsel modelle açıklanıp metin olarak gönderilecek' : null
 
   const room = (): number => MAX_ATTACHMENTS - atts.length - adding
   const addFiles = async (files: File[]): Promise<void> => {
@@ -150,7 +150,13 @@ export function Composer(props: {
         {(atts.length > 0 || adding > 0) && (
           <div data-testid="composer-attachments" className="flex flex-wrap gap-2 px-3 pt-3">
             {atts.map((a) => (
-              <AttachmentChip key={a.id} a={a} warn={a.kind === 'image' ? imageWarn : null} onRemove={() => setAtts((x) => x.filter((y) => y.id !== a.id))} />
+              <AttachmentChip
+                key={a.id}
+                a={a}
+                warn={a.kind === 'image' ? imageWarn : null}
+                info={a.kind === 'image' ? imageInfo : null}
+                onRemove={() => setAtts((x) => x.filter((y) => y.id !== a.id))}
+              />
             ))}
             {adding > 0 && <AttachmentChip a={{ id: 'yukleniyor', kind: 'document', name: 'Dosya okunuyor…', mime: '', size: 0 }} pending />}
           </div>
@@ -227,7 +233,7 @@ export function Composer(props: {
               data-testid="attach-button"
               onClick={() => void pickFiles()}
               disabled={room() <= 0}
-              title="Dosya ekle: resim, PDF, Word (.docx), metin/kod — sürükleyip bırakabilir veya Ctrl+V ile yapıştırabilirsiniz"
+              title="Dosya ekle: resim, PDF, Word (.docx), ses (mp3, wav, m4a…), metin/kod — sürükleyip bırakabilir veya Ctrl+V ile yapıştırabilirsiniz"
               aria-label="Dosya ekle"
               className="flex h-8 shrink-0 items-center rounded-md px-2 text-muted hover:bg-hover hover:text-fg disabled:opacity-45"
             >

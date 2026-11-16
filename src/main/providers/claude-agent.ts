@@ -120,6 +120,30 @@ export interface ClaudeRunOptions {
   maxBudgetUsd?: number | null
   /** CLI sürümü (sürüme bağlı bayraklar için) */
   version?: string | null
+  /** 1.0.4: kullanıcının eklediği resimler (stream-json girdisiyle image bloğu olarak gönderilir) */
+  images?: ClaudeImage[]
+}
+
+export interface ClaudeImage {
+  mime: string
+  b64: string
+}
+
+/**
+ * Komut satırı argümanı olarak verilebilecek en uzun istem. Windows'ta komut satırı ≈32 bin karakterle sınırlı olduğundan
+ * daha uzun istemler (ör. ekli belge) ve resimli istemler CLI'a standart girdiden stream-json mesajı olarak verilir.
+ */
+export const CLAUDE_PROMPT_ARG_MAX = 28_000
+
+export function claudeUsesStdin(o: Pick<ClaudeRunOptions, 'prompt' | 'images'>): boolean {
+  return (o.images?.length ?? 0) > 0 || o.prompt.length > CLAUDE_PROMPT_ARG_MAX
+}
+
+/** `--input-format stream-json` için tek kullanıcı mesajı satırı (Claude Code SDK biçimi: metin + base64 resim blokları) */
+export function claudeStdinMessage(o: Pick<ClaudeRunOptions, 'prompt' | 'images'>): string {
+  const content: Array<Record<string, unknown>> = [{ type: 'text', text: o.prompt }]
+  for (const i of o.images ?? []) content.push({ type: 'image', source: { type: 'base64', media_type: i.mime, data: i.b64 } })
+  return JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n'
 }
 
 /** Köprü sunucusunun MCP araç öneki (izin kuralı `mcp__<sunucu>__*`) */
@@ -138,7 +162,8 @@ export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
   const args = [
     ...(o.auth === 'api_key' ? ['--bare'] : []),
     '-p',
-    o.prompt.slice(0, 30_000),
+    // Resimli/uzun istem standart girdiden (claudeStdinMessage); kısa metin argüman olarak
+    ...(claudeUsesStdin(o) ? ['--input-format', 'stream-json'] : [o.prompt]),
     '--output-format',
     'stream-json',
     '--verbose',
@@ -395,8 +420,12 @@ export interface ClaudeProcessHandle {
 }
 
 /** CLI'ı başlatır. `command`/`prefixArgs` testlerde sahte CLI (node betiği) için kullanılır. */
-export function startClaudeProcess(p: { command: string; prefixArgs?: string[]; args: string[]; cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal }): ClaudeProcessHandle {
-  const child: ChildProcess = spawn(p.command, [...(p.prefixArgs ?? []), ...p.args], { cwd: p.cwd, env: p.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+export function startClaudeProcess(p: { command: string; prefixArgs?: string[]; args: string[]; cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; stdin?: string }): ClaudeProcessHandle {
+  const child: ChildProcess = spawn(p.command, [...(p.prefixArgs ?? []), ...p.args], { cwd: p.cwd, env: p.env, windowsHide: true, stdio: [p.stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
+  if (p.stdin && child.stdin) {
+    child.stdin.on('error', () => {}) // süreç erken çıkarsa yazma hatası yutulur (çıkış kodu ve stderr raporlanır)
+    child.stdin.end(p.stdin, 'utf8')
+  }
   let stderr = ''
   child.stderr?.on('data', (d: Buffer) => {
     stderr = (stderr + d.toString('utf8')).slice(-8000)

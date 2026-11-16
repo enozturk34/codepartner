@@ -268,9 +268,13 @@ function AllSessions() {
             </button>
             {!isClosed && (
               <div className="flex flex-col gap-px">
-                {g.list.map((s) => (
-                  <SessionRow key={s.id} item={{ session: s, depth: 0, sourceTitle: null }} active={s.id === app.activeSessionId} onOpen={() => void app.openSessionAnywhere(g.projectId, s.id)} />
-                ))}
+                {/* "Bu klasör" görünümüyle aynı düzen: sabitlenenler üstte, dallar kaynaklarının hemen altında girintili; arşivlenenler gizli */}
+                {(() => {
+                  const gs = groupSessions(g.list)
+                  return [...gs.pinned, ...gs.recent].map((it) => (
+                    <SessionRow key={it.session.id} item={it} active={it.session.id === app.activeSessionId} onOpen={() => void app.openSessionAnywhere(g.projectId, it.session.id)} />
+                  ))
+                })()}
               </div>
             )}
           </div>
@@ -475,22 +479,34 @@ function SessionRow({ item, active, onOpen }: { item: SessionItem; active: boole
   const [title, setTitle] = useState(session.title)
   const [confirm, setConfirm] = useState(false)
 
+  // Enter ya da kutudan çıkınca kaydedilir (yazılan ad kaybolmaz); Esc vazgeçer
+  const commit = (): void => {
+    const t = title.trim()
+    if (t && t !== session.title) void app.renameSession(session.id, t)
+    setEditing(false)
+  }
   if (editing) {
     return (
       <form
         className="px-1 py-0.5"
         onSubmit={(e) => {
           e.preventDefault()
-          if (title.trim()) void app.renameSession(session.id, title.trim())
-          setEditing(false)
+          commit()
         }}
       >
         <Input
           autoFocus
+          data-testid="session-rename-input"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          onBlur={() => setEditing(false)}
-          onKeyDown={(e) => e.key === 'Escape' && setEditing(false)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              setTitle(session.title)
+              setEditing(false)
+            }
+          }}
           maxLength={200}
         />
       </form>

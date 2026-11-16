@@ -161,22 +161,29 @@ describe('çalışma zamanı: ekli mesaj', () => {
   beforeEach(() => (ptys = new PtyManager({ onData: () => {}, onExit: () => {} })))
   afterEach(() => ptys.disposeAll())
 
-  function setup(vision: 'yes' | 'no', providerId = 'ollama') {
+  function setup(vision: 'yes' | 'no', providerId = 'ollama', localVision = false) {
     const root = path.join(dir, 'proj')
     mkdirSync(root, { recursive: true })
     const { db } = openDatabase(':memory:')
     const repos = createRepos(db)
     const settings = new SettingsService(repos.kv)
     settings.update({ permissions: { defaultMode: 'auto' }, agent: { toolsEnabled: false } })
-    const model: ModelInfo = { providerId: 'ollama', id: 'gemma4:12b', displayName: 'gemma4:12b', capabilities: { text: true, tools: 'yes', streaming: 'yes', vision, reasoning: 'no', contextLength: 64_000 } }
+    const sessionModelId = localVision ? 'qwen-coder' : 'gemma4:12b'
+    const model: ModelInfo = { providerId: 'ollama', id: sessionModelId, displayName: sessionModelId, capabilities: { text: true, tools: 'yes', streaming: 'yes', vision, reasoning: 'no', contextLength: 64_000 } }
+    const visionModel: ModelInfo = { providerId: 'ollama', id: 'gemma4:12b', displayName: 'gemma4:12b', capabilities: { text: true, tools: 'yes', streaming: 'yes', vision: 'yes', reasoning: 'no', contextLength: 64_000 } }
     const sent: Array<Parameters<StreamFn>[0]['messages']> = []
+    const byModel: string[] = []
     const stream: StreamFn = async function* (o) {
       sent.push(o.messages)
-      yield { type: 'text', delta: 'İnceledim.' }
+      byModel.push(o.model)
+      // Yerel görsel model betimleme isteği
+      if (localVision && o.model === 'gemma4:12b') yield { type: 'text', delta: 'Kırmızı zemin üzerinde beyaz "CP 42" yazısı.' }
+      else yield { type: 'text', delta: 'İnceledim.' }
       yield { type: 'done', finishReason: 'stop' }
     }
-    const statuses: ProviderStatus[] = [{ providerId: 'ollama', kind: 'ollama', name: 'Ollama', locality: 'local', enabled: true, baseUrl: 'http://localhost:11434', connected: true, models: [model], checkedAt: Date.now() }]
-    const catalog = { find: async () => model, status: async () => statuses, openRouterCatalog: async () => [] } as unknown as ModelCatalog
+    const models = localVision ? [model, visionModel] : [model]
+    const statuses: ProviderStatus[] = [{ providerId: 'ollama', kind: 'ollama', name: 'Ollama', locality: 'local', enabled: true, baseUrl: 'http://localhost:11434', connected: true, models, checkedAt: Date.now() }]
+    const catalog = { find: async (r: { modelId: string }) => models.find((m) => m.id === r.modelId) ?? model, status: async () => statuses, openRouterCatalog: async () => [] } as unknown as ModelCatalog
     const agent = new AgentRuntime({
       repos,
       settings,
@@ -191,8 +198,8 @@ describe('çalışma zamanı: ekli mesaj', () => {
       emit: () => {}
     })
     const p = repos.projects.upsert('proj', root)
-    const s = repos.sessions.create(p.id, 'Yeni sohbet', providerId, providerId === 'ollama' ? 'gemma4:12b' : 'opus')
-    return { agent, repos, sent, sessionId: s.id }
+    const s = repos.sessions.create(p.id, 'Yeni sohbet', providerId, providerId === 'ollama' ? sessionModelId : 'opus')
+    return { agent, repos, sent, byModel, sessionId: s.id }
   }
 
   it('görsel model: resim image_url, belge metni içerikte; sohbette yalnızca yazılan metin ve ek kartları; başlık yazılan metinden', async () => {
@@ -217,8 +224,107 @@ describe('çalışma zamanı: ekli mesaj', () => {
     await e.agent.send(e.sessionId, 'bak', { attachments: [img.id] }).done
     const user = e.sent[0]!.find((m) => m.role === 'user')!
     expect(typeof user.content).toBe('string')
-    expect(user.content).toMatch(/seçili model görselleri okuyamıyor/)
+    expect(user.content).toMatch(/seçili model tarafından okunamıyor ve yerel görsel model bulunamadığı için açıklanamadı/)
     expect(() => e.agent.send(e.sessionId, 'x', { attachments: ['22222222-2222-2222-2222-222222222222'] })).toThrow(/Ek bulunamadı/)
+  })
+})
+
+describe('1.0.4: görsel okuyamayan model, ses eki ve fotoğraf küçültme', () => {
+  let ptys2: PtyManager
+  beforeEach(() => (ptys2 = new PtyManager({ onData: () => {}, onExit: () => {} })))
+  afterEach(() => ptys2.disposeAll())
+
+  it('ses dosyası: imzadan tanınır, Whisper dökümü belge olarak eklenir; çevirici yoksa gerekçeyle reddedilir', async () => {
+    const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVEfmt '), Buffer.alloc(64, 1)])
+    const calls: string[] = []
+    const st = new ChatAttachmentStore(path.join(dir, 'ses'), {
+      transcribe: async (_b, mime) => {
+        calls.push(mime)
+        return { text: 'Toplantı cuma saat onda.', seconds: 12.4 }
+      }
+    })
+    const a = await st.add('toplanti.wav', wav)
+    expect(a).toMatchObject({ kind: 'document', format: 'Ses', mime: 'audio/wav', seconds: 12 })
+    expect(calls).toEqual(['audio/wav'])
+    expect(st.text(a.id)).toMatch(/yerel Whisper[\s\S]*Toplantı cuma saat onda\./)
+    expect(composeUserContent('özetle', [a], (id) => st.text(id))).toMatch(/<ek_belge ad="toplanti\.wav" tür="Ses">/)
+    await expect(new ChatAttachmentStore(path.join(dir, 'ses2')).add('a.wav', wav)).rejects.toThrow(/Whisper\) gerekli/)
+    const mute = new ChatAttachmentStore(path.join(dir, 'ses3'), { transcribe: async () => ({ text: '  ', seconds: 3 }) })
+    await expect(mute.add('sessiz.ogg', Buffer.concat([Buffer.from('OggS'), Buffer.alloc(40)]))).rejects.toThrow(/konuşma algılanamadı/)
+    expect(sniff('ses.mp3', Buffer.concat([Buffer.from('ID3'), Buffer.alloc(20)]))).toEqual({ kind: 'audio', mime: 'audio/mpeg' })
+  })
+
+  it('fotoğraf küçültme: küçültücü uygulanır, özgün boyut kaydedilir; hata olursa özgün resim kalır', async () => {
+    const big = Buffer.concat([PNG, Buffer.alloc(4000, 9)])
+    const st = new ChatAttachmentStore(path.join(dir, 'kucuk'), { optimizeImage: () => ({ bytes: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), mime: 'image/jpeg' }) })
+    const a = await st.add('foto.png', big)
+    expect(a).toMatchObject({ kind: 'image', mime: 'image/jpeg', size: 7, originalSize: big.length })
+    expect(st.image(a.id)!.mime).toBe('image/jpeg')
+    const broken = new ChatAttachmentStore(path.join(dir, 'kucuk2'), {
+      optimizeImage: () => {
+        throw new Error('çözülemedi')
+      }
+    })
+    const b = await broken.add('foto.png', big)
+    expect(b).toMatchObject({ mime: 'image/png', size: big.length })
+    expect(b.originalSize).toBeUndefined()
+  })
+})
+
+describe('1.0.4: çalışma zamanı — görsel okuyamayan model yerel açıklamayla', () => {
+  let ptys: PtyManager
+  beforeEach(() => (ptys = new PtyManager({ onData: () => {}, onExit: () => {} })))
+  afterEach(() => ptys.disposeAll())
+  function setupNV() {
+    const root = path.join(dir, 'proj')
+    mkdirSync(root, { recursive: true })
+    const { db } = openDatabase(':memory:')
+    const repos = createRepos(db)
+    const settings = new SettingsService(repos.kv)
+    settings.update({ permissions: { defaultMode: 'auto' }, agent: { toolsEnabled: false } })
+    const coder: ModelInfo = { providerId: 'ollama', id: 'qwen-coder', displayName: 'qwen-coder', capabilities: { text: true, tools: 'yes', streaming: 'yes', vision: 'no', reasoning: 'no', contextLength: 64_000 } }
+    const gemma: ModelInfo = { providerId: 'ollama', id: 'gemma4:12b', displayName: 'gemma4:12b', capabilities: { text: true, tools: 'yes', streaming: 'yes', vision: 'yes', reasoning: 'no', contextLength: 64_000 } }
+    const reqs: Array<{ model: string; messages: Parameters<StreamFn>[0]['messages'] }> = []
+    const stream: StreamFn = async function* (o) {
+      reqs.push({ model: o.model, messages: o.messages })
+      yield { type: 'text', delta: o.model === 'gemma4:12b' ? 'Kırmızı zemin üzerinde beyaz "CP 42" yazısı.' : 'İnceledim.' }
+      yield { type: 'done', finishReason: 'stop' }
+    }
+    const statuses: ProviderStatus[] = [{ providerId: 'ollama', kind: 'ollama', name: 'Ollama', locality: 'local', enabled: true, baseUrl: 'http://localhost:11434', connected: true, models: [coder, gemma], checkedAt: Date.now() }]
+    const catalog = { find: async (r: { modelId: string }) => [coder, gemma].find((m) => m.id === r.modelId) ?? null, status: async () => statuses, openRouterCatalog: async () => [] } as unknown as ModelCatalog
+    const agent = new AgentRuntime({
+      repos,
+      settings,
+      catalog,
+      chatAttachments: store,
+      registry: createDefaultRegistry(),
+      permissions: new PermissionEngine(),
+      ptys,
+      backups: new BackupStore(path.join(dir, 'b')),
+      providers: new ProviderRegistry(settings, new SecretStore(db, cipher), repos.customProviders),
+      stream,
+      emit: () => {}
+    })
+    const p = repos.projects.upsert('proj', root)
+    const s = repos.sessions.create(p.id, 'Yeni sohbet', 'ollama', 'qwen-coder')
+    return { agent, repos, reqs, sessionId: s.id }
+  }
+
+  it('resim yerel görsel modelle (gemma4:12b) bir kez açıklanır; görsel okuyamayan modele açıklama metin olarak gider; ikinci turda önbellekten', async () => {
+    const e = setupNV()
+    const img = await store.add('kart.png', PNG)
+    await e.agent.send(e.sessionId, 'Bu kartta ne yazıyor?', { attachments: [img.id] }).done
+    expect(e.reqs.map((r) => r.model)).toEqual(['gemma4:12b', 'qwen-coder'])
+    // Betimleme isteği resmi image_url olarak taşır
+    const describeReq = e.reqs[0]!.messages.find((m) => m.role === 'user')!.content as Array<{ type: string; image_url?: { url: string } }>
+    expect(describeReq[1]!.image_url!.url).toMatch(/^data:image\/png;base64,/)
+    // Asıl modele: açıklama metni, image_url yok
+    const user = e.reqs[1]!.messages.find((m) => m.role === 'user')!
+    expect(typeof user.content).toBe('string')
+    expect(user.content).toMatch(/<ek_gorsel ad="kart\.png" kaynak="yerel görsel model \(gemma4:12b\) açıklaması">\nKırmızı zemin üzerinde beyaz "CP 42" yazısı\./)
+    expect(store.description(img.id)).toEqual({ text: 'Kırmızı zemin üzerinde beyaz "CP 42" yazısı.', model: 'gemma4:12b' })
+    await e.agent.send(e.sessionId, 'Rengi neydi?').done
+    expect(e.reqs.slice(2).map((r) => r.model)).toEqual(['qwen-coder'])
   })
 })
 

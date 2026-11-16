@@ -375,6 +375,36 @@ try {
       el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
     })
     await tray.getByTestId('attachment-chip').nth(2).waitFor({ timeout: 15000 })
+    // 1.0.4: büyük fotoğraf (3000×2000 gürültülü PNG, tarayıcıda üretilir) Electron nativeImage ile küçültülür
+    await page.getByTestId('composer').evaluate(async (el) => {
+      const c = document.createElement('canvas')
+      c.width = 3000
+      c.height = 2000
+      const ctx = c.getContext('2d')!
+      const im = ctx.createImageData(3000, 2000)
+      for (let i = 0; i < im.data.length; i += 4) {
+        im.data[i] = (i * 7) % 251
+        im.data[i + 1] = (i * 13) % 241
+        im.data[i + 2] = (i * 31) % 239
+        im.data[i + 3] = 255
+      }
+      ctx.putImageData(im, 0, 0)
+      const blob: Blob = await new Promise((r) => c.toBlob((b) => r(b!), 'image/png'))
+      const dt = new DataTransfer()
+      dt.items.add(new File([blob], 'buyuk-foto.png', { type: 'image/png' }))
+      el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
+    })
+    await tray.getByTestId('attachment-chip').nth(3).waitFor({ timeout: 30000 })
+    const bigChip = tray.getByTestId('attachment-chip').filter({ hasText: 'buyuk-foto.png' })
+    assert.match(await bigChip.innerText(), /küçültüldü/, `büyük fotoğraf küçültülmeli: ${await bigChip.innerText()}`)
+    const bigMeta = await page.evaluate(async () => {
+      // Önizleme verisinden boyut: uzun kenar 2000 pikseli aşmamalı
+      const img = [...document.querySelectorAll('[data-testid="composer-attachments"] img')].find((i) => (i as HTMLImageElement).alt === 'buyuk-foto.png') as HTMLImageElement | undefined
+      if (!img) return null
+      await img.decode().catch(() => {})
+      return { w: img.naturalWidth, h: img.naturalHeight }
+    })
+    assert.ok(bigMeta && Math.max(bigMeta.w, bigMeta.h) <= 2000 && bigMeta.w > 0, `küçültülmüş boyut: ${JSON.stringify(bigMeta)}`)
     // Desteklenmeyen tür reddedilir (kart eklenmez, hata bildirimi)
     await page.getByTestId('composer').evaluate((el) => {
       const dt = new DataTransfer()
@@ -382,7 +412,19 @@ try {
       el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
     })
     await page.getByText(/program\.exe: desteklenmeyen dosya türü/).first().waitFor({ timeout: 10000 })
-    assert.equal(await tray.getByTestId('attachment-chip').count(), 3)
+    assert.equal(await tray.getByTestId('attachment-chip').count(), 4)
+    // Kart kaldırma (×): eklenen dosya gönderilmeden çıkarılır
+    await page.getByTestId('composer').evaluate((el) => {
+      const dt = new DataTransfer()
+      dt.items.add(new File(['GONDERILMEMELI-E2E'], 'kaldirilacak.txt', { type: 'text/plain' }))
+      el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
+    })
+    await tray.getByTestId('attachment-chip').nth(4).waitFor({ timeout: 15000 })
+    const extra = tray.getByTestId('attachment-chip').filter({ hasText: 'kaldirilacak.txt' })
+    await extra.hover()
+    await extra.getByTestId('attachment-remove').click()
+    await page.waitForTimeout(200)
+    assert.equal(await tray.getByTestId('attachment-chip').count(), 4)
     await page.screenshot({ path: path.join(shots, '07c-attachments.png') })
     const before = mock.requests.length
     const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
@@ -396,10 +438,14 @@ try {
     assert.ok(Array.isArray(parts), 'resimli mesaj çok parçalı olmalı')
     assert.match(parts[0]!.text!, /<ek_belge ad="rapor\.pdf" tür="PDF" sayfa="1">[\s\S]*EK-E2E ceyrek gelir 4\.2 milyon/)
     assert.match(parts[0]!.text!, /<ek_belge ad="notlar\.md" tür="Metin">[\s\S]*teslim tarihi cuma/)
+    assert.doesNotMatch(parts[0]!.text!, /GONDERILMEMELI-E2E/, 'kaldırılan ek gönderilmemeli')
     assert.equal(parts[1]!.image_url!.url, `data:image/png;base64,${png.toString('base64')}`)
     // Sohbette yalnızca yazılan metin + ek kartları (belge metni gösterilmez); yazma kutusu boşalır
     const sent = page.getByTestId('message-attachments').last()
-    assert.equal(await sent.getByTestId('attachment-chip').count(), 3)
+    assert.equal(await sent.getByTestId('attachment-chip').count(), 4)
+    // Küçültülmüş fotoğraf modele JPEG olarak (≤ 1,5 MB) gider
+    const bigPart = parts.find((x, i) => i > 1 && x.type === 'image_url')
+    assert.ok(bigPart && /^data:image\/(jpeg|png);base64,/.test(bigPart.image_url!.url) && bigPart.image_url!.url.length < 2_100_000, 'küçültülmüş fotoğraf modele gitmeli')
     assert.equal(await page.getByText('teslim tarihi cuma').count(), 0)
     assert.equal(await page.getByTestId('composer-attachments').count(), 0)
     rmSync(dir, { recursive: true, force: true })
@@ -427,6 +473,30 @@ try {
     assert.match(text, /özet/, `yazıya çevrilen metin: ${text}`)
     await page.screenshot({ path: path.join(shots, '07d-voice.png') })
     await box.fill('')
+  })
+
+  await step('Ayarlar → Agent ayarları → "Bulut modeli çıktı sınırı" (1.0.1): varsayılan 16K, seçim kaydedilir', async () => {
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'Agent ayarları', exact: true }).click()
+    const seg = page.getByTestId('cloud-max-output')
+    await seg.waitFor({ timeout: 10000 })
+    const cap = async () =>
+      page.evaluate(async () => {
+        const r = await window.codepartner.invoke('settings:get')
+        return r.ok ? r.data.agent.cloudMaxOutputTokens : null
+      })
+    assert.equal(await cap(), 16384)
+    await seg.getByRole('button', { name: '8K', exact: true }).click()
+    const t0 = Date.now()
+    while ((await cap()) !== 8192 && Date.now() - t0 < 5000) await page.waitForTimeout(100)
+    assert.equal(await cap(), 8192)
+    await seg.getByRole('button', { name: 'Sınırsız', exact: true }).click()
+    while ((await cap()) !== 0 && Date.now() - t0 < 10000) await page.waitForTimeout(100)
+    assert.equal(await cap(), 0)
+    await seg.getByRole('button', { name: '16K', exact: true }).click()
+    while ((await cap()) !== 16384 && Date.now() - t0 < 15000) await page.waitForTimeout(100)
+    assert.equal(await cap(), 16384)
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
   })
 
   await step('"İzinleri atla" açık onay diyaloğuyla etkinleşir — kabul testi 7', async () => {
@@ -2013,6 +2083,127 @@ try {
     await page.getByTestId('scope-project').first().click()
     await all.waitFor({ state: 'detached' })
   })
+  await step('Sohbet işlemleri iki görünümde (1.0.4): yeniden adlandır (Enter ve kutudan çıkınca), dallandır (dal kaynağın hemen altında, girintili), sabitle, arşivle, sil — "Tümü"de başka klasörün sohbetiyle ve "Bu klasör"de', async () => {
+    const backend = async (id: string) =>
+      page.evaluate(async (sid) => {
+        const all = await window.codepartner.invoke('sessions:listAll')
+        return all.ok ? (all.data.find((x) => x.id === sid) ?? null) : null
+      }, id)
+    const rowsIn = (scope: ReturnType<typeof page.getByTestId>) => scope.getByTestId('session-row')
+    const rowById = (id: string) => page.locator(`[data-testid="session-row"][data-session-id="${id}"]`)
+    const menu = async (id: string, item: string | RegExp) => {
+      await rowById(id).first().hover()
+      await rowById(id).first().getByTestId('session-menu').click()
+      await page.getByRole('menuitem', { name: item }).click()
+    }
+    const waitFor = async (cond: () => Promise<boolean>, what: string, ms = 8000) => {
+      const t0 = Date.now()
+      while (!(await cond()) && Date.now() - t0 < ms) await page.waitForTimeout(100)
+      assert.ok(await cond(), what)
+    }
+
+    // "Tümü" görünümü: etkin klasör "Sağ tık klasörü" / "İkinci klasör" değil — demo-proje'nin sohbeti başka klasörde
+    await page.getByTestId('scope-all').first().click()
+    const all = page.getByTestId('all-sessions')
+    await all.waitFor()
+    const demo = all.getByTestId('session-group').filter({ hasText: 'demo-proje' })
+    if ((await rowsIn(demo).count()) === 0) await demo.locator('button').first().click() // önceki adım grubu katlamıştı
+    const src = rowsIn(demo).filter({ hasText: 'Merhaba! Kendini tanıt.' }).first()
+    const srcId = (await src.getAttribute('data-session-id'))!
+    // Etkin klasörü başka bir klasör yap (Tümü'de farklı klasörün sohbetiyle çalışılsın)
+    const other = all.getByTestId('session-group').filter({ hasText: 'Sağ tık klasörü' })
+    await rowsIn(other).first().click()
+    await all.waitFor()
+
+    // 1) Yeniden adlandır (Enter): Tümü'de hemen görünür, arka uçta kalıcı
+    await menu(srcId, 'Yeniden adlandır')
+    const input = page.getByTestId('session-rename-input')
+    await input.fill('E2E yeni ad (Tümü)')
+    await input.press('Enter')
+    await waitFor(async () => (await rowById(srcId).first().innerText()).includes('E2E yeni ad (Tümü)'), 'Tümü görünümünde yeni ad görünmeli')
+    assert.equal((await backend(srcId))?.title, 'E2E yeni ad (Tümü)')
+    // 2) Yeniden adlandır (kutudan çıkınca kaydedilir; Esc vazgeçer)
+    await menu(srcId, 'Yeniden adlandır')
+    await input.fill('E2E ad blur ile')
+    await page.getByTestId('all-sessions').locator('span', { hasText: 'Tüm sohbetler' }).click()
+    await waitFor(async () => (await backend(srcId))?.title === 'E2E ad blur ile', 'kutudan çıkınca ad kaydedilmeli')
+    await waitFor(async () => (await rowById(srcId).first().innerText()).includes('E2E ad blur ile'), 'blur sonrası satır güncellenmeli')
+    await menu(srcId, 'Yeniden adlandır')
+    await input.fill('VAZGEÇİLEN AD')
+    await input.press('Escape')
+    await page.waitForTimeout(300)
+    assert.equal((await backend(srcId))?.title, 'E2E ad blur ile', 'Esc adı değiştirmemeli')
+
+    // 3) Dallandır (Tümü, başka klasörün sohbeti): dal kaynağın HEMEN ALTINDA ve girintili; o klasöre geçilir
+    const groupOrder = async () =>
+      demo.getByTestId('session-row').evaluateAll((els) => els.map((e) => ({ id: e.getAttribute('data-session-id'), depth: e.getAttribute('data-depth'), fork: e.getAttribute('data-fork') })))
+    // Yeni dal: önceden olmayan oturum; arayüzde kaynağın altındaki girintili dal grubunda (liste dallandırmadan ÖNCE alınır)
+    const before = new Set((await groupOrder()).map((x) => x.id))
+    await menu(srcId, 'Dallandır')
+    await page.getByTestId('fork-confirm').click()
+    let forkId = ''
+    await waitFor(async () => {
+      const o = await groupOrder()
+      const i = o.findIndex((x) => x.id === srcId)
+      const block: string[] = []
+      for (let j = i + 1; j < o.length && o[j]!.depth === '1'; j++) block.push(o[j]!.id!)
+      forkId = block.find((id) => !before.has(id)) ?? ''
+      return i >= 0 && !!forkId
+    }, `dal kaynağın altındaki girintili grupta olmalı: ${JSON.stringify(await groupOrder())}`)
+    assert.equal((await backend(forkId))?.forkedFromSessionId, srcId)
+    // Dal açıldı: etkin klasör demo-proje oldu
+    await waitFor(async () => (await page.locator('header').innerText()).includes('demo-proje'), 'dal açılınca kaynağın klasörüne geçilmeli')
+    await page.screenshot({ path: path.join(shots, '61b-all-sessions-fork.png') })
+
+    // 4) Sabitle / kaldır (Tümü): sabitlenen grubun en üstünde; kaldırınca dal yine kaynağın altında
+    await menu(forkId, 'Sabitle')
+    await waitFor(async () => (await groupOrder())[0]?.id === forkId && (await rowById(forkId).first().getAttribute('data-pinned')) === 'true', 'sabitlenen en üstte olmalı')
+    await menu(forkId, 'Sabitlemeyi kaldır')
+    await waitFor(async () => {
+      const o = await groupOrder()
+      const i = o.findIndex((x) => x.id === srcId)
+      const block: string[] = []
+      for (let j = i + 1; j < o.length && o[j]!.depth === '1'; j++) block.push(o[j]!.id!)
+      return block.includes(forkId)
+    }, 'sabitleme kalkınca dal kaynağın altına dönmeli')
+
+    // 5) Arşivle (Tümü): listeden kalkar; arka uçta arşivli; geri alınır
+    await menu(forkId, 'Arşivle')
+    await waitFor(async () => (await rowById(forkId).count()) === 0, 'arşivlenen Tümü görünümünden kalkmalı')
+    assert.ok((await backend(forkId)) === null, 'listAll arşivlenmişi döndürmemeli')
+    // Arşivden çıkarma arayüzden: "Bu klasör" → Arşiv bölümü → Arşivden çıkar; iki görünümde de geri gelir
+    await page.getByTestId('scope-project').first().click()
+    await page.getByRole('button', { name: /^Arşiv \(\d+\)$/ }).click()
+    await waitFor(async () => (await rowById(forkId).count()) === 1 && (await rowById(forkId).first().getAttribute('data-archived')) === 'true', 'arşivlenen Arşiv bölümünde görünmeli')
+    await menu(forkId, 'Arşivden çıkar')
+    await waitFor(async () => (await rowById(forkId).first().getAttribute('data-archived')) === 'false', 'arşivden çıkan normal listeye dönmeli')
+    await page.getByTestId('scope-all').first().click()
+    await waitFor(async () => (await rowById(forkId).count()) === 1, 'arşivden çıkan Tümü görünümüne de geri gelmeli')
+
+    // 6) "Bu klasör" görünümü: aynı ad ve dal düzeni; burada yeniden adlandırma da Tümü'ye yansır
+    await page.getByTestId('scope-project').first().click()
+    await waitFor(async () => (await rowById(srcId).first().innerText()).includes('E2E ad blur ile'), 'Bu klasör görünümünde de yeni ad olmalı')
+    // Kaynağın hemen altındaki girintili (depth=1) dal grubunda olmalı (kaynağın daha önceki dalları da bu grupta)
+    const projRows = await page.getByTestId('session-row').evaluateAll((els) => els.map((e) => ({ id: e.getAttribute('data-session-id'), depth: e.getAttribute('data-depth') })))
+    const si = projRows.findIndex((x) => x.id === srcId)
+    const block: string[] = []
+    for (let i = si + 1; i < projRows.length && projRows[i]!.depth === '1'; i++) block.push(projRows[i]!.id!)
+    assert.ok(si >= 0 && block.includes(forkId), `Bu klasör görünümünde dal kaynağın altındaki dal grubunda olmalı: ${JSON.stringify(projRows)}`)
+    await menu(srcId, 'Yeniden adlandır')
+    await input.fill('Merhaba! Kendini tanıt.')
+    await input.press('Enter')
+    await waitFor(async () => (await backend(srcId))?.title === 'Merhaba! Kendini tanıt.', 'Bu klasör görünümünde yeniden adlandırma kaydedilmeli')
+    await page.getByTestId('scope-all').first().click()
+    await waitFor(async () => (await rowById(srcId).first().innerText()).includes('Merhaba! Kendini tanıt.'), 'Bu klasör görünümündeki ad Tümü görünümüne yansımalı')
+
+    // 7) Sil (Tümü): onayla; iki görünümden de ve arka uçtan kalkar
+    await menu(forkId, 'Sil')
+    await page.getByRole('dialog').getByRole('button', { name: 'Sil' }).click()
+    await waitFor(async () => (await rowById(forkId).count()) === 0 && (await backend(forkId)) === null, 'silinen dal kalkmalı')
+    await page.getByTestId('scope-project').first().click()
+    assert.equal(await rowById(forkId).count(), 0)
+  })
+
   await step('Proje listeden kaldırma: proje seçicide çöp kutusu + onay; klasörü silinen proje "bulunamadı" görünür, açılamaz, kaldırılır; diskteki klasöre dokunulmaz', async () => {
     const projectOf = (dir: string) =>
       page.evaluate(async (d) => {
@@ -2067,6 +2258,18 @@ try {
     const t1 = Date.now()
     while ((await projectOf(realB)) && Date.now() - t1 < 5000) await page.waitForTimeout(100)
     assert.equal(await projectOf(realB), null)
+    // Etkin proje: "Projeyi listeden kaldır" doğru projeyi sorar; Vazgeç hiçbir şey silmez
+    const activeName = (await page.locator('header').innerText()).split('\n')[0]!.trim()
+    await page.getByTestId('project-switcher').click()
+    await page.getByTestId('project-remove-active').click()
+    await dialog.waitFor()
+    assert.match(await dialog.innerText(), new RegExp(activeName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    await dialog.getByRole('button', { name: 'Vazgeç' }).click()
+    await dialog.waitFor({ state: 'detached' })
+    assert.ok(await page.evaluate(async (n) => {
+      const list = await window.codepartner.invoke('projects:list')
+      return list.ok && list.data.some((p) => p.name === n)
+    }, activeName), 'Vazgeç projeyi silmemeli')
     // Diğer projeler etkilenmez
     assert.ok(await page.evaluate(async () => {
       const list = await window.codepartner.invoke('projects:list')

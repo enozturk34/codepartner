@@ -238,7 +238,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
       title: 'Dosya ekle',
       properties: ['openFile' as const, 'multiSelections' as const],
       filters: [
-        { name: 'Desteklenen dosyalar', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf', 'docx', 'txt', 'md', 'csv', 'json', 'xml', 'yaml', 'yml', 'html', 'css', 'js', 'ts', 'tsx', 'py', 'java', 'cs', 'go', 'rs', 'sql', 'log'] },
+        { name: 'Desteklenen dosyalar', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf', 'docx', 'mp3', 'wav', 'm4a', 'ogg', 'opus', 'flac', 'webm', 'txt', 'md', 'csv', 'json', 'xml', 'yaml', 'yml', 'html', 'css', 'js', 'ts', 'tsx', 'py', 'java', 'cs', 'go', 'rs', 'sql', 'log'] },
         { name: 'Tüm dosyalar', extensions: ['*'] }
       ]
     }
@@ -248,7 +248,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     for (const p of res.canceled ? [] : res.filePaths.slice(0, 10)) {
       try {
         const st = statSync(p)
-        if (st.size > 40 * 1024 * 1024) throw new Error(`${path.basename(p)}: dosya çok büyük (en fazla 40 MB)`)
+        if (st.size > 100 * 1024 * 1024) throw new Error(`${path.basename(p)}: dosya çok büyük (en fazla 100 MB)`)
         items.push(draftOf(await store.add(path.basename(p), await readFile(p))))
       } catch (err) {
         errors.push(err instanceof Error ? err.message : String(err))
