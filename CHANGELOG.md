@@ -2,6 +2,16 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
+## 1.0.5
+
+Tarih: 2026-11-16 · Önceki sürüm: 1.0.4 · Kurulum dosyası: `CodePartner-Setup-1.0.5.exe` · Veritabanı şeması değişmedi (13)
+
+### Intelligent modda Claude kademesi
+- Claude modeli seçiliyken Intelligent mod işi karmaşıklığına göre uygun Claude modeline verir: **basit → Haiku, orta → Sonnet, karmaşık → seçilen model** (gerekirse alt ajanlara bölünür). Plan çıkarma en fazla Sonnet ile yapılır.
+- Seçilen model **üst sınırdır**; hiçbir iş daha büyük bir modele verilmez. Manual modda seçilen model aynen kullanılır.
+- Ajan Merkezi'nde hangi kademenin neden seçildiği görünür (ör. "İş basit olduğu için Claude Haiku kullanıldı (seçilen Opus üst sınır)").
+- Düzeltme: Intelligent modda Claude'a oturumda seçilen model yerine Claude CLI'ın varsayılan modeli veriliyordu.
+
 ## 1.0.4
 
 Tarih: 2026-11-16 · Önceki sürüm: 1.0.3 · Kurulum dosyası: `CodePartner-Setup-1.0.4.exe` · Veritabanı şeması değişmedi (13)
