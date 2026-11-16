@@ -47,6 +47,8 @@ export interface StreamChatOptions {
   apiKey?: string
   headers?: Record<string, string>
   temperature?: number
+  /** Yanıt başına en fazla çıktı token'ı (`max_tokens`); verilmezse gönderilmez */
+  maxTokens?: number
   /** Yanıt başlıkları için en fazla bekleme süresi (model yükleme dahil). Akışın toplam süresini SINIRLAMAZ. */
   connectTimeoutMs?: number
   /** Akış başladıktan sonra iki veri parçası arasında en fazla bekleme (kopan/donan akış). Varsayılan 180 sn. */
@@ -230,7 +232,8 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
           stream: streaming,
           ...(streaming ? { stream_options: { include_usage: true } } : {}),
           ...(opts.tools?.length ? { tools: opts.tools, tool_choice: 'auto' } : {}),
-          ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {})
+          ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
+          ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {})
         })
       })
     } catch (err) {

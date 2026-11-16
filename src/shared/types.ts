@@ -297,6 +297,11 @@ export interface AgentSettings {
   subagentMaxSteps: number
   /** Bağlam bütçesinin bu oranı aşılınca eski konuşma LLM ile özetlenir (0 = kapalı) */
   autoCompactRatio: number
+  /**
+   * Bulut (ücretli olabilen) modellerde yanıt başına en fazla çıktı token'ı; istekte `max_tokens` olarak gönderilir,
+   * modelin kendi üst sınırı daha küçükse o kullanılır. 0 = sınır gönderilmez. Yerel modellere uygulanmaz.
+   */
+  cloudMaxOutputTokens: number
 }
 
 export interface PermissionSettings {

@@ -424,11 +424,35 @@ export class AgentRuntime {
   }
 
   /**
+   * Bulut modeli için `max_tokens`: Ayarlar → Ajan → "Bulut modeli çıktı sınırı"; modelin katalogdaki üst sınırı daha
+   * küçükse o. Yerel modeller (ücret yok) ve 0 ayarı → sınır yok (null).
+   */
+  private async outputCap(ref: ModelRef): Promise<number | null> {
+    const limit = this.d.settings.get().agent.cloudMaxOutputTokens
+    if (!limit) return null
+    let cloud = false
+    try {
+      cloud = this.d.providers.resolve(ref.providerId).locality === 'cloud'
+    } catch {
+      return null
+    }
+    if (!cloud) return null
+    const m = await this.d.catalog.find(ref).catch(() => null)
+    const modelMax = m?.capabilities.maxOutputTokens
+    return modelMax && modelMax > 0 ? Math.min(limit, modelMax) : limit
+  }
+
+  /**
    * Tüm LLM çağrılarının tek geçiş noktası. Free Mode'da çağrıdan ÖNCE güvenlik katmanı (fiyat, uç nokta, sağlayıcı)
    * çalışır; ilk deneme, yeniden deneme ve yedek model aynı noktadan geçtiği için her denemede tekrarlanır.
    * Ayrıca OpenRouter isteğine sunucu tarafı $0 fiyat tavanı eklenir ve yanıttaki maliyet $0'dan farklıysa ihlal kaydedilir.
    */
   private async *modelStream(run: Run, h: AgentHandle | null | undefined, ref: ModelRef, opts: StreamChatOptions, priority?: WorkloadPriority): AsyncGenerator<ProviderChatEvent> {
+    // 1.0.1: bulut modellerinde yanıt başına çıktı üst sınırı (takılıp uzun yanıt üreten model beklenmedik ücret çıkarmasın)
+    if (opts.maxTokens === undefined) {
+      const cap = await this.outputCap(ref)
+      if (cap) opts = { ...opts, maxTokens: cap }
+    }
     const free = run.mode === 'free'
     const ctx = this.guardCtx(run, h, ref)
     if (free) {
@@ -1398,6 +1422,11 @@ export class AgentRuntime {
         content = parsed.content
         parseErrors = parsed.errors
         calls = parsed.calls.map((c) => ({ id: `txt_${randomUUID().slice(0, 12)}`, name: c.name, args: c.args }))
+      }
+      // 1.0.1: bulut modelinin yanıtı çıktı sınırında kesildiyse kullanıcı sessizce yarım yanıtla bırakılmaz
+      if (finishReason === 'length' && provider.locality === 'cloud') {
+        const cap = await this.outputCap({ providerId, modelId })
+        content += `${content ? '\n\n' : ''}> ⚠️ Yanıt, bulut modeli çıktı sınırında${cap ? ` (${cap.toLocaleString('tr-TR')} token)` : ''} kesildi. "Devam et" yazabilir ya da Ayarlar → Ajan → "Bulut modeli çıktı sınırı"nı artırabilirsiniz.`
       }
       if (calls.length) meta.toolCalls = calls
       this.setStatus(h, 'running', { currentAction: null })

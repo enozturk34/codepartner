@@ -519,6 +519,25 @@ function AgentSection() {
             onChange={(v) => void update({ agent: { autoCompactRatio: v } })}
           />
         </Row>
+        <Row
+          label="Bulut modeli çıktı sınırı"
+          desc="Bulut (ücretli olabilen) modellerin tek yanıtta üretebileceği en fazla token. Takılıp çok uzun yanıt üreten bir modelin beklenmedik ücret çıkarmasını önler; modelin kendi sınırı daha küçükse o geçerlidir. Yanıt sınırda kesilirse sohbette uyarı görünür. Yerel modellere uygulanmaz."
+        >
+          <div data-testid="cloud-max-output">
+            <Segmented
+              value={a.cloudMaxOutputTokens}
+              options={[
+                { value: 4096, label: '4K' },
+                { value: 8192, label: '8K' },
+                { value: 16384, label: '16K' },
+                { value: 32768, label: '32K' },
+                { value: 65536, label: '64K' },
+                { value: 0, label: 'Sınırsız' }
+              ]}
+              onChange={(v) => void update({ agent: { cloudMaxOutputTokens: v } })}
+            />
+          </div>
+        </Row>
         <Row label="Sıcaklık (temperature)" desc="Düşük değerler daha tutarlı kod üretir.">
           <Segmented
             value={a.temperature}

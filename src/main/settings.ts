@@ -30,7 +30,9 @@ export const agentSettingsSchema = z.object({
   temperature: z.number().min(0).max(2),
   subagents: z.boolean(),
   subagentMaxSteps: z.number().int().min(2).max(100),
-  autoCompactRatio: z.number().min(0).max(0.95)
+  autoCompactRatio: z.number().min(0).max(0.95),
+  /** Bulut modeli yanıt başına en fazla çıktı token'ı (max_tokens); 0 = sınır gönderme (modelin kendi üst sınırı) */
+  cloudMaxOutputTokens: z.number().int().min(0).max(200_000)
 })
 
 export const permissionModeSchema = z.enum(['ask', 'auto', 'bypass'])
@@ -192,7 +194,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     temperature: 0.2,
     subagents: true,
     subagentMaxSteps: 20,
-    autoCompactRatio: 0.7
+    autoCompactRatio: 0.7,
+    cloudMaxOutputTokens: 16_384
   },
   permissions: { defaultMode: 'ask', allowedDirs: [], deniedDirs: [] },
   computerUse: { enabled: false, browser: true, desktop: true, browserChannel: 'msedge', cloudScreenshots: 'ask' },
