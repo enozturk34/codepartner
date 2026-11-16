@@ -1,3 +1,20 @@
+# CodePartner 1.0.1 — Sürüm Notları
+
+Tarih: 2026-11-16 · Önceki sürüm: 1.0.0 · Kurulum dosyası: `CodePartner-Setup-1.0.1.exe` · Veritabanı şeması değişmedi (13)
+
+## Yeni ve iyileştirilenler
+- **Projeyi listeden kaldırma.** Proje seçicide ve hoş geldin ekranında çöp kutusu (onaylı). Diskten silinmiş klasörler "bulunamadı" olarak işaretlenir, açılmaya çalışılmaz, tıklanınca kaldırma onayı gelir. Yalnızca CodePartner kaydı ve o projenin sohbetleri silinir; diskteki dosyalara dokunulmaz. Çalışan görevi olan proje kaldırılamaz.
+- **Claude kimlik doğrulaması netleşti.** Ayarlar → Claude Agent'ta "Claude modelleri şu an: aboneliğinizle / API anahtarınızla" satırı; beyan kutuları işaretlendiği anda kaydedilir; geçmeyen kontroller için adım adım yapılacaklar ("claude auth login", kopyalanabilir) ve "Abonelik modunu etkinleştir" düğmesi. "Girişi aç" düğmesinin adı "Console girişini aç" oldu (CLI'ı API anahtarı girişine geçirdiği açıkça yazıyor).
+- **Model seçicide tek tık Abonelik ↔ API.** Claude Code bölümünde "Çalışma şekli: Abonelik | API". Abonelik yalnızca uygunluk kontrolleri geçtiyse seçilebilir; seçim kalıcı varsayılandır. Abonelik geçersizleşirse sessizce ücretli API'ye geçilmez.
+- **Türkçe model açıklamaları.** OpenRouter kataloğunda üzerine gelinen modelin açıklaması alt bölümde Türkçe gösterilir. Çeviriyi yerel model (Ollama, tercihen Gemma) yapar: ücretsiz, veri dışarı çıkmaz; sonuçlar önbelleğe alınır.
+- **Kullanım ekranı.** Kenar çubuğunda "Kullanım": Claude Code aboneliği kotası, Claude API harcaması (bugün / 7 gün / 30 gün / toplam) ve OpenRouter anahtar limitinden kalan tutar ile harcama. Anthropic kalan bakiyeyi normal API anahtarıyla vermediği için Claude Console faturalandırma bağlantısı gösterilir.
+- **Bulut modellerine çıktı üst sınırı.** Bulut modellerine yanıt başına `max_tokens` gönderilir (varsayılan 16K; Ayarlar → Ajan → "Bulut modeli çıktı sınırı": 4K–64K veya Sınırsız). Modelin kendi sınırı daha küçükse o geçerlidir; yerel modellere uygulanmaz. Yanıt sınırda kesilirse sohbette uyarı görünür.
+
+## Yükseltme
+- 1.0.0 kuruluysa yeni kurulum dosyasını üzerine kurun; ayarlar, şifreli anahtarlar, projeler ve sohbetler korunur (şema değişikliği yok). Yeni ayar (`cloudMaxOutputTokens`) mevcut ayarlarla varsayılan değerinden birleştirilir.
+
+---
+
 # CodePartner 1.0.0 — Sürüm Notları
 
 Tarih: 2026-11-16 · Önceki sürüm: 0.5.0 · Platform: Windows 10/11 x64 · Kurulum dosyası: `CodePartner-Setup-1.0.0.exe` (NSIS, kullanıcı başına kurulum)
