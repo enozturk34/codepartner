@@ -1,3 +1,22 @@
+# CodePartner 1.0.2 — Sürüm Notları
+
+Tarih: 2026-11-16 · Önceki sürüm: 1.0.1 · Kurulum dosyası: `CodePartner-Setup-1.0.2.exe` · Veritabanı şeması değişmedi (13)
+
+## Yeni
+- **Sohbete dosya ekleme.** Yazma kutusunda ataş, sürükle-bırak ve Ctrl+V. Resimler (PNG, JPG, WebP, GIF) görsel okuyabilen modele resim olarak gider; PDF ve Word (.docx) dosyalarının metni çıkarılıp mesaja eklenir; metin/kod dosyaları doğrudan eklenir. Desteklenmeyen ya da uzantısı değiştirilmiş dosyalar gerekçesiyle reddedilir. Seçili model görsel okuyamıyorsa kartta uyarı çıkar.
+- **Sesli mesaj.** Mikrofon düğmesiyle konuşun; konuşma bilgisayardaki Whisper ile yazıya çevrilip yazma kutusuna eklenir (gözden geçirip gönderilir). Ses bilgisayardan çıkmaz, ücret yoktur, model indirilmez.
+- **Mod seçicileri yazma kutusunda.** Manual / Intelligent / Free ve izin modu (Onay iste / Otomatik / İzinleri atla) gönder düğmesinin yanında; Shift+Tab ile Onay iste ↔ Otomatik.
+
+## Düzeltmeler
+- Açık sohbet yokken Claude Code modeli seçilince çıkan "defaultModel.providerId Geçersiz sağlayıcı kimliği" hatası giderildi.
+
+## Bilinen sınırlamalar
+- Sesli mesaj, bilgisayarda kurulu bir `faster-whisper` ortamı ve önbellekteki Whisper modeli gerektirir (bu bilgisayarda lemo-opuscar ortamı kullanılıyor); yoksa mikrofon düğmesi gerekçesiyle kapalı olur. Kaydı çözmek için FFmpeg gerekir.
+- Claude Code (CLI) yolunda resimler modele iletilemez; belgeler iletilir.
+- Taranmış (metinsiz) PDF'ler okunamaz; sayfaları resim olarak ekleyin.
+
+---
+
 # CodePartner 1.0.1 — Sürüm Notları
 
 Tarih: 2026-11-16 · Önceki sürüm: 1.0.0 · Kurulum dosyası: `CodePartner-Setup-1.0.1.exe` · Veritabanı şeması değişmedi (13)
