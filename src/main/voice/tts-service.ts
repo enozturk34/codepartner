@@ -41,7 +41,11 @@ export interface TtsServiceOptions {
   threads?: number | (() => number)
   /** Testler için: python yolunu dışarıdan ver */
   pythonPath?: string
+  /** Aşama 10.7: kaynak yöneticisi kapısı */
+  gate?: (meta: { label: string; priority?: TtsPriority; engine: TtsEngine }, signal?: AbortSignal) => Promise<{ release(outcome?: 'ok' | 'failed' | 'cancelled'): void }>
 }
+
+export type TtsPriority = 'interactive' | 'orchestrator' | 'coding' | 'media' | 'background'
 
 export class TtsService {
   private proc: ChildProcessWithoutNullStreams | null = null
@@ -193,15 +197,27 @@ export class TtsService {
   }
 
   /** absPath: mutlak .wav yolu (çağıran doğrular) */
-  speak(req: { text: string; absPath: string; engine: TtsEngine; style?: TtsStyle; speed?: number; steps?: 4 | 8 | 16 }): Promise<TtsResult> {
+  async speak(req: { text: string; absPath: string; engine: TtsEngine; style?: TtsStyle; speed?: number; steps?: 4 | 8 | 16 }, meta?: { label?: string; priority?: TtsPriority; signal?: AbortSignal }): Promise<TtsResult> {
     const text = req.text.trim()
     // Süre bütçesi: yükleme + metin uzunluğuyla orantılı (CPU'da gerçek zamanın birkaç katı hız)
     const timeout = 5 * 60_000 + text.length * 200
-    return this.call<TtsResult>('say', { text, path: req.absPath, engine: req.engine, style: req.style, speed: req.speed ?? 1, steps: req.steps }, timeout)
+    // Aşama 10.7: kaynak yöneticisi (CPU işi; GPU kuyruğuna girmez)
+    const lease = this.opts.gate ? await this.opts.gate({ label: meta?.label ?? `Ses: ${text.slice(0, 40)}`, priority: meta?.priority, engine: req.engine }, meta?.signal) : null
+    let outcome: 'ok' | 'failed' = 'failed'
+    try {
+      const r = await this.call<TtsResult>('say', { text, path: req.absPath, engine: req.engine, style: req.style, speed: req.speed ?? 1, steps: req.steps }, timeout)
+      outcome = 'ok'
+      return r
+    } finally {
+      lease?.release(outcome)
+    }
   }
 
   running(): boolean {
     return this.proc !== null
+  }
+  pid(): number | null {
+    return this.proc?.pid ?? null
   }
 
   dispose(): void {

@@ -1,7 +1,7 @@
 import { z, type ZodType } from 'zod'
 import { OLLAMA_MODEL_RE } from '../local-ai/ollama-manager'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
-import { agentSettingsSchema, orchestratorSchema, routingSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema } from '../settings'
+import { agentSettingsSchema, orchestratorSchema, routingSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema, resourcesSchema } from '../settings'
 
 const id = z.string().uuid()
 const apiKeySchema = z
@@ -48,6 +48,8 @@ const partialSettings = z
       .partial(),
     defaultModel: modelRefSchema.nullable(),
     video: z.object({ enabled: z.boolean(), format: z.enum(['16:9', '9:16', '1:1']), subtitles: z.boolean(), motion: z.boolean() }).partial().strict(),
+    // Sabitlemeler 'resources:pin' ile değişir; sınırlar main tarafında da şemayla korunur
+    resources: resourcesSchema.omit({ pinned: true }).partial().strict(),
     image: z
       .object({
         enabled: z.boolean(),
@@ -304,6 +306,11 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'localAi:status': none,
   'localAi:pull': z.object({ name: ollamaModel }),
   'localAi:cancelPull': z.object({ name: ollamaModel }),
+  'resources:status': none,
+  'resources:unload': z.object({ key: z.string().min(3).max(320).regex(/^(ollama|comfyui|tts):/) }),
+  'resources:pin': z.object({ key: z.string().min(3).max(320).regex(/^(ollama|comfyui):/), pinned: z.boolean() }),
+  'resources:cancel': z.object({ id: z.string().regex(/^w\d{1,12}$/) }),
+  'resources:advise': z.object({ name: ollamaModel }),
   'localAi:load': z.object({ name: ollamaModel }),
   'localAi:unload': z.object({ name: ollamaModel }),
   'localAi:delete': z.object({ name: ollamaModel, confirmName: z.string().max(300) }).refine((v) => v.name === v.confirmName, 'Onay için model adını birebir yazın'),

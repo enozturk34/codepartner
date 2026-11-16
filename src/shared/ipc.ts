@@ -72,6 +72,7 @@ import type {
 } from './types'
 import type { PinnableRole, RegistryEntry, RoutingDecision, RoutingDecisionRecord } from './routing-types'
 import type { EffectiveMode, FreeCatalogView, GuardEventView, ModeUsageReport, ModesSettings, OperatingMode } from './mode-types'
+import type { ResourceEvent, ResourceSettings, ResourceStatus, VramAdvice, VramEstimate } from './resource-types'
 
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string }
 
@@ -298,6 +299,14 @@ export interface InvokeMap {
   'image:generate': { in: ImageRequest; out: { result: ImageResult; pngBase64: string } }
   // ---------- Aşama 10.3: anlatımlı video ----------
   'video:status': { in: undefined; out: VideoStatus }
+  // ---------- Aşama 10.7: kaynak yöneticisi ----------
+  'resources:status': { in: undefined; out: ResourceStatus }
+  /** Elle boşaltma: aktif görevi olan model reddedilir */
+  'resources:unload': { in: { key: string }; out: void }
+  'resources:pin': { in: { key: string; pinned: boolean }; out: ResourceSettings }
+  /** Bekleyen işi kuyruktan çıkarır; çalışan işi sahibinin iptal mekanizmasıyla durdurur */
+  'resources:cancel': { in: { id: string }; out: boolean }
+  'resources:advise': { in: { name: string }; out: VramAdvice & { estimate: VramEstimate | null } }
   /** Önizleme videosu userData/video-preview altına yazılır; yol ve içerik döner */
   'video:create': { in: VideoRequest; out: { result: VideoResult; path: string; mp4Base64: string } }
   'video:cancel': { in: undefined; out: boolean }
@@ -325,6 +334,8 @@ export interface EventMap {
   'orchestrator:event': OrchestratorEvent
   /** Model indirme ilerlemesi, ses kurulumu günlüğü */
   'localAi:event': LocalAiEvent
+  /** Kaynak yöneticisi: iş kuyruğu ve model durum değişiklikleri */
+  'resources:event': ResourceEvent
 }
 
 export type InvokeChannel = keyof InvokeMap
@@ -461,12 +472,17 @@ export const INVOKE_CHANNELS = [
   'video:status',
   'video:create',
   'video:cancel',
-  'voice:preview'
+  'voice:preview',
+  'resources:status',
+  'resources:unload',
+  'resources:pin',
+  'resources:cancel',
+  'resources:advise'
 ] as const satisfies readonly InvokeChannel[]
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]
 
-export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event', 'localAi:event', 'orchestrator:event'] as const satisfies readonly EventChannel[]
+export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event', 'localAi:event', 'orchestrator:event', 'resources:event'] as const satisfies readonly EventChannel[]
 
 /** Preload'un renderer'a açtığı API */
 export interface CodePartnerBridge {

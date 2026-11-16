@@ -100,8 +100,11 @@ describe('ComfyService (yerel ComfyUI benzeri HTTP sunucusuna karşı)', () => {
   let server: http.Server
   let base: string
   const submitted: Array<Record<string, { class_type: string; inputs: Record<string, unknown> }>> = []
-  let failNext = false
+  /** Sonraki N işin hata mesajı (her başarısız iş bir azaltır) */
+  let failNext = 0
+  let failMsg = 'CUDA out of memory'
   let polls = 0
+  const freeCalls: unknown[] = []
   beforeAll(async () => {
     server = http.createServer((req, res) => {
       let raw = ''
@@ -120,12 +123,18 @@ describe('ComfyService (yerel ComfyUI benzeri HTTP sunucusuna karşı)', () => {
         if (req.url?.startsWith('/history/')) {
           const id = req.url.slice(9)
           if (++polls < 3) return json({})
-          if (failNext) {
-            failNext = false
-            return json({ [id]: { status: { status_str: 'error', completed: false, messages: [['execution_error', { exception_message: 'CUDA out of memory' }]] }, outputs: {} } })
+          if (failNext > 0) {
+            failNext--
+            polls = 0
+            return json({ [id]: { status: { status_str: 'error', completed: false, messages: [['execution_error', { exception_message: failMsg }]] }, outputs: {} } })
           }
           return json({ [id]: { status: { status_str: 'success', completed: true }, outputs: { '10': { images: [{ filename: 'cp_1_00001_.png', subfolder: '', type: 'output' }] } } } })
         }
+        if (req.url === '/free') {
+          freeCalls.push(JSON.parse(raw))
+          return json({})
+        }
+        if (req.url === '/queue') return json({ queue_running: [], queue_pending: [] })
         if (req.url?.startsWith('/view?')) {
           res.writeHead(200, { 'Content-Type': 'image/png' })
           return res.end(PNG)
@@ -152,14 +161,77 @@ describe('ComfyService (yerel ComfyUI benzeri HTTP sunucusuna karşı)', () => {
     svc.dispose()
   })
 
-  it('ComfyUI yürütme hatasını anlaşılır biçimde iletir; boş istem reddedilir', async () => {
-    const svc = new ComfyService({ runtimeDir: 'C:\\yok' })
+  it('ComfyUI yürütme hatasını anlaşılır biçimde iletir (yeniden denemeden); boş istem reddedilir', async () => {
+    let oom = 0
+    const svc = new ComfyService({ runtimeDir: 'C:\\yok', onOom: async () => void oom++ })
     svc.baseOverride = base
     polls = 0
-    failNext = true
-    await expect(svc.generate({ prompt: 'x' })).rejects.toMatchObject({ code: 'EXECUTION_ERROR', message: expect.stringMatching(/CUDA out of memory/) })
+    failNext = 1
+    failMsg = 'mat1 and mat2 shapes cannot be multiplied'
+    const before = submitted.length
+    await expect(svc.generate({ prompt: 'x' })).rejects.toMatchObject({ code: 'EXECUTION_ERROR', message: expect.stringMatching(/shapes cannot be multiplied/) })
+    expect(submitted.length - before).toBe(1)
+    expect(oom).toBe(0)
+    expect(svc.lastError).toMatch(/shapes cannot be multiplied/)
     await expect(svc.generate({ prompt: '   ' })).rejects.toMatchObject({ code: 'EMPTY_PROMPT' })
     svc.dispose()
+  })
+
+  it('Aşama 10.7 hata kurtarma: OOM → boştaki modeller boşaltılır ve iş bir kez yeniden denenir', async () => {
+    let oom = 0
+    const svc = new ComfyService({ runtimeDir: 'C:\\yok', onOom: async () => void oom++ })
+    svc.baseOverride = base
+    failMsg = 'CUDA out of memory. Tried to allocate 2.00 GiB'
+    // Bir kez OOM → kurtarma sonrası başarı
+    polls = 0
+    failNext = 1
+    let before = submitted.length
+    const { png } = await svc.generate({ prompt: 'fener', seed: 1 })
+    expect(png.subarray(1, 4).toString()).toBe('PNG')
+    expect(oom).toBe(1)
+    expect(submitted.length - before).toBe(2)
+    expect(svc.lastError).toBeNull()
+    // İki kez OOM → tek yeniden deneme, ardından hata iletilir (sonsuz döngü yok)
+    polls = 0
+    failNext = 2
+    before = submitted.length
+    await expect(svc.generate({ prompt: 'fener', seed: 2 })).rejects.toMatchObject({ code: 'EXECUTION_ERROR', message: expect.stringMatching(/out of memory/) })
+    expect(oom).toBe(2)
+    expect(submitted.length - before).toBe(2)
+    expect(svc.activeJob()).toBeNull()
+    svc.dispose()
+  })
+
+  it('Aşama 10.7: kapı (gate) izni olmadan iş gönderilmez; sonuç kapıya bildirilir; /free ve /queue', async () => {
+    const events: string[] = []
+    let releaseOutcome: string | undefined
+    const svc = new ComfyService({
+      runtimeDir: 'C:\\yok',
+      gate: async (meta) => {
+        events.push(`gate:${meta.label}:${meta.priority ?? '-'}`)
+        return { markLoaded: () => events.push('loaded'), release: (o) => void (releaseOutcome = o) }
+      }
+    })
+    svc.baseOverride = base
+    polls = 0
+    const before = submitted.length
+    await svc.generate({ prompt: 'kule', seed: 3 }, undefined, { label: 'Test görseli', priority: 'interactive' })
+    expect(events).toEqual(['gate:Test görseli:interactive', 'loaded'])
+    expect(releaseOutcome).toBe('ok')
+    expect(submitted.length - before).toBe(1)
+    expect(svc.resident()).toBe(true)
+    expect(await svc.queue()).toEqual({ running: 0, pending: 0 })
+    expect(await svc.freeMemory()).toBe(true)
+    expect(freeCalls.at(-1)).toEqual({ unload_models: true, free_memory: true })
+    expect(svc.resident()).toBe(false)
+    // Kapı reddederse (ör. iptal) ComfyUI'ye hiçbir şey gönderilmez
+    const svc2 = new ComfyService({ runtimeDir: 'C:\\yok', gate: async () => Promise.reject(Object.assign(new Error('İptal edildi'), { code: 'CANCELLED' })) })
+    svc2.baseOverride = base
+    const n = submitted.length
+    await expect(svc2.generate({ prompt: 'kule' })).rejects.toMatchObject({ code: 'CANCELLED' })
+    expect(submitted.length).toBe(n)
+    svc.dispose()
+    svc2.dispose()
   })
 
   it('kurulu değilse NOT_INSTALLED', async () => {

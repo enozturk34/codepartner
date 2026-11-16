@@ -60,7 +60,26 @@ export interface ComfyServiceOptions {
   idleMs?: number
   /** Üretimden önce VRAM gerekiyorsa çağrılır (ör. yerel LLM'i bellekten boşalt) */
   freeVram?: () => Promise<void>
+  /** Aşama 10.7: kaynak yöneticisi kapısı — iş zamanlayıcıdan izin alınmadan üretim başlamaz */
+  gate?: (meta: ComfyJobMeta, signal?: AbortSignal) => Promise<{ markLoaded(): void; release(outcome?: 'ok' | 'failed' | 'cancelled'): void }>
+  /** Bellek yetersizliği (OOM) sonrası kurtarma: boştaki modelleri boşalt; ardından iş bir kez yeniden denenir */
+  onOom?: () => Promise<void>
 }
+
+export interface ComfyJobMeta {
+  label: string
+  priority?: 'interactive' | 'orchestrator' | 'coding' | 'media' | 'background'
+  steps: number
+}
+
+export interface ComfyActiveJob {
+  label: string
+  promptId: string | null
+  steps: number
+  startedAt: number
+}
+
+const OOM_RE = /out of memory|OutOfMemory|CUDA error: out of memory|allocation on device/i
 
 export class ComfyService {
   private proc: ChildProcess | null = null
@@ -69,6 +88,11 @@ export class ComfyService {
   private idleTimer: NodeJS.Timeout | null = null
   private stderr = ''
   private busy = 0
+  private active: ComfyActiveJob | null = null
+  private idleAt: number | null = null
+  /** Z-Image ağırlıkları GPU'da mı (kabul edilmiş bir üretimden sonra; /free veya süreç kapanınca false) */
+  private modelsResident = false
+  lastError: string | null = null
   /** Testler için: sunucu adresini dışarıdan ver (süreç başlatılmaz) */
   baseOverride: string | null = null
 
@@ -86,6 +110,46 @@ export class ComfyService {
   }
   running(): boolean {
     return this.proc !== null || !!this.baseOverride
+  }
+  pid(): number | null {
+    return this.proc?.pid ?? null
+  }
+  /** Süreç başlatılıyor (henüz hazır değil) */
+  isStarting(): boolean {
+    return !!this.starting && !this.base
+  }
+  activeJob(): ComfyActiveJob | null {
+    return this.active ? { ...this.active } : null
+  }
+  /** Z-Image modelleri GPU belleğinde mi */
+  resident(): boolean {
+    return this.running() && this.modelsResident
+  }
+  idleExpiresAt(): number | null {
+    return this.busy === 0 && this.running() ? this.idleAt : null
+  }
+
+  /** ComfyUI kuyruğu (yalnızca süreç çalışıyorsa; süreç başlatılmaz) */
+  async queue(): Promise<{ running: number; pending: number } | null> {
+    const base = this.baseOverride ?? this.base
+    if (!base) return null
+    try {
+      const r = await fetch(`${base}/queue`, { signal: AbortSignal.timeout(2000) })
+      const j = (await r.json()) as { queue_running?: unknown[]; queue_pending?: unknown[] }
+      return { running: j.queue_running?.length ?? 0, pending: j.queue_pending?.length ?? 0 }
+    } catch {
+      return null
+    }
+  }
+
+  /** ComfyUI'nin kendi /free uç noktasıyla modelleri GPU'dan boşaltır (süreç açık kalır). Üretim sürerken yapılmaz. */
+  async freeMemory(): Promise<boolean> {
+    const base = this.baseOverride ?? this.base
+    if (!base || this.busy > 0) return false
+    const r = await fetch(`${base}/free`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }), signal: AbortSignal.timeout(10_000) })
+    if (!r.ok) return false
+    this.modelsResident = false
+    return true
   }
 
   private outputDir(): string {
@@ -129,6 +193,8 @@ export class ComfyService {
         this.proc = null
         this.base = null
         this.starting = null
+        this.modelsResident = false
+        if (code) this.lastError = `ComfyUI beklenmedik şekilde kapandı (kod ${code})`
       }
     })
     const base = `http://127.0.0.1:${port}`
@@ -167,60 +233,94 @@ export class ComfyService {
   }
 
   /** Görsel üretir; PNG baytlarını döndürür */
-  async generate(req: ImageRequest, signal?: AbortSignal): Promise<{ png: Buffer; result: ImageResult }> {
+  async generate(req: ImageRequest, signal?: AbortSignal, meta?: { label?: string; priority?: ComfyJobMeta['priority'] }): Promise<{ png: Buffer; result: ImageResult }> {
     const prompt = req.prompt.trim()
     if (!prompt) throw new ImageError('İstem boş', 'EMPTY_PROMPT')
     const width = req.width ?? 1024
     const height = req.height ?? 1024
     const steps = req.steps ?? 8
     const seed = req.seed ?? Math.floor(Math.random() * 2 ** 48)
+    const label = meta?.label ?? `Görsel: ${prompt.slice(0, 40)}`
+    // Kaynak yöneticisi izni (sırada beklerken iptal edilebilir)
+    const lease = this.opts.gate ? await this.opts.gate({ label, priority: meta?.priority, steps }, signal) : null
     this.busy++
     if (this.idleTimer) clearTimeout(this.idleTimer)
+    this.idleAt = null
     const t0 = Date.now()
+    this.active = { label, promptId: null, steps, startedAt: t0 }
+    let outcome: 'ok' | 'failed' | 'cancelled' = 'failed'
     try {
       if (this.opts.freeVram) await this.opts.freeVram().catch((e: unknown) => log.warn(`VRAM boşaltılamadı: ${String(e)}`))
-      const base = await this.ensure()
-      const clientId = `cp-${process.pid}-${Date.now()}`
-      const prefix = `cp_${Date.now()}`
-      const wf = zImageWorkflow({ prompt, width, height, steps, seed, prefix })
-      const sub = await fetch(`${base}/prompt`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: wf, client_id: clientId }), signal })
-      const subJson = (await sub.json()) as { prompt_id?: string; error?: { message?: string }; node_errors?: unknown }
-      if (!sub.ok || !subJson.prompt_id) throw new ImageError(`ComfyUI işi reddetti: ${subJson.error?.message ?? sub.status} ${JSON.stringify(subJson.node_errors ?? '').slice(0, 300)}`, 'REJECTED')
-      const id = subJson.prompt_id
-      const deadline = Date.now() + 15 * 60_000
-      for (;;) {
-        if (signal?.aborted) {
-          await fetch(`${base}/interrupt`, { method: 'POST' }).catch(() => {})
-          throw new ImageError('İptal edildi', 'CANCELLED')
-        }
-        if (Date.now() > deadline) throw new ImageError('Görsel üretimi zaman aşımına uğradı', 'TIMEOUT')
-        const h = (await (await fetch(`${base}/history/${id}`)).json()) as Record<
-          string,
-          { status?: { status_str?: string; completed?: boolean; messages?: Array<[string, { exception_message?: string }]> }; outputs?: Record<string, { images?: Array<{ filename: string; subfolder: string; type: string }> }> }
-        >
-        const e = h[id]
-        if (e?.status?.status_str === 'error') {
-          const msg = e.status.messages?.find((m) => m[0] === 'execution_error')?.[1]?.exception_message
-          throw new ImageError(`Görsel üretilemedi: ${msg ?? 'ComfyUI hatası'}`, 'EXECUTION_ERROR')
-        }
-        const img = e?.outputs?.['10']?.images?.[0]
-        if (e?.status?.completed && img) {
-          const q = new URLSearchParams({ filename: img.filename, subfolder: img.subfolder, type: img.type })
-          const r = await fetch(`${base}/view?${q}`)
-          if (!r.ok) throw new ImageError(`Görsel alınamadı: HTTP ${r.status}`, 'FETCH_FAILED')
-          const png = Buffer.from(await r.arrayBuffer())
-          return { png, result: { width, height, steps, seed, elapsedSec: Math.round((Date.now() - t0) / 100) / 10, model: 'Z-Image Turbo' } }
-        }
-        await new Promise((r) => setTimeout(r, 400))
+      let png: Buffer
+      try {
+        png = await this.runOnce({ prompt, width, height, steps, seed }, signal)
+      } catch (err) {
+        // Hata kurtarma: bellek yetersizliğinde boştaki modeller boşaltılıp bir kez yeniden denenir
+        if (!(err instanceof ImageError) || err.code !== 'EXECUTION_ERROR' || !OOM_RE.test(err.message) || signal?.aborted) throw err
+        log.warn(`ComfyUI bellek yetersizliği; boştaki modeller boşaltılıp yeniden deneniyor: ${err.message.slice(0, 200)}`)
+        await this.opts.onOom?.().catch(() => {})
+        png = await this.runOnce({ prompt, width, height, steps, seed }, signal)
       }
+      lease?.markLoaded()
+      outcome = 'ok'
+      this.lastError = null
+      return { png, result: { width, height, steps, seed, elapsedSec: Math.round((Date.now() - t0) / 100) / 10, model: 'Z-Image Turbo' } }
+    } catch (err) {
+      if (signal?.aborted || (err instanceof ImageError && err.code === 'CANCELLED')) outcome = 'cancelled'
+      else this.lastError = err instanceof Error ? err.message.slice(0, 300) : String(err)
+      throw err
     } finally {
+      this.active = null
       this.busy--
       this.armIdle()
+      lease?.release(outcome)
+    }
+  }
+
+  private async runOnce(r: { prompt: string; width: number; height: number; steps: number; seed: number }, signal?: AbortSignal): Promise<Buffer> {
+    const base = await this.ensure()
+    const clientId = `cp-${process.pid}-${Date.now()}`
+    const prefix = `cp_${Date.now()}`
+    const wf = zImageWorkflow({ ...r, prefix })
+    const sub = await fetch(`${base}/prompt`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: wf, client_id: clientId }), signal })
+    const subJson = (await sub.json()) as { prompt_id?: string; error?: { message?: string }; node_errors?: unknown }
+    if (!sub.ok || !subJson.prompt_id) throw new ImageError(`ComfyUI işi reddetti: ${subJson.error?.message ?? sub.status} ${JSON.stringify(subJson.node_errors ?? '').slice(0, 300)}`, 'REJECTED')
+    const id = subJson.prompt_id
+    if (this.active) this.active.promptId = id
+    // İş kabul edildi: ağırlıklar GPU'ya yükleniyor/yüklü
+    this.modelsResident = true
+    const deadline = Date.now() + 15 * 60_000
+    for (;;) {
+      if (signal?.aborted) {
+        // İptal: çalışan iş kesilir, sıradaysa ComfyUI kuyruğundan silinir
+        await fetch(`${base}/interrupt`, { method: 'POST' }).catch(() => {})
+        await fetch(`${base}/queue`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ delete: [id] }) }).catch(() => {})
+        throw new ImageError('İptal edildi', 'CANCELLED')
+      }
+      if (Date.now() > deadline) throw new ImageError('Görsel üretimi zaman aşımına uğradı', 'TIMEOUT')
+      const h = (await (await fetch(`${base}/history/${id}`)).json()) as Record<
+        string,
+        { status?: { status_str?: string; completed?: boolean; messages?: Array<[string, { exception_message?: string }]> }; outputs?: Record<string, { images?: Array<{ filename: string; subfolder: string; type: string }> }> }
+      >
+      const e = h[id]
+      if (e?.status?.status_str === 'error') {
+        const msg = e.status.messages?.find((m) => m[0] === 'execution_error')?.[1]?.exception_message
+        throw new ImageError(`Görsel üretilemedi: ${msg ?? 'ComfyUI hatası'}`, 'EXECUTION_ERROR')
+      }
+      const img = e?.outputs?.['10']?.images?.[0]
+      if (e?.status?.completed && img) {
+        const q = new URLSearchParams({ filename: img.filename, subfolder: img.subfolder, type: img.type })
+        const resp = await fetch(`${base}/view?${q}`)
+        if (!resp.ok) throw new ImageError(`Görsel alınamadı: HTTP ${resp.status}`, 'FETCH_FAILED')
+        return Buffer.from(await resp.arrayBuffer())
+      }
+      await new Promise((res) => setTimeout(res, 400))
     }
   }
 
   private armIdle(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer)
+    this.idleAt = Date.now() + (this.opts.idleMs ?? 10 * 60_000)
     this.idleTimer = setTimeout(() => {
       if (this.busy === 0) this.dispose()
     }, this.opts.idleMs ?? 10 * 60_000)
@@ -230,6 +330,8 @@ export class ComfyService {
   dispose(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer)
     this.idleTimer = null
+    this.idleAt = null
+    this.modelsResident = false
     const p = this.proc
     this.proc = null
     this.base = null

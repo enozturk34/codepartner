@@ -15,6 +15,7 @@ import { createVideo, type VideoDeps } from '../video/video-service'
 import { findFfmpeg } from '../video/ffmpeg'
 import { readdir } from 'node:fs/promises'
 import { createLogger } from '../logger'
+import { ollamaKey, type ResourceManager } from '../resources/manager'
 import type { LocalAiEvent, LocalAiStatus, TtsEngine, TtsResult, TtsStyle, VoiceStatus } from '@shared/types'
 
 const log = createLogger('local-ai')
@@ -24,6 +25,8 @@ export interface LocalAiContext {
   ollama: OllamaManager
   tts: TtsService
   comfy: ComfyService
+  /** Aşama 10.7: kaynak yöneticisi (yoksa yükle/boşalt doğrudan Ollama'ya gider — testler) */
+  resources?: ResourceManager
   /** Önizleme dosyalarının klasörü (userData altında) */
   previewDir: string
   emit(ev: LocalAiEvent): void
@@ -77,12 +80,29 @@ export function registerLocalAiIpc(router: IpcRouter, ctx: LocalAiContext): void
     ac?.abort()
     return !!ac
   })
-  router.handle('localAi:load', S['localAi:load'], ({ name }) => ollama.load(name))
-  router.handle('localAi:unload', S['localAi:unload'], ({ name }) => ollama.unload(name))
+  // Aşama 10.7: yükleme zamanlayıcıdan geçer; aktif görevi olan model boşaltılmaz/silinmez
+  const res = ctx.resources
+  router.handle('localAi:load', S['localAi:load'], ({ name }) => (res ? res.load(name) : ollama.load(name)))
+  router.handle('localAi:unload', S['localAi:unload'], ({ name }) => (res ? res.unload(ollamaKey(name)) : ollama.unload(name)))
   router.handle('localAi:delete', S['localAi:delete'], async ({ name }) => {
+    res?.assertIdle(ollamaKey(name))
     log.info(`model siliniyor (kullanıcı onayıyla): ${name}`)
     await ollama.remove(name)
   })
+
+  // ---------- Aşama 10.7: kaynak paneli ----------
+  if (res) {
+    router.handle('resources:status', S['resources:status'], () => res.status())
+    router.handle('resources:unload', S['resources:unload'], ({ key }) => res.unload(key))
+    router.handle('resources:cancel', S['resources:cancel'], ({ id }) => res.scheduler.cancel(id))
+    router.handle('resources:advise', S['resources:advise'], ({ name }) => res.advise(name))
+    router.handle('resources:pin', S['resources:pin'], async ({ key, pinned }) => {
+      const cur = settings.get().resources.pinned.filter((k) => k !== key)
+      const next = settings.update({ resources: { pinned: pinned ? [...cur, key] : cur } }).resources
+      await res.applyPin(key, pinned).catch((err: unknown) => log.warn(`sabitleme uygulanamadı ${key}: ${String(err)}`))
+      return next
+    })
+  }
 
   // ---------- Türkçe ses ----------
   router.handle('voice:status', S['voice:status'], async ({ health }): Promise<VoiceStatus> => {
@@ -117,7 +137,8 @@ export function registerLocalAiIpc(router: IpcRouter, ctx: LocalAiContext): void
     const abs = path.join(ctx.previewDir, `speech-${process.pid}-${Date.now()}-${++seq}.wav`)
     const eng = o.engine ?? v.engine
     try {
-      const result = await tts.speak({ text, absPath: abs, engine: eng, style: eng === 'ahenk-cep' ? (o.style ?? v.style) : undefined, speed: o.speed ?? v.speed, steps: v.steps })
+      // Kullanıcının başlattığı önizleme/okuma: etkileşimli öncelik
+      const result = await tts.speak({ text, absPath: abs, engine: eng, style: eng === 'ahenk-cep' ? (o.style ?? v.style) : undefined, speed: o.speed ?? v.speed, steps: v.steps }, { priority: 'interactive', label: 'Sesli okuma / önizleme' })
       return { result, wavBase64: (await readFile(abs)).toString('base64') }
     } finally {
       await rm(abs, { force: true }).catch(() => {})
@@ -193,7 +214,7 @@ export function registerLocalAiIpc(router: IpcRouter, ctx: LocalAiContext): void
 
   router.handle('image:generate', S['image:generate'], async (req) => {
     const s = settings.get().image
-    const { png, result } = await ctx.comfy.generate({ width: s.width, height: s.height, steps: s.steps, ...req })
+    const { png, result } = await ctx.comfy.generate({ width: s.width, height: s.height, steps: s.steps, ...req }, undefined, { priority: 'interactive', label: 'Görsel önizleme (Ayarlar)' })
     return { result, pngBase64: png.toString('base64') }
   })
 }

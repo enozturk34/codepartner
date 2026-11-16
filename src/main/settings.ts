@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { PROVIDER_ID_RE, type AppSettings, type ModelRef } from '@shared/types'
 import { DEFAULT_ROUTING_WEIGHTS, type PinnableRole } from '@shared/routing-types'
+import { DEFAULT_PRIORITIES, RESOURCE_LIMITS } from '@shared/resource-types'
 import type { DeepPartial } from '@shared/ipc'
 import type { KeyValueRepo } from './persistence/repositories'
 
@@ -100,6 +101,22 @@ export const modesSchema = z.object({
   free: z.object({ allowCloud: z.boolean(), cloudAck: z.boolean(), allowMcp: z.boolean() })
 })
 
+const lim = (k: keyof typeof RESOURCE_LIMITS): z.ZodNumber => z.number().int().min(RESOURCE_LIMITS[k][0]).max(RESOURCE_LIMITS[k][1])
+const prioritySchema = z.enum(['interactive', 'orchestrator', 'coding', 'media', 'background'])
+export const resourcesSchema = z.object({
+  maxGpuPercent: lim('maxGpuPercent'),
+  maxRamPercent: lim('maxRamPercent'),
+  maxConcurrentModels: lim('maxConcurrentModels'),
+  maxConcurrentMedia: lim('maxConcurrentMedia'),
+  ollamaParallel: lim('ollamaParallel'),
+  keepAliveMin: lim('keepAliveMin'),
+  pinned: z.array(z.string().min(3).max(320).regex(/^(ollama|comfyui):/)).max(16),
+  autoUnload: z.boolean(),
+  autoQueue: z.boolean(),
+  // Beş sınıfın her biri tam bir kez (sıra kullanıcıya ait)
+  priorities: z.array(prioritySchema).length(5).refine((a) => new Set(a).size === 5, 'Öncelik sırası her sınıfı bir kez içermeli')
+})
+
 export const settingsSchema = z.object({
   ui: z.object({ fontSize: z.number().int().min(12).max(20) }),
   claudeAgent: claudeAgentSchema,
@@ -132,6 +149,7 @@ export const settingsSchema = z.object({
   orchestrator: orchestratorSchema,
   routing: routingSchema,
   modes: modesSchema,
+  resources: resourcesSchema,
   terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number().int().min(10).max(24) }),
   providers: z.object({
     ollama: z.object({ enabled: z.boolean(), baseUrl: httpUrl }),
@@ -173,6 +191,19 @@ export const DEFAULT_SETTINGS: AppSettings = {
   routing: { enabled: true, quality: 'balanced', latency: 'balanced', pins: {}, weights: { ...DEFAULT_ROUTING_WEIGHTS }, overrides: [] },
   // Varsayılan Manual: önceki sürümlerin davranışı (oturum modeli sabit, otomatik geçiş yok)
   modes: { default: 'manual', free: { allowCloud: false, cloudAck: false, allowMcp: false } },
+  // Aşama 10.7: güvenli varsayılanlar (VRAM'in %10'u masaüstü/oyun payı; tek medya işi yerine iki)
+  resources: {
+    maxGpuPercent: 90,
+    maxRamPercent: 85,
+    maxConcurrentModels: 2,
+    maxConcurrentMedia: 2,
+    ollamaParallel: 2,
+    keepAliveMin: 10,
+    pinned: [],
+    autoUnload: true,
+    autoQueue: true,
+    priorities: [...DEFAULT_PRIORITIES]
+  },
   terminal: { defaultShell: 'powershell', fontSize: 13 },
   providers: {
     ollama: { enabled: true, baseUrl: 'http://localhost:11434' },

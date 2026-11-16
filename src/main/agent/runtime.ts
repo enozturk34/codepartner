@@ -54,7 +54,7 @@ import { planCache, type CachePlan } from '../providers/prompt-cache'
 import { freshReplay, projectSnapshot, responseCacheEligible, responseCacheKey } from './response-cache'
 import { routeModel, type RouteCandidate } from './router'
 import { computePerformance } from '../usage/performance'
-import type { RouteDecision } from '@shared/types'
+import type { RouteDecision, WorkloadPriority } from '@shared/types'
 import { buildTextProtocolPrompt, parseTextToolCalls } from './text-protocol'
 import { MODE_LABEL } from '../permissions/permission-engine'
 import { createCheckpoint } from '../changes/checkpoints'
@@ -239,6 +239,16 @@ export interface AgentDeps {
   image?: { installed(): boolean; generate: ImageContext['generate']; describe?: () => MediaEngineInfo }
   /** Anlatımlı video (Aşama 10.3); available: FFmpeg ve ses ortamı hazır mı */
   video?: { available(): boolean; create: VideoContext['create']; describe?: () => MediaEngineInfo }
+  /**
+   * Kaynak yöneticisi (Aşama 10.7): yerel model çağrısından önce zamanlayıcı izni ve modelin önceden yüklenmesi.
+   * Yoksa çağrılar doğrudan sağlayıcıya gider (önceki davranış).
+   */
+  resources?: {
+    acquireLlm(
+      ref: ModelRef,
+      o: { priority: WorkloadPriority; label: string; owner?: string | null; signal?: AbortSignal; abort?: () => void; onQueued?: (reason: string) => void }
+    ): Promise<{ warning: string | null; waitedMs: number; release(outcome?: 'ok' | 'failed' | 'cancelled'): void }>
+  }
   /** Aşama 10.6: OpenRouter uç nokta fiyatları (testlerde sahte; yoksa gerçek HTTP) */
   freeEndpoints?: (baseUrl: string, modelId: string, signal?: AbortSignal) => Promise<OpenRouterEndpoint[]>
   /** Bilgisayar kontrolü altyapısı (yoksa ilgili araçlar devre dışı) */
@@ -409,7 +419,7 @@ export class AgentRuntime {
    * çalışır; ilk deneme, yeniden deneme ve yedek model aynı noktadan geçtiği için her denemede tekrarlanır.
    * Ayrıca OpenRouter isteğine sunucu tarafı $0 fiyat tavanı eklenir ve yanıttaki maliyet $0'dan farklıysa ihlal kaydedilir.
    */
-  private async *modelStream(run: Run, h: AgentHandle | null | undefined, ref: ModelRef, opts: StreamChatOptions): AsyncGenerator<ProviderChatEvent> {
+  private async *modelStream(run: Run, h: AgentHandle | null | undefined, ref: ModelRef, opts: StreamChatOptions, priority?: WorkloadPriority): AsyncGenerator<ProviderChatEvent> {
     const free = run.mode === 'free'
     const ctx = this.guardCtx(run, h, ref)
     if (free) {
@@ -417,16 +427,36 @@ export class AgentRuntime {
       const extra = this.guard.extraBody(ref.providerId)
       if (extra) opts = { ...opts, extraBody: { ...(opts.extraBody ?? {}), ...extra } }
     }
+    // Aşama 10.7: Free Mode denetiminden SONRA kaynak yöneticisi (yalnızca yerel modeller; model değiştirilmez)
+    const notify = (message: string, queued: boolean): void => {
+      if (run.sessionId && run.requestId) this.d.emit({ type: 'resource', sessionId: run.sessionId, requestId: run.requestId, message, queued })
+    }
+    const lease = this.d.resources
+      ? await this.d.resources.acquireLlm(ref, {
+          priority: priority ?? (h && !h.isMain ? 'coding' : 'interactive'),
+          label: `${h && !h.isMain ? h.name || 'Alt ajan' : 'Sohbet'} · ${ref.modelId}`,
+          owner: run.sessionId,
+          signal: opts.signal,
+          abort: () => (h ?? run).controller?.abort(),
+          onQueued: (reason) => notify(`${ref.modelId} sırada bekliyor: ${reason}`, true)
+        })
+      : null
+    if (lease?.warning) notify(`${ref.modelId}: ${lease.warning}`, false)
+    let outcome: 'ok' | 'failed' | 'cancelled' = 'failed'
     try {
       for await (const ev of this.stream(opts)) {
         if (free && ev.type === 'usage') this.guard.postCall(ref, ev.costUsd, ctx)
         yield ev
       }
+      outcome = opts.signal?.aborted ? 'cancelled' : 'ok'
     } catch (err) {
+      if (opts.signal?.aborted) outcome = 'cancelled'
       const msg = err instanceof Error ? err.message : String(err)
       // OpenRouter: hesabın veri politikası modeli engelliyorsa (10.5.1 R5) model bu oturumda Free Mode'da kullanılmaz
       if (free && /data policy|guardrail|training violation/i.test(msg)) this.guard.markUnavailable(ref, `Hesabın veri politikası bu modeli engelliyor (${msg.slice(0, 160)})`)
       throw err
+    } finally {
+      lease?.release(outcome)
     }
   }
 
@@ -2121,7 +2151,7 @@ export class AgentRuntime {
         headers,
         stream: provider.streaming(central.ref.modelId),
         extraBody: provider.extraBody
-      })) {
+      }, 'orchestrator')) {
         if (ev.type === 'text') text += ev.delta
         else if (ev.type === 'usage') {
           const { type: _t, ...u } = ev
@@ -2420,7 +2450,7 @@ export class AgentRuntime {
       headers,
       stream: provider.streaming(session.modelId!),
       extraBody: provider.extraBody
-    })) {
+    }, 'background')) {
       if (ev.type === 'text') text += ev.delta
       else if (ev.type === 'usage') {
         const { type: _t, ...u } = ev

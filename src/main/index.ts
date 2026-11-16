@@ -27,9 +27,10 @@ import { OllamaManager } from './local-ai/ollama-manager'
 import { TtsService } from './voice/tts-service'
 import { ComfyService } from './image/comfy-service'
 import { createVideo } from './video/video-service'
-import { ffmpegCached, findFfmpeg } from './video/ffmpeg'
+import { ffmpegCached, findFfmpeg, setFfmpegGate } from './video/ffmpeg'
 import { videoDeps } from './ipc/local-ai'
-import { freeVramFor, readGpus } from './local-ai/gpu'
+import { ResourceManager } from './resources/manager'
+import { HardwareMonitor } from './resources/hardware'
 import { createMainWindow, getMainWindow, isTrustedSender, DEV_URL } from './window'
 import { createLogger } from './logger'
 import type { EventChannel, EventMap } from '@shared/ipc'
@@ -53,6 +54,7 @@ if (!app.requestSingleInstanceLock()) {
   let mcp: McpManager | null = null
   let tts: TtsService | null = null
   let comfy: ComfyService | null = null
+  let resources: ResourceManager | null = null
 
   const emit = <C extends EventChannel>(channel: C, payload: EventMap[C]): void => {
     const win = getMainWindow()
@@ -117,23 +119,43 @@ if (!app.requestSingleInstanceLock()) {
     registry.setDynamicSource(() => mcpRef.toolDefinitions())
     // Türkçe ses (Aşama 10.1): yardımcı süreç yalnızca ilk kullanımda başlar
     // CODEPARTNER_TTS_RUNTIME: testlerde kurulu ses ortamını ayrı kullanıcı verisiyle paylaşmak için
-    tts = new TtsService({ runtimeDir: process.env.CODEPARTNER_TTS_RUNTIME || path.join(app.getPath('userData'), 'runtimes', 'tts'), threads: () => settings.get().voice.threads })
+    // Aşama 10.7: kaynak yöneticisi — servisler oluşturulurken kapılar geç bağlanır (döngüsel bağımlılık yok)
+    let rm: ResourceManager | null = null
+    tts = new TtsService({
+      runtimeDir: process.env.CODEPARTNER_TTS_RUNTIME || path.join(app.getPath('userData'), 'runtimes', 'tts'),
+      threads: () => settings.get().voice.threads,
+      gate: (meta, signal) => rm!.gateCpu('tts', meta, signal)
+    })
     const ttsRef = tts
-    // Görsel üretimi (Aşama 10.2): ComfyUI yalnızca ilk kullanımda başlar, boşta kapanır
+    // Görsel üretimi (Aşama 10.2): ComfyUI yalnızca ilk kullanımda başlar, boşta kapanır.
+    // VRAM: önceki "görselden önce tüm LLM'leri boşalt" kancası yerine zamanlayıcı yalnızca BOŞTAKİ modelleri boşaltır.
     const ollamaMgr = new OllamaManager(() => settings.get().providers.ollama.baseUrl)
     comfy = new ComfyService({
       runtimeDir: process.env.CODEPARTNER_COMFY_RUNTIME || path.join(app.getPath('userData'), 'runtimes', 'comfyui'),
-      freeVram: async () => {
-        if (!settings.get().image.autoUnloadLlm) return
-        const freed = await freeVramFor(7500, {
-          gpus: readGpus,
-          loadedModels: async () => (await ollamaMgr.list().catch(() => [])).filter((m) => m.loaded).map((m) => m.name),
-          unload: (n) => ollamaMgr.unload(n)
-        })
-        if (freed.length) log.info(`görsel üretimi için VRAM boşaltıldı: ${freed.join(', ')}`)
-      }
+      gate: (meta, signal) => rm!.gateImage(meta, signal),
+      onOom: () => rm!.recoverOom()
     })
     const comfyRef = comfy
+    const monitor = new HardwareMonitor({
+      diskPaths: () => [
+        { label: 'Kullanıcı verisi', path: app.getPath('userData') },
+        { label: 'Ollama modelleri', path: process.env.OLLAMA_MODELS || path.join(app.getPath('home'), '.ollama', 'models') }
+      ],
+      known: () => rm?.knownProcesses() ?? {}
+    })
+    rm = new ResourceManager({
+      settings: () => settings.get().resources,
+      imageMayUnloadLlm: () => settings.get().image.autoUnloadLlm,
+      ollama: ollamaMgr,
+      comfy: comfyRef,
+      tts: ttsRef,
+      monitor,
+      kv: repos.kv,
+      emit: (ev) => emit('resources:event', ev)
+    })
+    resources = rm
+    const rmRef = rm
+    setFfmpegGate((label, signal) => rmRef.gateCpu('ffmpeg', { label }, signal))
     // Video (Aşama 10.3): FFmpeg açılışta aranır; Ayarlar → Video durumu yeniden arar
     void findFfmpeg()
     agent = new AgentRuntime({
@@ -145,6 +167,7 @@ if (!app.requestSingleInstanceLock()) {
       ptys,
       backups: new BackupStore(path.join(app.getPath('userData'), 'backups')),
       providers,
+      resources: rmRef,
       voice: { installed: () => ttsRef.installed(), speak: (r) => ttsRef.speak(r) },
       image: { installed: () => comfyRef.installed(), generate: (r, signal) => comfyRef.generate(r, signal) },
       video: {
@@ -219,6 +242,7 @@ if (!app.requestSingleInstanceLock()) {
       ollama: ollamaMgr,
       tts: ttsRef,
       comfy: comfyRef,
+      resources: rmRef,
       previewDir: path.join(app.getPath('userData'), 'voice-preview'),
       emit: (ev) => emit('localAi:event', ev)
     })
@@ -250,7 +274,20 @@ if (!app.requestSingleInstanceLock()) {
     app.quit()
   })
 
-  app.on('before-quit', () => {
+  // Aşama 10.7: güvenli kapanış — kaynak yöneticisi bir kez beklenir (en fazla ~3 sn), sonra çıkış sürer
+  let resourcesClosed = false
+  app.on('before-quit', (e) => {
+    if (resources && !resourcesClosed) {
+      e.preventDefault()
+      resourcesClosed = true
+      agent?.cancelAll()
+      void resources
+        .shutdown()
+        .then((r) => log.info(`kaynaklar kapatıldı: ${r.unloaded.length} sabit model boşaltıldı, ${r.ffmpegKilled} FFmpeg süreci sonlandırıldı`))
+        .catch((err: unknown) => log.warn('kaynak kapanışı', err))
+        .finally(() => app.quit())
+      return
+    }
     agent?.cancelAll()
     void agent?.bridge.stop()
     ptys?.disposeAll()

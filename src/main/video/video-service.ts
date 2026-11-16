@@ -89,7 +89,7 @@ export async function createVideo(req: VideoRequest, outAbs: string, deps: Video
       // 3) Klip
       onProgress({ stage: 'clip', scene: i + 1, scenes: N, message: `Sahne ${i + 1}/${N}: klip oluşturuluyor` })
       const clip = path.join(work, `clip${i}.mp4`)
-      await runFfmpeg(ff.ffmpeg, sceneClipArgs({ image, audio, durationSec: dur, width: fmt.width, height: fmt.height, motion, zoomIn: i % 2 === 0, out: clip }), { cwd: work, signal })
+      await runFfmpeg(ff.ffmpeg, sceneClipArgs({ image, audio, durationSec: dur, width: fmt.width, height: fmt.height, motion, zoomIn: i % 2 === 0, out: clip }), { cwd: work, signal, label: `Video sahne klibi ${i + 1}/${N}` })
       clips.push(clip)
       t += dur
     }
@@ -100,7 +100,7 @@ export async function createVideo(req: VideoRequest, outAbs: string, deps: Video
     const burn = subtitles && cues.length > 0
     if (burn) writeFileSync(path.join(work, 'subs.srt'), buildSrt(cues), 'utf8')
     const tmpOut = path.join(work, 'out.mp4')
-    await runFfmpeg(ff.ffmpeg, concatArgs('list.txt', tmpOut, burn, fmt.height), { cwd: work, signal })
+    await runFfmpeg(ff.ffmpeg, concatArgs('list.txt', tmpOut, burn, fmt.height), { cwd: work, signal, label: 'Video birleştirme' })
     copyFileSync(tmpOut, outAbs)
     let srtPath: string | null = null
     if (burn) {

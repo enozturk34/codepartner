@@ -5,7 +5,9 @@ export * from './agent-types'
 export * from './local-ai-types'
 export * from './orchestrator-types'
 export * from './routing-types'
+export * from './resource-types'
 import type { ImageSettings, VideoSettings, VoiceSettings } from './local-ai-types'
+import type { ResourceSettings } from './resource-types'
 import type { OrchestratorSettings } from './orchestrator-types'
 import type { RoutingSettings } from './routing-types'
 
@@ -358,6 +360,8 @@ export interface AppSettings {
   routing: RoutingSettings
   /** Birleşik çalışma modları: Manual / Intelligent / Free (Aşama 10.6) */
   modes: ModesSettings
+  /** GPU/sistem kaynak yöneticisi ve model zamanlayıcı (Aşama 10.7) */
+  resources: ResourceSettings
   terminal: { defaultShell: ShellId; fontSize: number }
   providers: {
     ollama: ProviderEndpointSettings
@@ -495,6 +499,8 @@ export type ChatStreamEvent =
   | Ev<'route', { from: ModelRef | null; to: ModelRef; applied: boolean; reason: string }>
   /** Çalışma modu (10.6): görev başında uygulanan mod, kullanılan model (Manual/Free) ve kullanıcıya notlar */
   | Ev<'mode', { mode: OperatingMode; model: ModelRef | null; notes: string[] }>
+  /** Kaynak yöneticisi (10.7): model sırada bekliyor / yetersiz kaynakla başladı */
+  | Ev<'resource', { message: string; queued: boolean }>
   | Ev<'done', { message: Message | null }>
   | Ev<'error', { error: string; message: Message | null }>
 

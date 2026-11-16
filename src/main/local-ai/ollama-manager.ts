@@ -69,8 +69,27 @@ export class OllamaManager {
     })
   }
 
+  /** Bellekteki modeller (Ollama /api/ps) */
+  async ps(signal?: AbortSignal): Promise<Array<{ name: string; sizeBytes: number | null; vramBytes: number | null; contextLength: number | null; expiresAt: number | null }>> {
+    const { models } = await fetchJson<{ models: Ps[] }>(`${this.root()}/api/ps`, { signal, timeoutMs: 3000 })
+    return (models ?? []).map((p) => ({ name: p.name, sizeBytes: p.size ?? null, vramBytes: p.size_vram ?? null, contextLength: p.context_length ?? null, expiresAt: p.expires_at ? Date.parse(p.expires_at) : null }))
+  }
+
+  /** Model ayrıntıları (mimari bilgisi VRAM tahmini için; model yüklenmez) */
+  async show(name: string, signal?: AbortSignal): Promise<{ modelInfo: Record<string, unknown>; quantization: string | null; capabilities: string[] }> {
+    if (!validModelName(name)) throw new Error('Geçersiz model adı')
+    const j = await fetchJson<{ model_info?: Record<string, unknown>; details?: { quantization_level?: string }; capabilities?: string[] }>(`${this.root()}/api/show`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: name }),
+      signal,
+      timeoutMs: 5000
+    })
+    return { modelInfo: j.model_info ?? {}, quantization: j.details?.quantization_level ?? null, capabilities: j.capabilities ?? [] }
+  }
+
   /** Modeli belleğe yükler (boş istem) ve keepAlive süresince tutar */
-  async load(name: string, keepAlive = '10m', signal?: AbortSignal): Promise<void> {
+  async load(name: string, keepAlive: string | number = '10m', signal?: AbortSignal): Promise<void> {
     if (!validModelName(name)) throw new Error('Geçersiz model adı')
     await fetchJson(`${this.root()}/api/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: name, keep_alive: keepAlive }), signal, timeoutMs: 10 * 60_000 })
   }
