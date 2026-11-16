@@ -1,27 +1,32 @@
-# CodePartner 1.0.2 — Sürüm Notları
+# Değişiklik günlüğü
+
+Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
+
+## 1.0.2
 
 Tarih: 2026-11-16 · Önceki sürüm: 1.0.1 · Kurulum dosyası: `CodePartner-Setup-1.0.2.exe` · Veritabanı şeması değişmedi (13)
 
-## Yeni
+### Yeni
 - **Sohbete dosya ekleme.** Yazma kutusunda ataş, sürükle-bırak ve Ctrl+V. Resimler (PNG, JPG, WebP, GIF) görsel okuyabilen modele resim olarak gider; PDF ve Word (.docx) dosyalarının metni çıkarılıp mesaja eklenir; metin/kod dosyaları doğrudan eklenir. Desteklenmeyen ya da uzantısı değiştirilmiş dosyalar gerekçesiyle reddedilir. Seçili model görsel okuyamıyorsa kartta uyarı çıkar.
 - **Sesli mesaj.** Mikrofon düğmesiyle konuşun; konuşma bilgisayardaki Whisper ile yazıya çevrilip yazma kutusuna eklenir (gözden geçirip gönderilir). Ses bilgisayardan çıkmaz, ücret yoktur, model indirilmez.
 - **Mod seçicileri yazma kutusunda.** Manual / Intelligent / Free ve izin modu (Onay iste / Otomatik / İzinleri atla) gönder düğmesinin yanında; Shift+Tab ile Onay iste ↔ Otomatik.
 
-## Düzeltmeler
+### Düzeltmeler
 - Açık sohbet yokken Claude Code modeli seçilince çıkan "defaultModel.providerId Geçersiz sağlayıcı kimliği" hatası giderildi.
+- "Claude merkezi model için bulut veri paylaşımı onayı verilmemiş" hatası: model seçicide Claude'u seçip onaylamak artık bu onayı da verir; Ayarlar → Claude Agent'ta "Claude'a veri gönderme onayı" anahtarı eklendi.
 
-## Bilinen sınırlamalar
+### Bilinen sınırlamalar
 - Sesli mesaj, bilgisayarda kurulu bir `faster-whisper` ortamı ve önbellekteki Whisper modeli gerektirir (bu bilgisayarda lemo-opuscar ortamı kullanılıyor); yoksa mikrofon düğmesi gerekçesiyle kapalı olur. Kaydı çözmek için FFmpeg gerekir.
 - Claude Code (CLI) yolunda resimler modele iletilemez; belgeler iletilir.
 - Taranmış (metinsiz) PDF'ler okunamaz; sayfaları resim olarak ekleyin.
 
 ---
 
-# CodePartner 1.0.1 — Sürüm Notları
+## 1.0.1
 
 Tarih: 2026-11-16 · Önceki sürüm: 1.0.0 · Kurulum dosyası: `CodePartner-Setup-1.0.1.exe` · Veritabanı şeması değişmedi (13)
 
-## Yeni ve iyileştirilenler
+### Yeni ve iyileştirilenler
 - **Projeyi listeden kaldırma.** Proje seçicide ve hoş geldin ekranında çöp kutusu (onaylı). Diskten silinmiş klasörler "bulunamadı" olarak işaretlenir, açılmaya çalışılmaz, tıklanınca kaldırma onayı gelir. Yalnızca CodePartner kaydı ve o projenin sohbetleri silinir; diskteki dosyalara dokunulmaz. Çalışan görevi olan proje kaldırılamaz.
 - **Claude kimlik doğrulaması netleşti.** Ayarlar → Claude Agent'ta "Claude modelleri şu an: aboneliğinizle / API anahtarınızla" satırı; beyan kutuları işaretlendiği anda kaydedilir; geçmeyen kontroller için adım adım yapılacaklar ("claude auth login", kopyalanabilir) ve "Abonelik modunu etkinleştir" düğmesi. "Girişi aç" düğmesinin adı "Console girişini aç" oldu (CLI'ı API anahtarı girişine geçirdiği açıkça yazıyor).
 - **Model seçicide tek tık Abonelik ↔ API.** Claude Code bölümünde "Çalışma şekli: Abonelik | API". Abonelik yalnızca uygunluk kontrolleri geçtiyse seçilebilir; seçim kalıcı varsayılandır. Abonelik geçersizleşirse sessizce ücretli API'ye geçilmez.
@@ -29,36 +34,36 @@ Tarih: 2026-11-16 · Önceki sürüm: 1.0.0 · Kurulum dosyası: `CodePartner-Se
 - **Kullanım ekranı.** Kenar çubuğunda "Kullanım": Claude Code aboneliği kotası, Claude API harcaması (bugün / 7 gün / 30 gün / toplam) ve OpenRouter anahtar limitinden kalan tutar ile harcama. Anthropic kalan bakiyeyi normal API anahtarıyla vermediği için Claude Console faturalandırma bağlantısı gösterilir.
 - **Bulut modellerine çıktı üst sınırı.** Bulut modellerine yanıt başına `max_tokens` gönderilir (varsayılan 16K; Ayarlar → Ajan → "Bulut modeli çıktı sınırı": 4K–64K veya Sınırsız). Modelin kendi sınırı daha küçükse o geçerlidir; yerel modellere uygulanmaz. Yanıt sınırda kesilirse sohbette uyarı görünür.
 
-## Yükseltme
+### Yükseltme
 - 1.0.0 kuruluysa yeni kurulum dosyasını üzerine kurun; ayarlar, şifreli anahtarlar, projeler ve sohbetler korunur (şema değişikliği yok). Yeni ayar (`cloudMaxOutputTokens`) mevcut ayarlarla varsayılan değerinden birleştirilir.
 
 ---
 
-# CodePartner 1.0.0 — Sürüm Notları
+## 1.0.0
 
 Tarih: 2026-11-16 · Önceki sürüm: 0.5.0 · Platform: Windows 10/11 x64 · Kurulum dosyası: `CodePartner-Setup-1.0.0.exe` (NSIS, kullanıcı başına kurulum)
 
 1.0.0 bir **son kalite kontrol** sürümüdür: yeni özellik eklenmedi. Mevcut sistemler baştan sona denetlendi, bulunan hatalar düzeltildi ve gerçek modeller, gerçek GPU ve gerçek kurulumla test edildi.
 
-## Düzeltmeler
+### Düzeltmeler
 - **Uzun yanıtlar artık yarıda kesilmiyor.** Model akışında 120 saniyelik bağlantı zaman aşımı yanıtın tamamına uygulanıyordu; 2 dakikadan uzun süren her yanıt (uzun kod yazan yerel model, yavaş bulut model) "The operation was aborted due to timeout" hatasıyla kesiliyordu. Artık bağlantı süresi yalnızca yanıt başlayana kadar geçerli; yanıt sırasında 3 dakika hiç veri gelmezse "Akış koptu" hatası verilir. Gerçek Orchestrator testindeki kararsız plan onayı adımı (S10) bu düzeltmeyle geçti.
 - **Yanıt vermeyen bulut model tekrar tekrar seçilmiyor.** Akıllı yönlendirme (Intelligent), zaman aşımına uğrayan bir bulut modelini 15 dakika boyunca otomatik seçmez ve bir sonraki uygun modele geçer. Manual modda seçtiğiniz model değiştirilmez; yerel modeller etkilenmez.
 - **Kapanışta artık süreç kalmıyor.** Creative Studio'dan başlatılan oluşturma ve sağlık kontrolü işleri uygulama kapanırken iptal edilir; oluşturucu süreç ağacı (Node + headless Chrome) sonlandırılır.
 - Gerçek test koşucusu Anthropic anahtarını da uygulamanın şifreli deposundan okur (anahtarı tekrar yapıştırmanız gerekmez).
 
-## Doğrulananlar (özet)
+### Doğrulananlar (özet)
 - Birim/entegrasyon: 37 dosya, tümü PASS.
 - E2E (kaynaktan): 53/53 PASS — ilk kez **gerçek ComfyUI + Z-Image Turbo** ile arayüzden görsel üretimi ve **gerçek Türkçe ses + FFmpeg** ile video adımları dahil.
 - Gerçek modeller: Ollama gemma4:12b ile Orchestrator, Anthropic API (Opus 5.5, önbellek), Claude Code (API anahtarı modu, gerçek araç kullanımı ve iptal), OpenRouter yönlendirici (gerçek çağrı, karar kaydı, maliyet eşleşmesi).
 - Kurulum: temiz kurulum, kurulu exe ile E2E, 0.5.0 → 1.0.0 yükseltme, kaldırma ve yeniden kurulum; paketin son kaynak kodunu içerdiği dosya özetleriyle doğrulandı.
-Ayrıntı: `CODEPARTNER_FINAL_TEST_REPORT.md`.
+Ayrıntı: rapor (git geçmişinde).
 
-## Yükseltme
+### Yükseltme
 - 0.5.0 (veya daha eski) kuruluysa yeni kurulum dosyasını aynı klasöre kurun. Ayarlar, şifreli API anahtarları, projeler, oturumlar, sohbet geçmişi ve hafıza korunur. Bu sürümde veritabanı şema değişikliği yoktur (şema 13).
 - "CodePartner ile aç" sağ tık menüsü yükseltmede korunur, kaldırmada silinir.
 - Otomatik güncelleme yoktur.
 
-## Bilinen sınırlamalar
+### Bilinen sınırlamalar
 - **Kurulum dosyası imzasızdır.** İlk çalıştırmada Windows SmartScreen "Windows kişisel bilgisayarınızı korudu" uyarısı gösterebilir (Ek bilgi → Yine de çalıştır).
 - **Claude Code abonelik modu** bu bilgisayarda kapalı (Ayarlar → Claude Agent'ta abonelik modu, beyanlar ve veri onayı sizin kararınız); API anahtarı modu çalışır.
 - **OpenRouter ücretsiz modeller:** hesabınızın gizlilik ayarı ücretsiz (girdileri eğitimde kullanabilen) modellerin çoğunu engelliyor; https://openrouter.ai/settings/privacy. Bazı ücretsiz modeller sağlayıcı tarafında hız sınırına (HTTP 429) takılabilir.

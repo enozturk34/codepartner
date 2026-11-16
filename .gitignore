@@ -22,3 +22,5 @@ tests/live/last-resources.json
 tests/live/resources-out/
 tests/live/last-creative.json
 tests/live/creative-out/
+# Gerçek (canlı) test çıktıları — her çalıştırmada yeniden üretilir
+tests/live/last-*.json
