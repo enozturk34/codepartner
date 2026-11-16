@@ -1565,6 +1565,81 @@ try {
       assert.match(await page.getByRole('dialog').innerText(), /sonnet[\s\S]*Claude Code \(Anthropic\)/)
       await page.getByRole('button', { name: 'Vazgeç' }).click()
       console.log(`    (Claude Code CLI ${cli.data.cli.version} bulundu; onay penceresinde vazgeçildi)`)
+
+      // 1.0.2: model seçicide Claude onayı = Claude'a veri gönderme onayı (kullanıcının "onay verilmemiş" hatası)
+      const settingsNow = async () =>
+        page.evaluate(async () => {
+          const r = await window.codepartner.invoke('settings:get')
+          return r.ok ? r.data : null
+        })
+      const prevAck = (await settingsNow())!.claudeAgent.dataAck
+      const off = await page.evaluate(() => window.codepartner.invoke('claudeAgent:setDataAck', { enabled: false }))
+      assert.ok(off.ok)
+      // Açık onay olmadan açılamaz (arka uç)
+      const noAck = await page.evaluate(() => window.codepartner.invoke('claudeAgent:setDataAck', { enabled: true }))
+      assert.ok(!noAck.ok && noAck.code === 'CLOUD_ACK_REQUIRED')
+      // Vazgeç onay vermez
+      assert.equal((await settingsNow())!.claudeAgent.dataAck, false, 'vazgeçince veri onayı açılmamalı')
+      const prevModel = await page.evaluate(async () => {
+        const p = await window.codepartner.invoke('projects:list')
+        const s = p.ok ? await window.codepartner.invoke('sessions:list', { projectId: p.data[0]!.id }) : null
+        const main = s && s.ok ? s.data.find((x) => !x.title.startsWith('[Benchmark]')) : null
+        return main ? { id: main.id, providerId: main.providerId, modelId: main.modelId } : null
+      })
+      await page.getByTestId('model-picker').first().click()
+      await page.getByTestId('claude-code-haiku').click()
+      await page.getByText('Bulut modeline geçilsin mi?').waitFor()
+      await page.getByTestId('cloud-consent-confirm').click()
+      const t0 = Date.now()
+      while (!(await settingsNow())!.claudeAgent.dataAck && Date.now() - t0 < 5000) await page.waitForTimeout(100)
+      assert.equal((await settingsNow())!.claudeAgent.dataAck, true, 'model seçicideki onay Claude veri onayını açmalı')
+      // Üst çubuk: "Bulut: Claude Code" (önceden "Bulut: bulut")
+      await page.getByText('Bulut: Claude Code').first().waitFor({ timeout: 5000 })
+      // Ayarlar → Claude Agent: anahtar görünür ve açık; kapatılır, onay penceresiyle yeniden açılır
+      await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+      await page.getByRole('button', { name: 'Claude Agent', exact: true }).click()
+      const ackRow = page.getByTestId('claude-data-ack')
+      await page.locator('[data-testid="claude-data-ack"][data-on="true"]').waitFor({ timeout: 10000 })
+      await ackRow.getByRole('switch').click()
+      await page.locator('[data-testid="claude-data-ack"][data-on="false"]').waitFor({ timeout: 5000 })
+      await ackRow.getByRole('switch').click()
+      await page.getByText("Claude'a veri gönderilsin mi?").waitFor()
+      await page.getByRole('button', { name: 'Onaylıyorum' }).click()
+      await page.locator('[data-testid="claude-data-ack"][data-on="true"]').waitFor({ timeout: 5000 })
+      await page.screenshot({ path: path.join(shots, '54b-claude-data-ack.png') })
+      await page.getByRole('button', { name: 'Sohbete dön' }).click()
+      // Sonraki adımlar için önceki model ve onay durumu geri yüklenir
+      // Önceki model arayüzden geri seçilir (ekran durumu da güncellenir); bulut modeline dönüşte onay penceresi onaylanır
+      assert.ok(prevModel?.providerId === 'ollama' || prevModel?.providerId === 'openrouter', `beklenmeyen önceki model: ${JSON.stringify(prevModel)}`)
+      const label =
+        prevModel!.providerId === 'openrouter'
+          ? await page.evaluate(async (id) => {
+              const c = await window.codepartner.invoke('providers:catalog', { providerId: 'openrouter' })
+              return c.ok ? (c.data.find((m) => m.id === id)?.displayName ?? id) : id
+            }, prevModel!.modelId!)
+          : prevModel!.modelId!
+      await page.getByTestId('model-picker').first().click()
+      await page
+        .getByTestId(prevModel!.providerId === 'openrouter' ? 'picker-openrouter' : 'picker-local')
+        .getByRole('menuitem', { name: new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) })
+        .first()
+        .click()
+      if (prevModel!.providerId === 'openrouter') {
+        await page.getByText('Bulut modeline geçilsin mi?').waitFor()
+        await page.getByTestId('cloud-consent-confirm').click()
+      }
+      const t1 = Date.now()
+      const cur = async () =>
+        page.evaluate(async (id) => {
+          const p = await window.codepartner.invoke('projects:list')
+          const s = p.ok ? await window.codepartner.invoke('sessions:list', { projectId: p.data[0]!.id }) : null
+          const x = s && s.ok ? s.data.find((y) => y.id === id) : null
+          return x ? `${x.providerId}/${x.modelId}` : null
+        }, prevModel!.id)
+      const want = `${prevModel!.providerId}/${prevModel!.modelId}`
+      while ((await cur()) !== want && Date.now() - t1 < 5000) await page.waitForTimeout(100)
+      assert.equal(await cur(), want)
+      await page.evaluate((v) => (v ? window.codepartner.invoke('claudeAgent:setDataAck', { enabled: true, ack: true }) : window.codepartner.invoke('claudeAgent:setDataAck', { enabled: false })), prevAck)
     } else {
       assert.match(await sec.innerText(), /CLI kurulu değil/)
       await page.keyboard.press('Escape')

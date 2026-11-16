@@ -38,7 +38,7 @@ export function Header() {
       ? { providerId: session.providerId as ModelRef['providerId'], modelId: session.modelId }
       : (settings?.defaultModel ?? null)
   const cloudName = isCloudProvider(statuses, currentRef?.providerId)
-    ? (providerOf(statuses, currentRef?.providerId)?.name ?? (currentRef?.providerId === 'openrouter' ? 'OpenRouter' : 'bulut'))
+    ? (providerOf(statuses, currentRef?.providerId)?.name ?? (currentRef?.providerId === 'openrouter' ? 'OpenRouter' : currentRef?.providerId === 'claude-agent' ? 'Claude Code' : 'bulut'))
     : null
 
   return (

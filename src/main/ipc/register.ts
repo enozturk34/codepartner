@@ -7,6 +7,7 @@ import { createCheckpoint, restoreCheckpoint } from '../changes/checkpoints'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import type { AccountUsageReport, AppInfo, ChatAttachment, ChatAttachmentDraft, PermissionMode, ToolCallView, ToolRisk } from '@shared/types'
 import type { ChatAttachmentStore } from '../attachments/chat-attachments'
+import { CLAUDE_CODE_PROVIDER } from '@shared/types'
 import type { SpeechToText } from '../voice/speech-to-text'
 import type { IpcRouter } from './router'
 import { invokeSchemas as S, sendSchemas as T } from './schemas'
@@ -143,6 +144,8 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     if (agent.isBusy(id)) throw new Error('Ajan çalışırken model değiştirilemez; önce durdurun veya görev bitsin.')
     const s = repos.sessions.setModel(id, model.providerId, model.modelId)
     rememberModel(model)
+    // Model seçicide Claude Code için verilen bulut onayı, Claude'a veri gönderme onayıdır (ayrıca sorulmaz)
+    if (model.providerId === CLAUDE_CODE_PROVIDER && cloudAck && !settings.get().claudeAgent.dataAck) settings.update({ claudeAgent: { dataAck: true } })
     return s
   })
   router.handle('sessions:delete', S['sessions:delete'], ({ id }) => {
@@ -723,6 +726,11 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     return settings.update({
       claudeAgent: { subscriptionAttest: { commercialTerms, ownAccount, at: Date.now() }, ...(both ? {} : { authMode: 'api_key' as const }) }
     })
+  })
+  // Claude'a veri gönderme onayı: açmak için açık onay; kapatınca Claude modelleri/alt ajanları çalışmaz (sessizce açılmaz)
+  router.handle('claudeAgent:setDataAck', S['claudeAgent:setDataAck'], ({ enabled, ack }) => {
+    if (enabled && !ack) throw Object.assign(new Error("Claude'a veri gönderme onayı için açık onay gerekir."), { code: 'CLOUD_ACK_REQUIRED' })
+    return settings.update({ claudeAgent: { dataAck: enabled } })
   })
   router.handle('claudeAgent:setKey', S['claudeAgent:setKey'], ({ key }) => {
     if (!secrets.available) throw Object.assign(new Error('İşletim sistemi şifrelemesi kullanılamıyor; anahtar kaydedilmedi.'), { code: 'ENCRYPTION_UNAVAILABLE' })

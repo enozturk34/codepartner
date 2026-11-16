@@ -192,7 +192,7 @@ function claudeEntry(c: NonNullable<RegistrySources['claude']>): RegistryEntry {
   const reasons: string[] = []
   if (!c.bridge) reasons.push('Claude Agent arka ucu yüklenmedi')
   if (!c.installed) reasons.push('Claude Code CLI kurulu değil')
-  if (!c.dataAck) reasons.push('Bulut veri paylaşımı onayı yok (Ayarlar → Claude Agent)')
+  if (!c.dataAck) reasons.push("Claude'a veri gönderme onayı yok (Ayarlar → Claude Agent)")
   return {
     ref: { providerId: 'claude-agent', modelId: 'default' },
     displayName: `Claude Agent (${c.model || 'CLI varsayılanı'})`,
@@ -262,8 +262,8 @@ function mediaEntry(p: {
 /** Kurulu yerel medya motorları (gerçekte ne kuruluysa) */
 export function mediaEntries(m: RegistrySources['media']): RegistryEntry[] {
   const verified = (note: string): CapValue => cv('yes', 'provider_verified', note)
-  const ttsOff = 'Kapalı (Ayarlar → Ses)'
-  const ttsMissing = 'Kurulu değil (Ayarlar → Yerel modeller ve ses)'
+  const ttsOff = 'Kapalı (Ayarlar → Ses (Türkçe))'
+  const ttsMissing = 'Kurulu değil (Ayarlar → Ses (Türkçe))'
   return [
     mediaEntry({
       id: 'tts:ema',

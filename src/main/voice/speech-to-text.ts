@@ -155,7 +155,7 @@ export class SpeechToText {
       } catch (err) {
         throw new Error(`Ses kaydı çözülemedi: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`)
       }
-      if (!converted && ext !== 'wav') throw new Error('Sesli mesaj için FFmpeg gerekli (kayıt çözülemiyor). Ayarlar → Video bölümünden FFmpeg durumunu kontrol edin.')
+      if (!converted && ext !== 'wav') throw new Error('Sesli mesaj için FFmpeg gerekli (kayıt çözülemiyor). Ayarlar → Video üretimi bölümünden FFmpeg durumunu kontrol edin.')
       const r = await (this.o.run ?? defaultRunner)(st.python, ['-c', TRANSCRIBE, converted ? pcm : file, language, this.model], 180_000)
       if (r.code !== 0) throw new Error(`Yazıya çevrilemedi: ${lastLine(r.stderr).slice(0, 300) || `çıkış kodu ${r.code}`}`)
       const j = JSON.parse(lastLine(r.stdout)) as { text: string; seconds: number; language: string; elapsed: number }

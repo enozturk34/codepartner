@@ -8,7 +8,7 @@ import { cn } from '../../lib/utils'
 import { toast } from '../../stores/toast'
 import { useApp } from '../../stores/app'
 import { Button } from '../ui/button'
-import { Badge, ConfirmDialog, Input } from '../ui/primitives'
+import { Badge, ConfirmDialog, Input, Switch } from '../ui/primitives'
 import { Card, Row, Segmented, Title } from './parts'
 
 /** CLI'ın bildirdiği giriş yöntemi, kullanıcıya anlaşılır adıyla */
@@ -226,6 +226,7 @@ export function ClaudeAgentSection() {
   const [st, setSt] = useState<ClaudeAgentStatus | null>(null)
   const [key, setKey] = useState('')
   const [pending, setPending] = useState<{ role: SubagentRole; value: 'native' | 'claude-agent' } | null>(null)
+  const [ackOpen, setAckOpen] = useState(false)
   const load = async (refresh = false): Promise<void> => {
     try {
       setSt(await call('claudeAgent:status', { refresh }))
@@ -263,6 +264,45 @@ export function ClaudeAgentSection() {
         Claude Agent
       </Title>
       <AuthModePanel st={st} onChange={() => void load(true)} />
+      <Card>
+        <Row
+          label="Claude'a veri gönderme onayı"
+          desc={
+            cfg.dataAck
+              ? "Açık: Claude modelleri ve Claude Agent alt ajanları mesajlarınızı ve okudukları proje dosyalarını Anthropic'e gönderebilir."
+              : "Kapalı: Claude modelleri ve Claude Agent alt ajanları çalışmaz. Açtığınızda mesajlarınız ve ajanın okuduğu proje dosyaları Anthropic'e gönderilir. Model seçicide Claude modelini seçip onaylamak da bu onayı verir."
+          }
+        >
+          <div data-testid="claude-data-ack" data-on={cfg.dataAck}>
+            <Switch
+              checked={cfg.dataAck}
+              onCheckedChange={(v) => {
+                if (v) setAckOpen(true)
+                else
+                  void call('claudeAgent:setDataAck', { enabled: false })
+                    .then(setSettings)
+                    .catch((e) => toast.error(errorMessage(e)))
+              }}
+            />
+          </div>
+        </Row>
+      </Card>
+      <ConfirmDialog
+        open={ackOpen}
+        onOpenChange={setAckOpen}
+        title="Claude'a veri gönderilsin mi?"
+        description={`Claude modelleriyle çalışırken mesajlarınız, eklediğiniz dosyalar ve ajanın okuduğu proje dosyalarının içeriği Anthropic'e gönderilir. ${cfg.authMode === 'subscription' ? 'Kullanım abonelik kotanızdan düşer.' : 'Kullanım Anthropic API anahtarınızın hesabına ücretlendirilir.'} .env ve anahtar dosyaları yine gönderilmez.`}
+        confirmLabel="Onaylıyorum"
+        onConfirm={() =>
+          void call('claudeAgent:setDataAck', { enabled: true, ack: true })
+            .then((s) => {
+              setSettings(s)
+              toast.success("Claude'a veri gönderme onayı verildi.")
+            })
+            .catch((e) => toast.error(errorMessage(e)))
+        }
+      />
+      <div className="mt-4" />
       <Card>
         <Row
           label="Claude Code CLI"

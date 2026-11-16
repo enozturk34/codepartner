@@ -418,7 +418,19 @@ export const useApp = create<AppState>((set, get) => ({
   resolveCloudModel(confirm) {
     const ref = get().pendingCloudModel
     set({ pendingCloudModel: null })
-    if (confirm && ref) void get().setSessionModel(ref, true)
+    if (!confirm || !ref) return
+    void (async () => {
+      // Claude Code için bulut onayı aynı zamanda Claude'a veri gönderme onayıdır (açık sohbet olmasa da kaydedilir)
+      if (ref.providerId === 'claude-agent' && !get().settings?.claudeAgent.dataAck) {
+        try {
+          get().setSettings(await call('claudeAgent:setDataAck', { enabled: true, ack: true }))
+        } catch (err) {
+          toast.error(errorMessage(err))
+          return
+        }
+      }
+      await get().setSessionModel(ref, true)
+    })()
   },
 
   async setSessionMode(mode, acknowledged) {

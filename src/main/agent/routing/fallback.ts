@@ -34,7 +34,7 @@ export function pickFallback(d: RoutingDecision, failed: ModelRef, opts: Fallbac
     return {
       action: 'stop',
       reason: `${d.source === 'pinned' ? 'Sabitlenen' : 'Elle seçilen'} model (${failed.providerId}/${failed.modelId}) yanıt vermedi; otomatik olarak değiştirilmedi.`,
-      options: ['Sağlayıcıyı kontrol edip görevi yeniden deneyin', 'Ayarlar → Model Yönlendirici\'den sabitlemeyi kaldırın veya başka model seçin']
+      options: ['Sağlayıcıyı kontrol edip görevi yeniden deneyin', 'Ayarlar → Uzman model seçimi\'nden sabitlemeyi kaldırın veya başka model seçin']
     }
   }
   const prev = d.candidates.find((c) => sameRef(c.ref, failed))

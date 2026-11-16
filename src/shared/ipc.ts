@@ -306,6 +306,8 @@ export interface InvokeMap {
   'claudeAgent:setAuthMode': { in: { mode: 'api_key' | 'subscription'; attest?: { commercialTerms: boolean; ownAccount: boolean } }; out: AppSettings }
   /** Abonelik beyanlarını kaydeder (modu değiştirmez) */
   'claudeAgent:setAttest': { in: { commercialTerms: boolean; ownAccount: boolean }; out: AppSettings }
+  /** Claude'a (Anthropic) proje verisi gönderme onayı — açmak için kullanıcının açık onayı (ack) gerekir */
+  'claudeAgent:setDataAck': { in: { enabled: boolean; ack?: boolean }; out: AppSettings }
   /** OpenRouter katalog açıklamalarının Türkçesi: model null → yalnızca önbellek; yerel model verilirse eksikler çevrilir */
   'catalog:translateDescriptions': {
     in: { model: ModelRef | null; items: Array<{ id: string; text: string }> }
@@ -535,6 +537,7 @@ export const INVOKE_CHANNELS = [
   'claudeAgent:openLogin',
   'claudeAgent:setAuthMode',
   'claudeAgent:setAttest',
+  'claudeAgent:setDataAck',
   'catalog:translateDescriptions',
   'cache:analytics',
   'localCache:stats',

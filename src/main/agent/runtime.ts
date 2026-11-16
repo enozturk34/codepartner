@@ -428,7 +428,7 @@ export class AgentRuntime {
   }
 
   /**
-   * Bulut modeli için `max_tokens`: Ayarlar → Ajan → "Bulut modeli çıktı sınırı"; modelin katalogdaki üst sınırı daha
+   * Bulut modeli için `max_tokens`: Ayarlar → Agent ayarları → "Bulut modeli çıktı sınırı"; modelin katalogdaki üst sınırı daha
    * küçükse o. Yerel modeller (ücret yok) ve 0 ayarı → sınır yok (null).
    */
   private async outputCap(ref: ModelRef): Promise<number | null> {
@@ -1152,7 +1152,7 @@ export class AgentRuntime {
       const claudeModel = run.model ? (run.model.providerId === 'claude-agent' ? run.model.modelId : null) : sess.providerId === 'claude-agent' ? (sess.modelId ?? 'default') : null
       if (claudeModel !== null) {
         if (settings.get().router.preferLocal) throw new AgentError('Gizlilik tercihi "yalnızca yerel modeller" açıkken Claude Code kullanılamaz.', 'PRIVACY')
-        if (!settings.get().claudeAgent.dataAck) throw new AgentError('Claude Code için bulut veri paylaşımı onayı gerekli (Ayarlar → Claude Agent).', 'CLOUD_ACK_REQUIRED')
+        if (!settings.get().claudeAgent.dataAck) throw new AgentError(`Claude'a veri gönderme onayı verilmemiş. Ayarlar → Claude Agent → "Claude'a veri gönderme onayı" anahtarını açın ya da model seçiciden Claude modelini yeniden seçip onaylayın.`, 'CLOUD_ACK_REQUIRED')
         const { final } = await this.claudeLoop(run, h, { role: null, task: lastUser?.content ?? '', instruction: this.recentContext(sessionId) }, sessionId, {
           lockOwner: owner,
           parentToolCallId: null,
@@ -1445,7 +1445,7 @@ export class AgentRuntime {
       // 1.0.1: bulut modelinin yanıtı çıktı sınırında kesildiyse kullanıcı sessizce yarım yanıtla bırakılmaz
       if (finishReason === 'length' && provider.locality === 'cloud') {
         const cap = await this.outputCap({ providerId, modelId })
-        content += `${content ? '\n\n' : ''}> ⚠️ Yanıt, bulut modeli çıktı sınırında${cap ? ` (${cap.toLocaleString('tr-TR')} token)` : ''} kesildi. "Devam et" yazabilir ya da Ayarlar → Ajan → "Bulut modeli çıktı sınırı"nı artırabilirsiniz.`
+        content += `${content ? '\n\n' : ''}> ⚠️ Yanıt, bulut modeli çıktı sınırında${cap ? ` (${cap.toLocaleString('tr-TR')} token)` : ''} kesildi. "Devam et" yazabilir ya da Ayarlar → Agent ayarları → "Bulut modeli çıktı sınırı"nı artırabilirsiniz.`
       }
       if (calls.length) meta.toolCalls = calls
       this.setStatus(h, 'running', { currentAction: null })
@@ -1874,7 +1874,7 @@ export class AgentRuntime {
   private async claudePrepare(): Promise<{ claude: NonNullable<AgentDeps['claude']>; st: ClaudeCliStatus & { path: string }; auth: 'api_key' | 'subscription'; key: string | null }> {
     const cfg = this.d.settings.get().claudeAgent
     const claude = this.d.claude
-    if (!cfg.dataAck) throw new AgentError('Claude Agent için bulut veri paylaşımı onayı verilmemiş (Ayarlar → Claude Agent).', 'CLOUD_ACK_REQUIRED')
+    if (!cfg.dataAck) throw new AgentError(`Claude'a veri gönderme onayı verilmemiş. Ayarlar → Claude Agent → "Claude'a veri gönderme onayı" anahtarını açın ya da model seçiciden Claude modelini yeniden seçip onaylayın.`, 'CLOUD_ACK_REQUIRED')
     if (!claude) throw new AgentError('Claude Agent arka ucu bu kurulumda kullanılamıyor.', 'NO_CLAUDE')
     const st = await claude.status()
     if (!st.installed || !st.path) throw new AgentError(`Claude Code CLI bulunamadı. Resmi kurulum: ${CLAUDE_INSTALL_URL}`, 'NO_CLI')
@@ -2224,7 +2224,7 @@ export class AgentRuntime {
     }
     const warnings: string[] = []
     if (!this.d.claude || !installed) warnings.push('Claude Code CLI bulunamadı (Ayarlar → Claude Agent).')
-    if (!cfg.dataAck) warnings.push('Ayarlar → Claude Agent: bulut veri paylaşımı onayı gerekli.')
+    if (!cfg.dataAck) warnings.push("Ayarlar → Claude Agent: Claude'a veri gönderme onayı gerekli.")
     warnings.push('Bağlam penceresi ve vision bilgisi CLI tarafından bildirilmez; bağlam denetimi sağlayıcı hatasına göre yapılır.')
     out.push({
       ref: { providerId: 'claude-agent', modelId: 'default' },
@@ -2273,7 +2273,7 @@ export class AgentRuntime {
     const ref = modeRef ?? o.centralModel ?? { providerId: session.providerId!, modelId: session.modelId! }
     if (ref.providerId === 'claude-agent') {
       if (preferLocal) throw new AgentError('Gizlilik tercihi "yalnızca yerel modeller" açıkken Claude merkezi model kullanılamaz.', 'PRIVACY')
-      if (!settings.get().claudeAgent.dataAck) throw new AgentError('Claude merkezi model için bulut veri paylaşımı onayı verilmemiş (Ayarlar → Claude Agent).', 'CLOUD_ACK_REQUIRED')
+      if (!settings.get().claudeAgent.dataAck) throw new AgentError(`Claude'a veri gönderme onayı verilmemiş. Ayarlar → Claude Agent → "Claude'a veri gönderme onayı" anahtarını açın ya da model seçiciden Claude modelini yeniden seçip onaylayın.`, 'CLOUD_ACK_REQUIRED')
       return { ref, kind: 'claude', info: null, locality: 'cloud', contextLength: null }
     }
     let provider: ResolvedProvider
