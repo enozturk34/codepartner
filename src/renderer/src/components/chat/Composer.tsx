@@ -1,14 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Square, Info, Pause, Play } from 'lucide-react'
+import { ArrowUp, Square, Info, Pause, Play, Paperclip } from 'lucide-react'
 import type { ModelRef, PermissionMode } from '@shared/types'
 import { Button } from '../ui/button'
+import { cn } from '../../lib/utils'
 import { ModelPicker } from './ModelPicker'
 import { ModeSwitcher } from '../modes/ModeSwitcher'
 import { ModePicker, useCyclePermissionMode } from '../permissions/ModePicker'
 import { McpButton } from './McpDialog'
 import { RouterHint } from './RouterHint'
 import { SlashMenu, useSlashMenu } from './SlashMenu'
-import type { CommandView } from '@shared/types'
+import { CLAUDE_CODE_PROVIDER, type ChatAttachmentDraft, type CommandView } from '@shared/types'
+import { call, errorMessage } from '../../lib/api'
+import { toast } from '../../stores/toast'
+import { findModel, useModels } from '../../stores/models'
+import { AttachmentChip } from './AttachmentChip'
+import { VoiceButton, blobToBase64 } from './VoiceButton'
+
+const MAX_ATTACHMENTS = 10
 
 export function Composer(props: {
   streaming: boolean
@@ -18,7 +26,7 @@ export function Composer(props: {
   model: ModelRef | null
   toolsEnabled: boolean
   mode: PermissionMode
-  onSend(text: string): Promise<boolean>
+  onSend(text: string, attachments?: string[]): Promise<boolean>
   onStop(): void
   onPause(): void
   onResume(): void
@@ -28,6 +36,50 @@ export function Composer(props: {
   const [text, setText] = useState('')
   const ref = useRef<HTMLTextAreaElement>(null)
   const cyclePermission = useCyclePermissionMode()
+  // 1.0.2: ekler (resim, PDF, Word, metin) — eklenince ana süreçte doğrulanır ve metni çıkarılır
+  const [atts, setAtts] = useState<ChatAttachmentDraft[]>([])
+  const [adding, setAdding] = useState(0)
+  const [dragOver, setDragOver] = useState(false)
+  const statuses = useModels((s) => s.statuses)
+  const orCatalog = useModels((s) => s.orCatalog)
+  const modelInfo = findModel(statuses, props.model, orCatalog)
+  const isClaudeCode = props.model?.providerId === CLAUDE_CODE_PROVIDER
+  const imageWarn = isClaudeCode
+    ? 'Claude Code yolunda görseller modele iletilemez'
+    : modelInfo && modelInfo.capabilities.vision !== 'yes'
+      ? 'Seçili model görsel okuyamıyor'
+      : null
+
+  const room = (): number => MAX_ATTACHMENTS - atts.length - adding
+  const addFiles = async (files: File[]): Promise<void> => {
+    const list = files.slice(0, Math.max(0, room()))
+    if (files.length > list.length) toast.error(`En fazla ${MAX_ATTACHMENTS} dosya eklenebilir.`)
+    for (const f of list) {
+      if (f.size > 40 * 1024 * 1024) {
+        toast.error(`${f.name}: dosya çok büyük (en fazla 40 MB)`)
+        continue
+      }
+      setAdding((n) => n + 1)
+      try {
+        const d = await call('attachments:add', { name: f.name || 'yapistirilan-gorsel.png', dataBase64: await blobToBase64(f) })
+        setAtts((a) => [...a, d])
+      } catch (err) {
+        toast.error(errorMessage(err))
+      } finally {
+        setAdding((n) => n - 1)
+      }
+    }
+  }
+  const pickFiles = async (): Promise<void> => {
+    try {
+      const r = await call('attachments:pick')
+      setAtts((a) => [...a, ...r.items].slice(0, MAX_ATTACHMENTS))
+      for (const e of r.errors) toast.error(e)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+    ref.current?.focus()
+  }
 
   useEffect(() => {
     const el = ref.current
@@ -44,14 +96,19 @@ export function Composer(props: {
   // Yerleşik / komutları (ör. /mcp) model seçilmeden de çalışır.
   const slash = useSlashMenu(text)
   const isBuiltin = /^\/(mcp|compact|yeni|skills)\s*$/i.test(text.trim())
-  const canSend = !!text.trim() && (!!props.model || isBuiltin)
+  const canSend = (!!text.trim() || atts.length > 0) && adding === 0 && (!!props.model || isBuiltin)
 
   const submit = async (override?: string): Promise<void> => {
     const value = override ?? text
-    if (!value.trim() || (!props.model && !/^\/(mcp|compact|yeni|skills)\s*$/i.test(value.trim()))) return
+    const sent = override ? [] : atts
+    if ((!value.trim() && !sent.length) || adding > 0 || (!props.model && !/^\/(mcp|compact|yeni|skills)\s*$/i.test(value.trim()))) return
     setText('')
-    const ok = await props.onSend(value.trim())
-    if (!ok) setText(value)
+    if (sent.length) setAtts([])
+    const ok = await props.onSend(value.trim(), sent.map((a) => a.id))
+    if (!ok) {
+      setText(value)
+      if (sent.length) setAtts(sent)
+    }
   }
 
   /** Menüden seçim: argümansız komut hemen çalışır; argüman bekleyen komut "/ad " olarak tamamlanır */
@@ -67,11 +124,48 @@ export function Composer(props: {
     <div className="mx-auto w-full max-w-3xl px-6 pb-4">
       {props.sessionId && <RouterHint sessionId={props.sessionId} text={text} streaming={props.streaming} />}
       {slash.open && <SlashMenu items={slash.items} sel={slash.sel} onPick={pick} onHover={slash.setSel} />}
-      <div className="rounded-xl border border-border bg-panel shadow-lg focus-within:border-border-strong">
+      <div
+        data-testid="composer"
+        className={cn('relative rounded-xl border bg-panel shadow-lg focus-within:border-border-strong', dragOver ? 'border-accent' : 'border-border')}
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes('Files')) return
+          e.preventDefault()
+          setDragOver(true)
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false)
+        }}
+        onDrop={(e) => {
+          if (!e.dataTransfer.files.length) return
+          e.preventDefault()
+          setDragOver(false)
+          void addFiles([...e.dataTransfer.files])
+        }}
+      >
+        {dragOver && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-accent/10 text-[13px] font-medium text-accent">
+            Dosyaları buraya bırakın (resim, PDF, Word, metin)
+          </div>
+        )}
+        {(atts.length > 0 || adding > 0) && (
+          <div data-testid="composer-attachments" className="flex flex-wrap gap-2 px-3 pt-3">
+            {atts.map((a) => (
+              <AttachmentChip key={a.id} a={a} warn={a.kind === 'image' ? imageWarn : null} onRemove={() => setAtts((x) => x.filter((y) => y.id !== a.id))} />
+            ))}
+            {adding > 0 && <AttachmentChip a={{ id: 'yukleniyor', kind: 'document', name: 'Dosya okunuyor…', mime: '', size: 0 }} pending />}
+          </div>
+        )}
         <textarea
           ref={ref}
           value={text}
           onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            // Panodan resim/dosya yapıştırma (ekran görüntüsü vb.); düz metin normal yapıştırılır
+            const files = [...e.clipboardData.files]
+            if (!files.length) return
+            e.preventDefault()
+            void addFiles(files)
+          }}
           onKeyDown={(e) => {
             if (slash.open) {
               if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -128,6 +222,23 @@ export function Composer(props: {
                 <Info className="size-3" /> Yalnızca sohbet · araçlar kapalı
               </span>
             )}
+            <button
+              type="button"
+              data-testid="attach-button"
+              onClick={() => void pickFiles()}
+              disabled={room() <= 0}
+              title="Dosya ekle: resim, PDF, Word (.docx), metin/kod — sürükleyip bırakabilir veya Ctrl+V ile yapıştırabilirsiniz"
+              aria-label="Dosya ekle"
+              className="flex h-8 shrink-0 items-center rounded-md px-2 text-muted hover:bg-hover hover:text-fg disabled:opacity-45"
+            >
+              <Paperclip className="size-4" />
+            </button>
+            <VoiceButton
+              onText={(t) => {
+                setText((cur) => (cur.trim() ? `${cur.trimEnd()} ${t}` : t))
+                ref.current?.focus()
+              }}
+            />
             <McpButton />
             {props.streaming && props.maxSteps > 0 && (
               <span className="text-[11px] text-subtle">

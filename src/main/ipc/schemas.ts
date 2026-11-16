@@ -151,7 +151,20 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
     // Uzak (localhost olmayan) adreslere anahtar düz http üzerinden gönderilmez
     .refine((p) => !p.apiKey || /^https:\/\//i.test(p.baseUrl) || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(p.baseUrl), 'API anahtarı yalnızca https veya localhost adresine gönderilebilir'),
   'customProviders:remove': z.object({ id: z.string().regex(/^custom:[0-9a-f-]{36}$/) }),
-  'chat:send': z.object({ sessionId: id, content: z.string().trim().min(1).max(200_000) }),
+  'chat:send': z.object({ sessionId: id, content: z.string().max(200_000), attachments: z.array(id).max(10).optional() }).refine((v) => v.content.trim().length > 0 || (v.attachments?.length ?? 0) > 0, 'Mesaj boş'),
+  'attachments:pick': none,
+  // 40 MB'lık PDF base64 ≈ 54M karakter
+  'attachments:add': z.object({ name: z.string().trim().min(1).max(260), dataBase64: z.string().min(1).max(56_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Geçersiz dosya verisi') }).strict(),
+  'attachments:preview': z.object({ id }),
+  'voice:sttStatus': z.object({ refresh: z.boolean().optional() }).strict(),
+  // 5 dakikalık opus kaydı ≈ 3 MB; sınır 20 MB
+  'voice:transcribe': z
+    .object({
+      audioBase64: z.string().min(1).max(28_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Geçersiz ses verisi'),
+      mime: z.string().max(100).regex(/^audio\/[a-z0-9.+-]+(;.*)?$/i),
+      language: z.enum(['tr', 'en', 'auto']).optional()
+    })
+    .strict(),
   'chat:cancel': z.object({ requestId: id }),
   // Araç çağrı kimlikleri sağlayıcıdan gelir (UUID olmayabilir); karakter kümesi sınırlandırılır.
   'agent:approve': z.object({

@@ -44,9 +44,9 @@ export function ChatView() {
       ? { providerId: session.providerId as ModelRef['providerId'], modelId: session.modelId }
       : (app.settings?.defaultModel ?? null)
 
-  const handleSend = async (text: string): Promise<boolean> => {
+  const handleSend = async (text: string, attachments: string[] = []): Promise<boolean> => {
     // Yerleşik komutlar (modele gönderilmez)
-    const cmd = text.trim().toLowerCase()
+    const cmd = attachments.length ? '' : text.trim().toLowerCase()
     if (cmd === '/mcp') {
       useMcpDialog.getState().setOpen(true)
       return true
@@ -64,7 +64,7 @@ export function ChatView() {
       return true
     }
     // Özel komut: .codepartner/commands/<ad>.md (ve .claude/commands) şablonu argümanlarla açılıp gönderilir
-    const m = text.trim().match(/^\/([\p{L}\p{N}._-]+)(?:\s+([\s\S]*))?$/u)
+    const m = attachments.length ? null : text.trim().match(/^\/([\p{L}\p{N}._-]+)(?:\s+([\s\S]*))?$/u)
     if (m) {
       const r = await call('commands:expand', { ...(project ? { projectId: project.id } : {}), name: m[1]!, args: m[2] ?? '' }).catch(() => null)
       if (r) text = r.text
@@ -76,7 +76,7 @@ export function ChatView() {
       await chat.load(s.id)
     }
     stickRef.current = true
-    return chat.send(s.id, text)
+    return chat.send(s.id, text, attachments)
   }
 
   const list = messages ?? []

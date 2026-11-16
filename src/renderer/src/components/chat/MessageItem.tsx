@@ -10,6 +10,7 @@ import { formatCost } from '../../stores/models'
 import { useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
 import { useSpeech } from '../../stores/speech'
+import { AttachmentChip } from './AttachmentChip'
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false)
@@ -81,12 +82,24 @@ function Reasoning({ text, live }: { text: string; live?: boolean }) {
 }
 
 export function UserMessage({ m }: { m: Message }) {
+  const atts = m.meta?.userAttachments ?? []
+  // Ekli mesajda belge metinleri içerikte saklanır; sohbette yalnızca kullanıcının yazdığı metin gösterilir
+  const text = atts.length ? (m.meta?.displayText ?? '') : m.content
   return (
     <div className="mt-4 flex flex-col items-end gap-1 first:mt-0">
       {m.meta?.interjection && <span className="text-[11px] text-subtle">görev sırasında eklendi</span>}
-      <div className="selectable max-w-[85%] whitespace-pre-wrap rounded-lg border border-border bg-elevated px-3.5 py-2.5 leading-relaxed">
-        {m.content}
-      </div>
+      {atts.length > 0 && (
+        <div data-testid="message-attachments" className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
+          {atts.map((a) => (
+            <AttachmentChip key={a.id} a={a} />
+          ))}
+        </div>
+      )}
+      {text && (
+        <div className="selectable max-w-[85%] whitespace-pre-wrap rounded-lg border border-border bg-elevated px-3.5 py-2.5 leading-relaxed">
+          {text}
+        </div>
+      )}
     </div>
   )
 }

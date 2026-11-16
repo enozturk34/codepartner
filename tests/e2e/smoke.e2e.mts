@@ -49,8 +49,10 @@ const comfyAvailable = existsSync(path.join(COMFY_RUNTIME, 'ComfyUI', 'models', 
 async function launch(opts: { tts?: boolean; comfy?: boolean; args?: string[] } = {}): Promise<{ app: ElectronApplication; page: Page }> {
   // --packaged veya CP_E2E_EXE verilirse paketlenmiş uygulama (release/win-unpacked/CodePartner.exe) test edilir
   const exe = process.env.CP_E2E_EXE ?? (process.argv.includes('--packaged') ? path.join(root, 'release/win-unpacked/CodePartner.exe') : undefined)
+  // Sesli mesaj (1.0.2): gerçek mikrofon yerine Chromium'un sahte cihazı kayıtlı Türkçe cümleyi çalar
+  const fakeMic = ['--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${path.join(root, 'tests', 'fixtures', 'sesli-mesaj.wav')}`]
   const app = await electron.launch({
-    ...(exe ? { executablePath: path.resolve(exe), args: [...(opts.args ?? [])] } : { args: [path.join(root, 'out/main/index.js'), ...(opts.args ?? [])] }),
+    ...(exe ? { executablePath: path.resolve(exe), args: [...fakeMic, ...(opts.args ?? [])] } : { args: [path.join(root, 'out/main/index.js'), ...fakeMic, ...(opts.args ?? [])] }),
     cwd: root,
     env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '', CODEPARTNER_DISABLE_NOTIFICATIONS: '1', ...(opts.tts ? { CODEPARTNER_TTS_RUNTIME: TTS_RUNTIME } : {}), ...(opts.comfy ? { CODEPARTNER_COMFY_RUNTIME: COMFY_RUNTIME } : {}) }
   })
@@ -141,6 +143,7 @@ const orchRoute = (b: Body): ScriptedTurn | null => {
   const lastUser = [...(b.messages ?? [])].reverse().find((m) => m.role === 'user')
   if (lastUser && JSON.stringify(lastUser.content).includes('ASK-E2E') && !sys.startsWith('Sen bir konuşma özetleyicisisin')) return askE2E(b)
   if (lastUser && JSON.stringify(lastUser.content).includes('OZET-E2E') && !sys.startsWith('Sen bir konuşma özetleyicisisin')) return { text: 'OZET-E2E tamam.' }
+  if (lastUser && JSON.stringify(lastUser.content).includes('EK-E2E') && !sys.startsWith('Sen bir konuşma özetleyicisisin')) return { text: 'EK-E2E: belge ve görsel alındı.' }
   if (JSON.stringify(b.messages ?? []).includes('ROUTE-E2E')) return routeE2E(b, sys)
   // Aşama 10.6: Free Mode görevi (betik sırasını tüketmez)
   if (JSON.stringify(b.messages ?? []).includes('FREE-E2E')) return { text: 'FREE-E2E yanıtı (yerel model).' }
@@ -339,6 +342,91 @@ try {
       await page.waitForTimeout(300)
     }
     await page.screenshot({ path: path.join(shots, '07b-composer-modes.png') })
+  })
+
+  await step('Ekler (1.0.2): ataşla PDF + resim, sürükle-bırakla metin dosyası; mesajda kartlar; modele belge metni ve resim (image_url) gider', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'cp-e2e-ek-'))
+    // Tek sayfalık gerçek PDF (xref ofsetleri hesaplanır) ve PNG imzalı küçük resim
+    const pdfStream = 'BT /F1 12 Tf 72 720 Td (EK-E2E ceyrek gelir 4.2 milyon) Tj ET'
+    const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>', `<< /Length ${pdfStream.length} >>\nstream\n${pdfStream}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+    let pdf = '%PDF-1.4\n'
+    const offs: number[] = []
+    objs.forEach((o, i) => {
+      offs.push(pdf.length)
+      pdf += `${i + 1} 0 obj\n${o}\nendobj\n`
+    })
+    const xref = pdf.length
+    pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+    writeFileSync(path.join(dir, 'rapor.pdf'), Buffer.from(pdf, 'latin1'))
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 7)])
+    writeFileSync(path.join(dir, 'grafik.png'), png)
+    // Ataş: yerel dosya diyaloğu taklit edilir
+    await app!.evaluate(({ dialog }, files) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: files })) as typeof dialog.showOpenDialog
+    }, [path.join(dir, 'rapor.pdf'), path.join(dir, 'grafik.png')])
+    await page.getByTestId('attach-button').click()
+    const tray = page.getByTestId('composer-attachments')
+    await tray.getByTestId('attachment-chip').nth(1).waitFor({ timeout: 15000 })
+    assert.match(await tray.innerText(), /rapor\.pdf[\s\S]*PDF · 1 sayfa[\s\S]*grafik\.png/)
+    // Sürükle-bırak: tarayıcı DataTransfer ile gerçek drop olayı
+    await page.getByTestId('composer').evaluate((el) => {
+      const dt = new DataTransfer()
+      dt.items.add(new File(['EK-E2E notu: teslim tarihi cuma'], 'notlar.md', { type: 'text/markdown' }))
+      el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
+    })
+    await tray.getByTestId('attachment-chip').nth(2).waitFor({ timeout: 15000 })
+    // Desteklenmeyen tür reddedilir (kart eklenmez, hata bildirimi)
+    await page.getByTestId('composer').evaluate((el) => {
+      const dt = new DataTransfer()
+      dt.items.add(new File([new Uint8Array([0x4d, 0x5a, 0x90, 0x00])], 'program.exe'))
+      el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
+    })
+    await page.getByText(/program\.exe: desteklenmeyen dosya türü/).first().waitFor({ timeout: 10000 })
+    assert.equal(await tray.getByTestId('attachment-chip').count(), 3)
+    await page.screenshot({ path: path.join(shots, '07c-attachments.png') })
+    const before = mock.requests.length
+    const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
+    await box.fill('EK-E2E belgeleri ve grafiği yorumla')
+    await box.press('Enter')
+    await page.getByText('EK-E2E: belge ve görsel alındı.').waitFor({ timeout: 20000 })
+    // Modele giden istek: belge metinleri içerikte, resim image_url (gemma4:12b görsel okuyabilir)
+    const req = mock.requests.slice(before).find((r) => r.url.includes('/chat/completions') && JSON.stringify(r.body).includes('EK-E2E belgeleri'))!
+    const userMsg = [...((req.body as Body).messages ?? [])].reverse().find((m) => m.role === 'user')!
+    const parts = userMsg.content as Array<{ type: string; text?: string; image_url?: { url: string } }>
+    assert.ok(Array.isArray(parts), 'resimli mesaj çok parçalı olmalı')
+    assert.match(parts[0]!.text!, /<ek_belge ad="rapor\.pdf" tür="PDF" sayfa="1">[\s\S]*EK-E2E ceyrek gelir 4\.2 milyon/)
+    assert.match(parts[0]!.text!, /<ek_belge ad="notlar\.md" tür="Metin">[\s\S]*teslim tarihi cuma/)
+    assert.equal(parts[1]!.image_url!.url, `data:image/png;base64,${png.toString('base64')}`)
+    // Sohbette yalnızca yazılan metin + ek kartları (belge metni gösterilmez); yazma kutusu boşalır
+    const sent = page.getByTestId('message-attachments').last()
+    assert.equal(await sent.getByTestId('attachment-chip').count(), 3)
+    assert.equal(await page.getByText('teslim tarihi cuma').count(), 0)
+    assert.equal(await page.getByTestId('composer-attachments').count(), 0)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  await step('Sesli mesaj (1.0.2): mikrofon kaydı yerel Whisper ile yazıya çevrilip yazma kutusuna eklenir (sahte mikrofon: kayıtlı Türkçe cümle)', async () => {
+    const btn = page.getByTestId('voice-button')
+    await page.locator('[data-testid="voice-button"]:not([data-available=""])').waitFor({ timeout: 60000 })
+    if ((await btn.getAttribute('data-available')) !== 'true') {
+      // Bu bilgisayarda faster-whisper/model yoksa düğme gerekçesiyle kapalı olmalı
+      assert.equal(await btn.isDisabled(), true)
+      assert.match((await btn.getAttribute('title')) ?? '', /kullanılamıyor/)
+      console.log('    (sesli mesaj ortamı yok: yalnızca kapalı durum doğrulandı)')
+      return
+    }
+    const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
+    await box.fill('')
+    await btn.click()
+    await page.locator('[data-testid="voice-button"][data-state="recording"]').waitFor({ timeout: 10000 })
+    await page.waitForTimeout(4500)
+    await btn.click()
+    await page.locator('[data-testid="voice-button"][data-state="idle"]').waitFor({ timeout: 120000 })
+    const text = (await box.inputValue()).toLocaleLowerCase('tr-TR')
+    assert.match(text, /rapor/, `yazıya çevrilen metin: ${text}`)
+    assert.match(text, /özet/, `yazıya çevrilen metin: ${text}`)
+    await page.screenshot({ path: path.join(shots, '07d-voice.png') })
+    await box.fill('')
   })
 
   await step('"İzinleri atla" açık onay diyaloğuyla etkinleşir — kabul testi 7', async () => {

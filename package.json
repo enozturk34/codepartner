@@ -22,7 +22,9 @@
     "test:e2e:packaged": "node tests/e2e/smoke.e2e.mts --packaged"
   },
   "dependencies": {
+    "mammoth": "^1.13.0",
     "node-pty": "^1.1.0",
+    "pdfjs-dist": "^6.5.438",
     "playwright-core": "^1.65.1"
   },
   "devDependencies": {

@@ -41,7 +41,7 @@ interface ChatState {
   revertAll(sessionId: string): Promise<void>
   compact(sessionId: string): Promise<void>
   refreshChanges(sessionId: string): Promise<void>
-  send(sessionId: string, content: string): Promise<boolean>
+  send(sessionId: string, content: string, attachments?: string[]): Promise<boolean>
   cancel(sessionId: string): Promise<void>
   pause(sessionId: string): Promise<void>
   resume(sessionId: string): Promise<void>
@@ -163,9 +163,9 @@ export const useChat = create<ChatState>((set, get) => ({
     }
   },
 
-  async send(sessionId, content) {
+  async send(sessionId, content, attachments) {
     try {
-      const r = await call('chat:send', { sessionId, content })
+      const r = await call('chat:send', { sessionId, content, ...(attachments?.length ? { attachments } : {}) })
       if (r.interjected) toast.info('Mesajınız çalışan göreve iletildi; ajan bir sonraki adımda dikkate alacak.')
       return true
     } catch (err) {

@@ -1,0 +1,62 @@
+// Sohbet eki kartı (1.0.2): resimde küçük önizleme, belgede tür/sayfa/boyut. Yazma kutusunda kaldırma düğmesiyle.
+import { useEffect, useState } from 'react'
+import { FileText, FileType2, Image as ImageIcon, Loader2, X } from 'lucide-react'
+import type { ChatAttachment, ChatAttachmentDraft } from '@shared/types'
+import { call } from '../../lib/api'
+import { cn } from '../../lib/utils'
+
+export const sizeLabel = (n: number): string => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
+
+function detail(a: ChatAttachment): string {
+  if (a.kind === 'image') return sizeLabel(a.size)
+  return [a.format, a.pages ? `${a.pages} sayfa` : null, sizeLabel(a.size), a.truncated ? 'kısaltıldı' : null].filter(Boolean).join(' · ')
+}
+
+export function AttachmentChip({ a, onRemove, pending, warn }: { a: ChatAttachment | ChatAttachmentDraft; onRemove?: () => void; pending?: boolean; warn?: string | null }) {
+  const [url, setUrl] = useState<string | null>(('previewUrl' in a && a.previewUrl) || null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (a.kind !== 'image' || url || failed) return
+    setFailed(true)
+    let alive = true
+    void call('attachments:preview', { id: a.id })
+      .then((u) => alive && setUrl(u))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [a.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  const Icon = a.kind === 'image' ? ImageIcon : a.format === 'PDF' ? FileType2 : FileText
+  return (
+    <div
+      data-testid="attachment-chip"
+      data-kind={a.kind}
+      title={`${a.name}${a.truncated ? ' — çok uzun olduğu için metnin bir kısmı eklendi' : ''}${warn ? ` — ${warn}` : ''}`}
+      className={cn('group relative flex max-w-[260px] items-center gap-2 rounded-lg border bg-panel-2 p-1.5 pr-2.5', warn ? 'border-warning/50' : 'border-border')}
+    >
+      {a.kind === 'image' && url ? (
+        // Görüntülenemeyen (bozuk) resimde dosya simgesine düşülür
+        <img src={url} alt={a.name} onError={() => setUrl(null)} className="size-10 shrink-0 rounded object-cover" />
+      ) : (
+        <span className="flex size-10 shrink-0 items-center justify-center rounded bg-elevated text-muted">
+          {pending ? <Loader2 className="size-4 animate-spin" /> : <Icon className="size-4" />}
+        </span>
+      )}
+      <span className="min-w-0">
+        <span className="block truncate text-[12px] font-medium text-fg">{a.name}</span>
+        <span className={cn('block truncate text-[10.5px]', warn ? 'text-warning' : 'text-subtle')}>{warn ?? detail(a)}</span>
+      </span>
+      {onRemove && (
+        <button
+          type="button"
+          aria-label={`${a.name} ekini kaldır`}
+          data-testid="attachment-remove"
+          onClick={onRemove}
+          className="absolute -right-1.5 -top-1.5 hidden size-5 items-center justify-center rounded-full border border-border bg-panel text-muted hover:text-fg group-hover:flex"
+        >
+          <X className="size-3" />
+        </button>
+      )}
+    </div>
+  )
+}

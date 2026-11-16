@@ -152,6 +152,28 @@ export interface ToolCallRef {
   args: string
 }
 
+/** Sohbete eklenen dosya (1.0.2): resimler görsel modele gönderilir; belgelerin metni çıkarılıp mesaja eklenir */
+export interface ChatAttachment {
+  id: string
+  kind: 'image' | 'document'
+  name: string
+  mime: string
+  size: number
+  /** Belge türü etiketi: PDF, Word, Metin */
+  format?: string
+  /** PDF sayfa sayısı */
+  pages?: number
+  /** Çıkarılan metin uzunluğu (karakter) */
+  chars?: number
+  /** Metin sınırı aşıldığı için kesildi */
+  truncated?: boolean
+}
+
+/** Yazma kutusundaki taslak ek (resimlerde önizleme verisiyle) */
+export interface ChatAttachmentDraft extends ChatAttachment {
+  previewUrl?: string
+}
+
 export interface MessageMeta {
   providerId?: string
   modelId?: string
@@ -173,6 +195,10 @@ export interface MessageMeta {
   attachments?: string[]
   /** user: ajan çalışırken araya giren mesaj */
   interjection?: boolean
+  /** user: kullanıcının eklediği dosyalar (resim, PDF, Word, metin) — belge metinleri `content` içine eklenir */
+  userAttachments?: ChatAttachment[]
+  /** user: kullanıcının yazdığı metin (belge metinleri eklenmeden önce; sohbette bu gösterilir) */
+  displayText?: string
   /** user: Ajan Yönetim Merkezi'nden "yeniden dene" ile oluşturuldu (önceki ajan kaydı) */
   retryOfAgent?: string
   /** system: bağlam sıkıştırma özeti — `upTo` dahil önceki mesajların yerini tutar */

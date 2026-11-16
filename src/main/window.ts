@@ -37,9 +37,18 @@ export function isTrustedSender(e: IpcMainEvent | IpcMainInvokeEvent): boolean {
 
 function hardenSession(): void {
   const ses = session.defaultSession
-  // Kamera, mikrofon, bildirim vb. hiçbir izin verilmez.
-  ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false))
-  ses.setPermissionCheckHandler(() => false)
+  // Kamera, bildirim vb. hiçbir izin verilmez. Tek istisna (1.0.2 sesli mesaj): ana pencerenin uygulama sayfası
+  // YALNIZCA mikrofon (ses) isteyebilir; kamera/ekran yakalama yine reddedilir.
+  const audioOnly = (wc: Electron.WebContents | null, perm: string, mediaTypes: string[] | undefined, url: string): boolean =>
+    perm === 'media' && !!wc && wc === getMainWindow()?.webContents && isAppUrl(url) && !!mediaTypes?.length && mediaTypes.every((t) => t === 'audio')
+  ses.setPermissionRequestHandler((wc, perm, cb, details) => {
+    const d = details as { mediaTypes?: string[]; requestingUrl?: string }
+    cb(audioOnly(wc, perm, d.mediaTypes, d.requestingUrl ?? ''))
+  })
+  ses.setPermissionCheckHandler((wc, perm, origin, details) => {
+    const d = details as { mediaType?: string; requestingUrl?: string }
+    return audioOnly(wc, perm, d.mediaType ? [d.mediaType] : undefined, d.requestingUrl ?? origin)
+  })
   if (DEV_URL) {
     // Geliştirmede Vite HMR için inline script ve websocket gerekir. Üretim CSP'si index.html'e build sırasında eklenir.
     ses.webRequest.onHeadersReceived((details, cb) => {

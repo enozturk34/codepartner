@@ -1,11 +1,13 @@
 import { app, dialog, shell, type BrowserWindow } from 'electron'
 import path from 'node:path'
 import os from 'node:os'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import { revertChange, revertSession } from '../changes/revert'
 import { createCheckpoint, restoreCheckpoint } from '../changes/checkpoints'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
-import type { AccountUsageReport, AppInfo, PermissionMode, ToolCallView, ToolRisk } from '@shared/types'
+import type { AccountUsageReport, AppInfo, ChatAttachment, ChatAttachmentDraft, PermissionMode, ToolCallView, ToolRisk } from '@shared/types'
+import type { ChatAttachmentStore } from '../attachments/chat-attachments'
+import type { SpeechToText } from '../voice/speech-to-text'
 import type { IpcRouter } from './router'
 import { invokeSchemas as S, sendSchemas as T } from './schemas'
 import type { Repos } from '../persistence/repositories'
@@ -56,6 +58,10 @@ export interface MainContext {
   /** Claude Code ikili dosyasının Authenticode imzası (9.7, önbellekli) */
   claudeSignature: (path: string) => Promise<SignatureInfo>
   mcp: McpManager
+  /** 1.0.2: sohbete eklenen dosyalar */
+  chatAttachments?: ChatAttachmentStore
+  /** 1.0.2: sesli mesaj (yerel Whisper) */
+  speech?: SpeechToText
   /** OpenRouter katalog açıklamalarının yerel modelle Türkçe çevirisi (testlerde olmayabilir) */
   translator?: DescriptionTranslator
   getWindow: () => BrowserWindow | null
@@ -214,9 +220,53 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   })
 
   // ---------- Sohbet / Ajan ----------
-  router.handle('chat:send', S['chat:send'], ({ sessionId, content }) => {
-    const { requestId, interjected } = agent.send(sessionId, content)
+  router.handle('chat:send', S['chat:send'], ({ sessionId, content, attachments }) => {
+    const { requestId, interjected } = agent.send(sessionId, content, { attachments })
     return { requestId, interjected }
+  })
+
+  // ---------- Sohbet ekleri (1.0.2) ----------
+  const draftOf = (a: ChatAttachment): ChatAttachmentDraft => (a.kind === 'image' ? { ...a, previewUrl: ctx.chatAttachments?.dataUrl(a.id) ?? undefined } : a)
+  router.handle('attachments:pick', S['attachments:pick'], async () => {
+    const store = ctx.chatAttachments
+    if (!store) throw new Error('Ekler kullanılamıyor.')
+    const win = ctx.getWindow()
+    const opts = {
+      title: 'Dosya ekle',
+      properties: ['openFile' as const, 'multiSelections' as const],
+      filters: [
+        { name: 'Desteklenen dosyalar', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf', 'docx', 'txt', 'md', 'csv', 'json', 'xml', 'yaml', 'yml', 'html', 'css', 'js', 'ts', 'tsx', 'py', 'java', 'cs', 'go', 'rs', 'sql', 'log'] },
+        { name: 'Tüm dosyalar', extensions: ['*'] }
+      ]
+    }
+    const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    const items: ChatAttachmentDraft[] = []
+    const errors: string[] = []
+    for (const p of res.canceled ? [] : res.filePaths.slice(0, 10)) {
+      try {
+        const st = statSync(p)
+        if (st.size > 40 * 1024 * 1024) throw new Error(`${path.basename(p)}: dosya çok büyük (en fazla 40 MB)`)
+        items.push(draftOf(await store.add(path.basename(p), await readFile(p))))
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : String(err))
+      }
+    }
+    if (!res.canceled && res.filePaths.length > 10) errors.push('En fazla 10 dosya eklenebilir; ilk 10 dosya alındı.')
+    return { items, errors }
+  })
+  router.handle('attachments:add', S['attachments:add'], async ({ name, dataBase64 }) => {
+    if (!ctx.chatAttachments) throw new Error('Ekler kullanılamıyor.')
+    return draftOf(await ctx.chatAttachments.add(name, Buffer.from(dataBase64, 'base64')))
+  })
+  router.handle('attachments:preview', S['attachments:preview'], ({ id }) => ctx.chatAttachments?.dataUrl(id) ?? null)
+
+  // ---------- Sesli mesaj (1.0.2): yerel Whisper ----------
+  router.handle('voice:sttStatus', S['voice:sttStatus'], async ({ refresh }) =>
+    ctx.speech ? ctx.speech.status(!!refresh) : { available: false, python: null, model: 'small', reason: 'Sesli mesaj kullanılamıyor.' }
+  )
+  router.handle('voice:transcribe', S['voice:transcribe'], async ({ audioBase64, mime, language }) => {
+    if (!ctx.speech) throw new Error('Sesli mesaj kullanılamıyor.')
+    return ctx.speech.transcribe(Buffer.from(audioBase64, 'base64'), mime, language ?? 'tr')
   })
   router.handle('chat:cancel', S['chat:cancel'], ({ requestId }) => ({ cancelled: agent.cancel(requestId) }))
   router.handle('agent:approve', S['agent:approve'], ({ toolCallId, decision }) => ({ ok: agent.approve(toolCallId, decision) }))

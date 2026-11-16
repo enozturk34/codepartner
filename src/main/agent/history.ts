@@ -45,6 +45,27 @@ export interface ImageOptions {
   vision: boolean
   /** Ek kimliğinden base64 PNG */
   loadImage(id: string): string | null
+  /** 1.0.2: kullanıcının sohbete eklediği resim (MIME + base64) */
+  loadUserImage?(id: string): { mime: string; b64: string } | null
+}
+
+/** Bağlam tasarrufu: kullanıcının eklediği resimler yalnızca son bu kadar mesajda görsel olarak gönderilir */
+export const MAX_USER_IMAGE_MESSAGES = 3
+
+/** Kullanıcı mesajı: ekli resimler görsel modelde image_url olarak, değilse açıklayıcı notla */
+function userContent(m: Message, images: ImageOptions | undefined, sendImages: boolean): string | ContentPart[] {
+  const imgs = (m.meta?.userAttachments ?? []).filter((a) => a.kind === 'image')
+  if (!imgs.length) return m.content
+  if (!images?.vision || !images.loadUserImage) {
+    return `${m.content}\n\n(Not: ${imgs.length} görsel eklendi ancak seçili model görselleri okuyamıyor; görseller modele gönderilmedi.)`
+  }
+  if (!sendImages) return `${m.content}\n\n(Not: Bu mesajdaki ${imgs.length} görsel bağlam tasarrufu için yeniden gönderilmedi.)`
+  const parts: ContentPart[] = [{ type: 'text', text: m.content }]
+  for (const a of imgs) {
+    const img = images.loadUserImage(a.id)
+    if (img) parts.push({ type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.b64}` } })
+  }
+  return parts.length > 1 ? parts : m.content
 }
 
 /** Bağlam tasarrufu için yalnızca en son bu kadar ekran görüntüsü görsel olarak gönderilir */
@@ -52,6 +73,13 @@ export const MAX_IMAGES = 2
 
 function convert(messages: Message[], protocol: HistoryProtocol, images?: ImageOptions, allowed?: Set<string>): ChatMessageIn[] {
   const out: ChatMessageIn[] = []
+  // Resim içeren son kullanıcı mesajları (eskiler metin notuyla kalır)
+  const imageMsgs = new Set(
+    messages
+      .filter((m) => m.role === 'user' && m.meta?.userAttachments?.some((a) => a.kind === 'image'))
+      .slice(-MAX_USER_IMAGE_MESSAGES)
+      .map((m) => m.id)
+  )
   // Araç sonuçlarındaki görseller, araç mesajları dizisi bitince tek bir kullanıcı mesajında eklenir
   // (native'de tool mesajları asistan mesajının hemen ardından gelmek zorundadır).
   let pending: string[] = []
@@ -74,7 +102,7 @@ function convert(messages: Message[], protocol: HistoryProtocol, images?: ImageO
   for (const m of messages) {
     if (m.role !== 'tool') flush()
     if (m.role === 'user') {
-      out.push({ role: 'user', content: m.content })
+      out.push({ role: 'user', content: userContent(m, images, imageMsgs.has(m.id)) })
     } else if (m.role === 'assistant') {
       const calls = m.meta?.toolCalls ?? []
       if (protocol === 'native' && calls.length) {

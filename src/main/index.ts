@@ -11,6 +11,8 @@ import { AgentRuntime } from './agent/runtime'
 import { ModelCatalog } from './providers/catalog'
 import { ProviderRegistry } from './providers/registry'
 import { DescriptionTranslator } from './providers/description-translator'
+import { ChatAttachmentStore } from './attachments/chat-attachments'
+import { SpeechToText } from './voice/speech-to-text'
 import { createDefaultRegistry } from './tools/registry'
 import { PermissionEngine } from './permissions/permission-engine'
 import { BackupStore } from './changes/revert'
@@ -131,6 +133,9 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
       channel: settings.get().computerUse.browserChannel
     }))
     const attachments = new AttachmentStore(path.join(app.getPath('userData'), 'attachments'))
+    // 1.0.2: sohbete eklenen dosyalar ve sesli mesaj (yerel Whisper; indirme yapılmaz)
+    const chatAttachments = new ChatAttachmentStore(path.join(app.getPath('userData'), 'chat-attachments'))
+    const speech = new SpeechToText()
     // MCP sunucularının araçları kayıt defterine dinamik olarak eklenir
     mcp = new McpManager(repos.mcpServers, secrets, attachments, repos.kv)
     const mcpRef = mcp
@@ -244,6 +249,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     creativeReg = creative
     agent = new AgentRuntime({
       creative,
+      chatAttachments,
       repos,
       settings,
       catalog,
@@ -315,6 +321,8 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
       claudeCli,
       claudeSignature,
       mcp,
+      chatAttachments,
+      speech,
       translator: new DescriptionTranslator({
         kv: repos.kv,
         resolve: (id) => providers.resolve(id),

@@ -2,6 +2,7 @@
 // Çalışma zamanı doğrulaması main tarafında (src/main/ipc/schemas.ts) Zod ile yapılır.
 // Preload yalnızca buradaki listelerde yer alan kanalları açar.
 
+import type { ChatAttachmentDraft } from './types'
 import type {
   LocalAiEvent,
   ImageRequest,
@@ -138,7 +139,16 @@ export interface InvokeMap {
   }
   'customProviders:remove': { in: { id: ProviderId }; out: void }
 
-  'chat:send': { in: { sessionId: string; content: string }; out: { requestId: string; interjected: boolean } }
+  'chat:send': { in: { sessionId: string; content: string; attachments?: string[] }; out: { requestId: string; interjected: boolean } }
+  /** 1.0.2: dosya seçme penceresiyle ek (birden çok dosya; reddedilenler gerekçesiyle) */
+  'attachments:pick': { in: void; out: { items: ChatAttachmentDraft[]; errors: string[] } }
+  /** Sürükle-bırak / yapıştırma: dosya içeriği base64 */
+  'attachments:add': { in: { name: string; dataBase64: string }; out: ChatAttachmentDraft }
+  /** Gönderilmiş mesajdaki resmin önizlemesi (data URL) */
+  'attachments:preview': { in: { id: string }; out: string | null }
+  /** 1.0.2: sesli mesaj — yerel Whisper durumu ve kaydı yazıya çevirme */
+  'voice:sttStatus': { in: { refresh?: boolean }; out: { available: boolean; python: string | null; model: string; reason: string | null } }
+  'voice:transcribe': { in: { audioBase64: string; mime: string; language?: string }; out: { text: string; seconds: number; language: string; elapsed: number } }
   'chat:cancel': { in: { requestId: string }; out: { cancelled: boolean } }
 
   'agent:approve': { in: { toolCallId: string; decision: ApprovalDecision }; out: { ok: boolean } }
@@ -428,6 +438,11 @@ export const INVOKE_CHANNELS = [
   'customProviders:save',
   'customProviders:remove',
   'chat:send',
+  'attachments:pick',
+  'attachments:add',
+  'attachments:preview',
+  'voice:sttStatus',
+  'voice:transcribe',
   'chat:cancel',
   'agent:approve',
   'agent:answer',

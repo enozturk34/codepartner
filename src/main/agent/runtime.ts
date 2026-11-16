@@ -6,7 +6,9 @@ import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { listSkills, readSkillFile, type SkillInfo } from './extensions'
-import { FINAL_AGENT_STATUSES } from '@shared/types'
+import { CLAUDE_CODE_PROVIDER, FINAL_AGENT_STATUSES } from '@shared/types'
+import type { ChatAttachment } from '@shared/types'
+import { composeUserContent, type ChatAttachmentStore } from '../attachments/chat-attachments'
 import type {
   AgentEventType,
   AgentLiveEvent,
@@ -232,6 +234,8 @@ export function commandPrefix(command: string): string {
 export interface AgentDeps {
   repos: Repos
   settings: SettingsService
+  /** 1.0.2: sohbete eklenen dosyalar (resim, PDF, Word, metin) */
+  chatAttachments?: ChatAttachmentStore
   catalog: ModelCatalog
   registry: ToolRegistry
   permissions: PermissionEngine
@@ -664,20 +668,30 @@ export class AgentRuntime {
    * Yeni bir görev başlatır. Oturumda zaten bir görev çalışıyorsa mesaj "araya girme" olarak
    * kaydedilir ve ajan bir sonraki adımda onu görür.
    */
-  send(sessionId: string, content: string, opts: { retryOf?: string } = {}): { requestId: string; interjected: boolean; done: Promise<void> } {
+  send(sessionId: string, typed: string, opts: { retryOf?: string; attachments?: string[] } = {}): { requestId: string; interjected: boolean; done: Promise<void> } {
     const { repos } = this.d
     const session = repos.sessions.get(sessionId)
+    // 1.0.2: ekler — belge metinleri içeriğe gömülür (her yol görür), resimler meta'da kalır (görsel modele ayrıca gönderilir)
+    const atts = (opts.attachments ?? []).map((id) => this.d.chatAttachments?.meta(id) ?? null).filter((a): a is ChatAttachment => !!a)
+    if ((opts.attachments?.length ?? 0) !== atts.length) throw new AgentError('Ek bulunamadı; dosyayı yeniden ekleyin.', 'ATTACHMENT_MISSING')
+    const notes: string[] = []
+    if (session.providerId === CLAUDE_CODE_PROVIDER && atts.some((a) => a.kind === 'image')) {
+      notes.push('(Not: Görseller Claude Code yolunda modele iletilemiyor; yalnızca adları bildirildi. Görseli incelemek için görsel okuyabilen başka bir model seçin.)')
+    }
+    const content = atts.length ? composeUserContent(typed, atts, (id) => this.d.chatAttachments?.text(id) ?? null, notes) : typed
+    const attMeta = atts.length ? { userAttachments: atts, displayText: typed.trim() } : {}
     const running = this.runFor(sessionId)
     if (running) {
-      const message = repos.messages.add(sessionId, 'user', content, { interjection: true })
+      const message = repos.messages.add(sessionId, 'user', content, { interjection: true, ...attMeta })
       this.d.emit({ type: 'message', sessionId, requestId: running.requestId, message })
       return { requestId: running.requestId, interjected: true, done: Promise.resolve() }
     }
     this.assertRunnable(session)
 
-    const userMessage = repos.messages.add(sessionId, 'user', content)
+    const userMessage = repos.messages.add(sessionId, 'user', content, attMeta)
     if (session.title === DEFAULT_TITLE) {
-      repos.sessions.rename(sessionId, content.replace(/\s+/g, ' ').trim().slice(0, 60) || DEFAULT_TITLE)
+      const titleSrc = typed.trim() || atts.map((a) => a.name).join(', ')
+      repos.sessions.rename(sessionId, titleSrc.replace(/\s+/g, ' ').trim().slice(0, 60) || DEFAULT_TITLE)
     }
     const run = this.newRun(sessionId)
     if (opts.retryOf) run.stageHint = 'retry'
@@ -1255,7 +1269,12 @@ export class AgentRuntime {
     let system = await systemFor()
     const requestContext = protocol === 'none' ? null : contextForRequest(relevant)
     const budget = Math.floor((model?.capabilities.contextLength ?? DEFAULT_CONTEXT) * 0.75)
-    const imageOpts = { vision, loadImage: (id: string) => this.d.computer?.attachments.read(id)?.toString('base64') ?? null }
+    const imageOpts = {
+      vision,
+      loadImage: (id: string) => this.d.computer?.attachments.read(id)?.toString('base64') ?? null,
+      // 1.0.2: kullanıcının eklediği resimler (görsel modelde image_url; değilse metin notu)
+      loadUserImage: (id: string) => this.d.chatAttachments?.image(id) ?? null
+    }
 
     const toolCtx = this.toolContextFor(run, scope, project, root, files, { computerOn, vision })
 
