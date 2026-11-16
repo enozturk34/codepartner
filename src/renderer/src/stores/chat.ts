@@ -239,6 +239,10 @@ export const useChat = create<ChatState>((set, get) => ({
         useModes.getState().onRunMode(sid, { requestId: ev.requestId, mode: ev.mode, model: ev.model, notes: ev.notes })
         for (const n of ev.notes) toast.info(n)
         break
+      case 'resource':
+        // Aşama 10.7: model sırada bekliyor ya da yetersiz kaynakla başladı
+        toast.info(ev.message)
+        break
       case 'done':
       case 'error': {
         set((s) => {

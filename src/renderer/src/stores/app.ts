@@ -28,9 +28,10 @@ export type SettingsSection =
   | 'voice'
   | 'image'
   | 'video'
+  | 'resources'
 
 /** Ana görünüm: sohbet, ayarlar, Ajan Yönetim Merkezi (9.0), Model Performansı (9.1) */
-export type AppView = 'chat' | 'settings' | 'agents' | 'performance'
+export type AppView = 'chat' | 'settings' | 'agents' | 'performance' | 'resources'
 
 const LAST_PROJECT_KEY = 'cp.lastProject'
 

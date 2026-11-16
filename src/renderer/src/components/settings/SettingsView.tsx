@@ -22,6 +22,7 @@ import {
   AudioLines,
   Image as ImageIcon,
   Clapperboard,
+  MemoryStick,
   Network
 } from 'lucide-react'
 import type { LocalProviderId, ProviderStatus, ShellId } from '@shared/types'
@@ -44,6 +45,7 @@ import { RouterSection } from './RouterSection'
 import { LocalModelManager, VoiceSection } from './LocalAiSections'
 import { ImageSection } from './ImageSection'
 import { VideoSection } from './VideoSection'
+import { ResourcesSection } from './ResourcesSection'
 import { OrchestratorSection } from './OrchestratorSection'
 import { RoutingSection } from './RoutingSection'
 
@@ -62,6 +64,7 @@ const NAV: NavItem[] = [
   { id: 'voice', label: 'Ses (Türkçe)', icon: <AudioLines /> },
   { id: 'image', label: 'Görsel üretimi', icon: <ImageIcon /> },
   { id: 'video', label: 'Video üretimi', icon: <Clapperboard /> },
+  { id: 'resources', label: 'Kaynak yönetimi', icon: <MemoryStick /> },
   { id: 'openrouter', label: 'OpenRouter', icon: <Cloud /> },
   { id: 'claude', label: 'Claude Agent', icon: <Sparkles /> },
   { id: 'caching', label: 'Önbellek', icon: <Database /> },
@@ -119,6 +122,7 @@ export function SettingsView() {
           {settingsSection === 'voice' && <VoiceSection />}
           {settingsSection === 'image' && <ImageSection />}
           {settingsSection === 'video' && <VideoSection />}
+          {settingsSection === 'resources' && <ResourcesSection />}
           {settingsSection === 'computer' && <ComputerSection />}
           {settingsSection === 'mcp' && <McpSection />}
           {settingsSection === 'memory' && <MemorySection />}

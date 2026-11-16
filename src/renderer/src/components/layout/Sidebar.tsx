@@ -14,6 +14,7 @@ import {
   Settings,
   Bot,
   Gauge,
+  MemoryStick,
   Trash2,
   X,
   ChevronDown,
@@ -113,6 +114,15 @@ export function Sidebar() {
           title="Model Performansı: gerçek görevlerden başarı, hız, maliyet ve kontrollü benchmark"
         >
           <Gauge /> Model Performansı
+        </Button>
+        <Button
+          variant="ghost"
+          data-testid="nav-resources"
+          className={cn('w-full justify-start', app.view === 'resources' && 'bg-hover text-fg')}
+          onClick={() => app.openView(app.view === 'resources' ? 'chat' : 'resources')}
+          title="GPU ve sistem kaynakları: VRAM, sıcaklık, aktif modeller, iş kuyruğu"
+        >
+          <MemoryStick /> Kaynaklar
         </Button>
       </div>
       <div className="flex items-center gap-1 p-2">

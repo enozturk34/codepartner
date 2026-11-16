@@ -19,6 +19,7 @@ import { TerminalPanel } from './components/terminal/TerminalPanel'
 import { cn } from './lib/utils'
 import { AgentsView } from './components/agents/AgentsView'
 import { PerformanceView } from './components/performance/PerformanceView'
+import { ResourcesView } from './components/resources/ResourcesView'
 
 let booted = false
 
@@ -83,6 +84,8 @@ export function App() {
           <AgentsView />
         ) : view === 'performance' ? (
           <PerformanceView />
+        ) : view === 'resources' ? (
+          <ResourcesView />
         ) : project ? (
           <div className="flex min-h-0 flex-1">
             <ChatView />
