@@ -3,7 +3,6 @@ import { Monitor, MonitorOff, OctagonX, Shrink, ShieldOff, ShieldAlert, Pause, P
 import { useComputer } from '../../stores/computer'
 
 const COMPUTER_TOOL = /^(desktop_|browser_|open_url$)/
-import { ModePicker } from '../permissions/ModePicker'
 import { useEditor } from '../../stores/editor'
 import { selectActiveProject, selectActiveSession, useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
@@ -12,7 +11,6 @@ import { cn, estimateTokens, formatTokens } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Badge } from '../ui/primitives'
 import { ModelPicker } from '../chat/ModelPicker'
-import { ModeSwitcher } from '../modes/ModeSwitcher'
 import type { ModelRef } from '@shared/types'
 
 export function Header() {
@@ -74,10 +72,8 @@ export function Header() {
 
       {project && view === 'chat' && <ContextMeter currentRef={currentRef} />}
 
-      {project && <ModeSwitcher />}
-      {toolsEnabled ? (
-        project && <ModePicker />
-      ) : (
+      {/* Çalışma modu ve izin modu yazma kutusunda; üst çubukta yalnızca durum rozetleri */}
+      {!toolsEnabled && (
         <Badge tone="neutral" title="Araçlar Ayarlar → Agent ayarları'ndan kapatıldı. Model yalnızca sohbet eder.">
           <ShieldOff className="size-3" /> Araçlar kapalı
         </Badge>

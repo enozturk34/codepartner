@@ -1,14 +1,14 @@
-// Üst menüdeki çalışma modu kontrolü (Aşama 10.6): Manual / Intelligent / Free.
+// Çalışma modu kontrolü (Aşama 10.6; 1.0.2'den beri yazma kutusunda açılır menü): Manual / Intelligent / Free.
 // Mod tüm YENİ görevlere uygulanır; çalışan görev başka moda/modele taşınmaz (kullanıcı isterse durdurup yeniden başlatır).
 import { useEffect, useState } from 'react'
-import { BrainCircuit, Hand, PiggyBank, Settings2 } from 'lucide-react'
+import { BrainCircuit, Check, ChevronDown, Hand, PiggyBank, Settings2 } from 'lucide-react'
 import { OPERATING_MODE_HINT, OPERATING_MODE_LABEL, type OperatingMode } from '@shared/mode-types'
 import { selectActiveProject, selectActiveSession, useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
 import { useModes } from '../../stores/modes'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
-import { Dialog } from '../ui/primitives'
+import { Dialog, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../ui/primitives'
 import { ModePanel } from './ModePanel'
 
 export const MODE_ICON = { manual: Hand, intelligent: BrainCircuit, free: PiggyBank } as const
@@ -46,40 +46,47 @@ export function ModeSwitcher() {
     void apply(m)
   }
 
+  const Cur = MODE_ICON[mode]
   return (
     <>
-      <div className="no-drag flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-panel-2 p-0.5" role="radiogroup" aria-label="Çalışma modu" data-testid="opmode-switcher">
-        {(['manual', 'intelligent', 'free'] as const).map((m) => {
-          const I = MODE_ICON[m]
-          const active = m === mode
-          return (
-            <button
-              key={m}
-              role="radio"
-              aria-checked={active}
-              data-testid={`opmode-${m}`}
-              onClick={() => choose(m)}
-              title={`${OPERATING_MODE_LABEL[m]}: ${OPERATING_MODE_HINT[m]}${active && view ? ` (kaynak: ${SOURCE_LABEL[view.source]})` : ''}`}
-              className={cn(
-                'flex h-6 items-center gap-1 rounded px-1.5 text-[11.5px] font-medium',
-                active ? (m === 'free' ? 'bg-ok/15 text-ok' : m === 'intelligent' ? 'bg-accent/15 text-accent' : 'bg-elevated text-fg') : 'text-muted hover:bg-hover hover:text-fg'
-              )}
-            >
-              <I className="size-3.5" />
-              <span className="hidden lg:inline">{OPERATING_MODE_LABEL[m]}</span>
-            </button>
-          )
-        })}
-        <button
-          data-testid="opmode-panel-open"
-          onClick={() => setPanel(true)}
-          className="flex size-6 items-center justify-center rounded text-muted hover:bg-hover hover:text-fg"
-          title="Çalışma modu ayrıntıları: model, uzman ajanlar, ücretsiz katalog, kapsam"
-          aria-label="Çalışma modu ayrıntıları"
-        >
-          <Settings2 className="size-3.5" />
-        </button>
-      </div>
+      <Menu>
+        <MenuTrigger asChild>
+          <button
+            data-testid="opmode-switcher"
+            data-mode={mode}
+            aria-label={`Çalışma modu: ${OPERATING_MODE_LABEL[mode]}`}
+            title={`Çalışma modu: ${OPERATING_MODE_LABEL[mode]} — ${OPERATING_MODE_HINT[mode]}${view ? ` (kaynak: ${SOURCE_LABEL[view.source]})` : ''}`}
+            className={cn(
+              'no-drag flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-[12px] font-medium',
+              mode === 'free' ? 'border-ok/40 bg-ok/10 text-ok' : mode === 'intelligent' ? 'border-accent/30 bg-accent/10 text-accent' : 'border-border bg-panel-2 text-fg hover:border-border-strong'
+            )}
+          >
+            <Cur className="size-3.5" /> {OPERATING_MODE_LABEL[mode]}
+            <ChevronDown className="size-3 opacity-70" />
+          </button>
+        </MenuTrigger>
+        <MenuContent align="start" className="w-[320px]">
+          <MenuLabel>Çalışma modu{view ? ` · ${SOURCE_LABEL[view.source]}` : ''}</MenuLabel>
+          {(['manual', 'intelligent', 'free'] as const).map((m) => {
+            const I = MODE_ICON[m]
+            return (
+              <MenuItem key={m} testId={`opmode-${m}`} onSelect={() => choose(m)} className="items-start py-2">
+                <I className={cn('mt-0.5', m === 'free' ? 'text-ok' : m === 'intelligent' ? 'text-accent' : 'text-muted')} />
+                <span className="flex-1">
+                  <span className="flex items-center gap-1.5 font-medium">
+                    {OPERATING_MODE_LABEL[m]} {m === mode && <Check className="size-3.5 text-accent" />}
+                  </span>
+                  <span className="block text-[11.5px] leading-snug text-muted">{OPERATING_MODE_HINT[m]}</span>
+                </span>
+              </MenuItem>
+            )
+          })}
+          <MenuSeparator />
+          <MenuItem testId="opmode-panel-open" onSelect={() => setPanel(true)}>
+            <Settings2 className="text-muted" /> Ayrıntılar: model, uzman ajanlar, ücretsiz katalog…
+          </MenuItem>
+        </MenuContent>
+      </Menu>
 
       <Dialog open={panel} onOpenChange={setPanel} title={`Çalışma modu: ${OPERATING_MODE_LABEL[mode]}`} description={OPERATING_MODE_HINT[mode]} wide>
         <ModePanel onClose={() => setPanel(false)} />

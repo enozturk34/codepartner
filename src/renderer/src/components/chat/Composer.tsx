@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Square, Info, Pause, Play, ShieldCheck } from 'lucide-react'
+import { ArrowUp, Square, Info, Pause, Play } from 'lucide-react'
 import type { ModelRef, PermissionMode } from '@shared/types'
-import { MODE_DESC, MODE_LABEL } from '../../lib/permissions'
 import { Button } from '../ui/button'
 import { ModelPicker } from './ModelPicker'
+import { ModeSwitcher } from '../modes/ModeSwitcher'
+import { ModePicker, useCyclePermissionMode } from '../permissions/ModePicker'
 import { McpButton } from './McpDialog'
 import { RouterHint } from './RouterHint'
 import { SlashMenu, useSlashMenu } from './SlashMenu'
@@ -26,6 +27,7 @@ export function Composer(props: {
 }) {
   const [text, setText] = useState('')
   const ref = useRef<HTMLTextAreaElement>(null)
+  const cyclePermission = useCyclePermissionMode()
 
   useEffect(() => {
     const el = ref.current
@@ -89,6 +91,12 @@ export function Composer(props: {
                 return
               }
             }
+            // Shift+Tab: izin modu Onay iste ↔ Otomatik ("İzinleri atla" kısayolla seçilmez)
+            if (e.key === 'Tab' && e.shiftKey && props.toolsEnabled) {
+              e.preventDefault()
+              cyclePermission()
+              return
+            }
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
               void submit()
@@ -102,28 +110,32 @@ export function Composer(props: {
               ? 'Mesaj göndermek için önce bir model seçin'
               : props.streaming
                 ? 'Ajan çalışıyor — yönlendirme eklemek için yazın (bir sonraki adımda dikkate alınır)'
-                : "CodePartner'a bir görev verin…  (Enter gönder · Shift+Enter yeni satır)"
+                : "CodePartner'a bir görev verin…"
           }
+          title="Enter: gönder · Shift+Enter: yeni satır · Shift+Tab: izin modu (Onay iste ↔ Otomatik) · /: komutlar"
           className="block max-h-[260px] w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-fg placeholder:text-subtle focus:outline-none"
         />
-        <div className="flex items-center gap-2 px-2.5 pb-2.5">
-          <ModelPicker compact current={props.model} />
-          <McpButton />
-          {props.toolsEnabled ? (
-            <span className="flex items-center gap-1 text-[11px] text-subtle" title={`${MODE_DESC[props.mode]} Modu üst çubuktan değiştirebilirsiniz.`}>
-              <ShieldCheck className="size-3" /> Araçlar açık · {MODE_LABEL[props.mode]}
-            </span>
-          ) : (
-            <span className="flex items-center gap-1 text-[11px] text-subtle" title="Araçlar Ayarlar → Agent ayarları'ndan kapatılmış.">
-              <Info className="size-3" /> Yalnızca sohbet · araçlar kapalı
-            </span>
-          )}
-          {props.streaming && props.maxSteps > 0 && (
-            <span className="text-[11px] text-subtle">
-              Adım {props.step}/{props.maxSteps}
-            </span>
-          )}
-          <div className="flex-1" />
+        <div className="flex items-end gap-2 px-2.5 pb-2.5">
+          {/* Dar pencerede seçiciler alt satıra kayar; gönder/durdur düğmeleri her zaman sağ altta kalır */}
+          <div data-testid="composer-controls" className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <ModelPicker compact current={props.model} />
+            {/* Çalışma modu ve izin modu bir sonraki mesajın nasıl çalışacağını belirler: gönder düğmesinin yanında */}
+            <ModeSwitcher />
+            {props.toolsEnabled ? (
+              <ModePicker />
+            ) : (
+              <span className="flex items-center gap-1 text-[11px] text-subtle" title="Araçlar Ayarlar → Agent ayarları'ndan kapatılmış.">
+                <Info className="size-3" /> Yalnızca sohbet · araçlar kapalı
+              </span>
+            )}
+            <McpButton />
+            {props.streaming && props.maxSteps > 0 && (
+              <span className="text-[11px] text-subtle">
+                Adım {props.step}/{props.maxSteps}
+              </span>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
           {props.streaming && (
             <>
               {props.paused ? (
@@ -150,6 +162,7 @@ export function Composer(props: {
           >
             <ArrowUp />
           </Button>
+          </div>
         </div>
       </div>
     </div>

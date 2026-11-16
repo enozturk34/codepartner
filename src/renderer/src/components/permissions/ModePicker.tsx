@@ -66,6 +66,24 @@ export function BypassDialog({ open, onOpenChange, onConfirm, scopeText }: { ope
   )
 }
 
+/**
+ * Yazma kutusunda Shift+Tab: izin modu "Onay iste" ↔ "Otomatik" arasında döner. "İzinleri atla" kısayolla asla seçilmez
+ * (yalnızca menüden, onay diyaloğuyla); bypass açıkken Shift+Tab güvenli moda ("Onay iste") döndürür.
+ */
+export function useCyclePermissionMode(): () => void {
+  const session = useApp(selectActiveSession)
+  const project = useApp(selectActiveProject)
+  const settings = useApp((s) => s.settings)
+  const setSessionMode = useApp((s) => s.setSessionMode)
+  const setDefaultMode = useApp((s) => s.setDefaultMode)
+  return () => {
+    const { mode } = effectiveMode(session, project, settings)
+    const next: PermissionMode = mode === 'ask' ? 'auto' : 'ask'
+    if (session) void setSessionMode(next)
+    else void setDefaultMode(next)
+  }
+}
+
 export function ModePicker() {
   const session = useApp(selectActiveSession)
   const project = useApp(selectActiveProject)
@@ -95,13 +113,13 @@ export function ModePicker() {
               'flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-[12px] font-medium',
               mode === 'bypass' ? 'border-danger/40 bg-danger/10 text-danger' : mode === 'auto' ? 'border-warning/40 bg-warning/10 text-warning' : 'border-accent/30 bg-accent/10 text-accent'
             )}
-            title={`İzin modu (${source}): ${MODE_DESC[mode]}`}
+            title={`İzin modu (${source}): ${MODE_DESC[mode]} · Shift+Tab: Onay iste ↔ Otomatik`}
           >
             <Icon className="size-3.5" /> {MODE_LABEL[mode]}
             <ChevronDown className="size-3 opacity-70" />
           </button>
         </MenuTrigger>
-        <MenuContent align="end" className="w-[340px]">
+        <MenuContent align="start" className="w-[340px]">
           <MenuLabel>{session ? 'Bu oturumun izin modu' : 'Genel varsayılan izin modu'}</MenuLabel>
           {(['ask', 'auto', 'bypass'] as const).map((m) => {
             const I = MODE_ICON[m]
@@ -127,6 +145,7 @@ export function ModePicker() {
               </MenuItem>
             </>
           )}
+          <div className="px-2 pt-1.5 text-[11px] text-subtle">Kısayol: yazma kutusunda Shift+Tab — Onay iste ↔ Otomatik</div>
           <div className="flex items-start gap-1.5 px-2 pb-1.5 pt-2 text-[11px] leading-snug text-subtle">
             <TriangleAlert className="mt-px size-3 shrink-0" /> Korunan işlemler (sistem dosyası silme, disk biçimlendirme, güvenlik ayarları vb.) hiçbir modda yapılamaz.
           </div>

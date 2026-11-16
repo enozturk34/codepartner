@@ -32,6 +32,13 @@ async function step(name: string, fn: () => Promise<void>): Promise<void> {
   }
 }
 
+/** Çalışma modu (yazma kutusundaki açılır menü): seç ve uygulandığını doğrula */
+async function pickOpMode(page: Page, m: 'manual' | 'intelligent' | 'free'): Promise<void> {
+  await page.getByTestId('opmode-switcher').click()
+  await page.getByTestId(`opmode-${m}`).click()
+  await page.locator(`[data-testid="opmode-switcher"][data-mode="${m}"]`).waitFor({ timeout: 10000 })
+}
+
 // Sesli okuma (10.1): kurulu Türkçe ses ortamı varsa ikinci açılışta gerçek modelle kullanılır
 const TTS_RUNTIME = process.env.CP_E2E_TTS_RUNTIME ?? path.join(process.env.APPDATA ?? '', 'CodePartner', 'runtimes', 'tts')
 const ttsAvailable = existsSync(path.join(TTS_RUNTIME, 'venv', 'Scripts', 'python.exe'))
@@ -306,6 +313,32 @@ try {
     await panel.getByRole('button', { name: 'Checkpoint', exact: true }).click()
     await panel.getByText(/Görev öncesi:/).first().waitFor({ timeout: 10000 })
     await page.getByRole('button', { name: 'Sağ panel' }).click()
+  })
+
+  await step('Yazma kutusunda çalışma modu ve izin modu; Shift+Tab Onay iste ↔ Otomatik (İzinleri atla kısayolla seçilmez); üst çubukta seçici yok', async () => {
+    const controls = page.getByTestId('composer-controls')
+    await controls.getByTestId('opmode-switcher').waitFor({ timeout: 10000 })
+    await controls.getByTestId('mode-picker').waitFor()
+    assert.equal(await page.locator('header [data-testid="mode-picker"], header [data-testid="opmode-switcher"]').count(), 0, 'üst çubukta mod seçicisi kalmamalı')
+    const label = async () => (await controls.getByTestId('mode-picker').innerText()).trim()
+    const before = await label()
+    const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
+    await box.focus()
+    await box.press('Shift+Tab')
+    const want = before.includes('Onay iste') ? /Otomatik/ : /Onay iste/
+    const t0 = Date.now()
+    while (!want.test(await label()) && Date.now() - t0 < 5000) await page.waitForTimeout(100)
+    assert.match(await label(), want)
+    await box.press('Shift+Tab')
+    const t1 = Date.now()
+    while ((await label()) !== before && !/Onay iste/.test(await label()) && Date.now() - t1 < 5000) await page.waitForTimeout(100)
+    assert.doesNotMatch(await label(), /İzinleri atla/)
+    // Testin geri kalanı için oturum başlangıçtaki moduna döner
+    if ((await label()) !== before) {
+      await box.press('Shift+Tab')
+      await page.waitForTimeout(300)
+    }
+    await page.screenshot({ path: path.join(shots, '07b-composer-modes.png') })
   })
 
   await step('"İzinleri atla" açık onay diyaloğuyla etkinleşir — kabul testi 7', async () => {
@@ -1132,24 +1165,22 @@ try {
     const sw = page.getByTestId('opmode-switcher')
     await sw.waitFor({ timeout: 10000 })
     // Önceki adımlar Intelligent'ı seçti; mod arayüzden değiştirilir
-    await page.getByTestId('opmode-manual').click()
-    await page.locator('[data-testid="opmode-manual"][aria-checked="true"]').waitFor({ timeout: 10000 })
-    await page.getByTestId('opmode-intelligent').click()
-    await page.locator('[data-testid="opmode-intelligent"][aria-checked="true"]').waitFor({ timeout: 10000 })
+    await pickOpMode(page, 'manual')
+    await pickOpMode(page, 'intelligent')
     const intel = await page.evaluate(() => window.codepartner.invoke('settings:get'))
     assert.ok(intel.ok && intel.data.orchestrator.enabled && intel.data.routing.enabled, 'Intelligent: Orchestrator ve yönlendirici açık')
+    await page.getByTestId('opmode-switcher').click()
     await page.getByTestId('opmode-panel-open').click()
     await page.getByTestId('opmode-intelligent-info').waitFor({ timeout: 10000 })
     await page.screenshot({ path: path.join(shots, '42-mode-intelligent.png') })
     await page.keyboard.press('Escape')
     await page.evaluate(() => window.codepartner.invoke('settings:update', { orchestrator: { enabled: false }, router: { mode: 'manual' } }))
-    await page.getByTestId('opmode-manual').click()
-    await page.locator('[data-testid="opmode-manual"][aria-checked="true"]').waitFor({ timeout: 10000 })
-    await page.getByTestId('opmode-free').click()
-    await page.locator('[data-testid="opmode-free"][aria-checked="true"]').waitFor({ timeout: 10000 })
+    await pickOpMode(page, 'manual')
+    await pickOpMode(page, 'free')
     const eff = await page.evaluate(() => window.codepartner.invoke('modes:get', {}))
     assert.ok(eff.ok && eff.data.mode === 'free' && eff.data.source === 'global', JSON.stringify(eff))
     // Free paneli: dinamik katalog (yerel model), görev türüne göre seçenek, medya
+    await page.getByTestId('opmode-switcher').click()
     await page.getByTestId('opmode-panel-open').click()
     const panel = page.getByTestId('opmode-free-panel')
     await panel.waitFor({ timeout: 10000 })
@@ -1624,11 +1655,10 @@ try {
   page = second.page
 
   await step("Çalışma modu yeniden başlatmada korunur (10.6): Free seçili açılır, sonra Manual'e dönülür", async () => {
-    await page.locator('[data-testid="opmode-free"][aria-checked="true"]').waitFor({ timeout: 15000 })
+    await page.locator('[data-testid="opmode-switcher"][data-mode="free"]').waitFor({ timeout: 15000 })
     const eff = await page.evaluate(() => window.codepartner.invoke('modes:get', {}))
     assert.ok(eff.ok && eff.data.mode === 'free', JSON.stringify(eff))
-    await page.getByTestId('opmode-manual').click()
-    await page.locator('[data-testid="opmode-manual"][aria-checked="true"]').waitFor({ timeout: 10000 })
+    await pickOpMode(page, 'manual')
   })
 
   await step('Kaynak ayarları yeniden başlatmada korunur (10.7)', async () => {
