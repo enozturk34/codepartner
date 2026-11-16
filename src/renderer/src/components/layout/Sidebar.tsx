@@ -15,6 +15,7 @@ import {
   Bot,
   Gauge,
   MemoryStick,
+  Palette,
   Trash2,
   X,
   ChevronDown,
@@ -134,6 +135,15 @@ export function Sidebar() {
           title="GPU ve sistem kaynakları: VRAM, sıcaklık, aktif modeller, iş kuyruğu"
         >
           <MemoryStick /> Kaynaklar
+        </Button>
+        <Button
+          variant="ghost"
+          data-testid="nav-creative"
+          className={cn('w-full justify-start', app.view === 'creative' && 'bg-hover text-fg')}
+          onClick={() => app.openView(app.view === 'creative' ? 'chat' : 'creative')}
+          title="Creative Studio: entegre yaratıcı yetenekler (görsel, tasarım, pazarlama, marka, analiz)"
+        >
+          <Palette /> Creative Studio
         </Button>
       </div>
       <div className="flex items-center gap-1 p-2">

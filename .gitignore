@@ -20,3 +20,5 @@ tests/live/last-video.json
 tests/live/video-out/
 tests/live/last-resources.json
 tests/live/resources-out/
+tests/live/last-creative.json
+tests/live/creative-out/

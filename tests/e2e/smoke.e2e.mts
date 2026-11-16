@@ -898,9 +898,15 @@ try {
     await page.getByTestId('orch-approval').getByRole('button', { name: 'Onay bekle' }).click()
     // Yetenekler: kurulmayanlar "Yok" (müzik, ses üretimi, motion design, video modeli)
     await page.getByTestId('orch-capabilities').waitFor({ timeout: 10000 })
-    for (const id of ['music_generation', 'audio_generation', 'motion_design', 'ai_video_model']) {
+    for (const id of ['music_generation', 'audio_generation', 'ai_video_model']) {
       assert.equal(await page.locator(`[data-testid="orch-capabilities"] [data-cap="${id}"]`).getAttribute('data-available'), 'false', `${id} kullanılamaz görünmeli`)
     }
+    // Aşama 10.8: motion design artık yaratıcı yetenek kaydına bağlı — görünen durum kayıttaki gerçek durumla aynı olmalı
+    const cr = await page.evaluate(() => window.codepartner.invoke('creative:status', {}))
+    assert.ok(cr.ok)
+    const motionOk = cr.ok && cr.data.capabilities.some((c) => c.integration === 'adapter' && c.availability === 'available' && c.tasks.includes('motion_design'))
+    assert.equal(await page.locator('[data-testid="orch-capabilities"] [data-cap="motion_design"]').getAttribute('data-available'), String(motionOk), 'motion design durumu kayıtla tutarlı olmalı')
+    assert.equal(await page.locator('[data-testid="orch-capabilities"] [data-cap="image_editing"]').getAttribute('data-available'), 'false', 'görsel düzenleme entegre değil')
     assert.equal(await page.locator('[data-testid="orch-capabilities"] [data-cap="code_write"]').getAttribute('data-available'), 'true')
     // Model listesi sağlayıcılardan dinamik; seçilen modelin yetenek bilgisi görünür, sonra oturum modeline dönülür
     const sel = page.getByTestId('orch-central-model')
@@ -1196,6 +1202,106 @@ try {
     assert.equal(over.ok, false)
     await page.screenshot({ path: path.join(shots, '51-resource-settings.png') })
     await page.getByRole('button', { name: 'Sohbete dön' }).click()
+  })
+
+  await step('Creative Studio (10.8): gerçek skill keşfi, 6 kategori, durumlar kayıtla tutarlı, gerçek deneme, etkinleştir/kapat, yönlendirme, Manual seçim; Ajan Merkezi sekmesi', async () => {
+    await page.getByTestId('nav-creative').click()
+    await page.getByTestId('creative-view').waitFor({ timeout: 15000 })
+    // page.waitForFunction async yüklemde Promise'i hemen doğru sayar; durum IPC ile Node tarafında yoklanır
+    const until = async (what: string, fn: () => Promise<boolean>, timeout = 10000): Promise<void> => {
+      const t0 = Date.now()
+      while (!(await fn())) {
+        if (Date.now() - t0 > timeout) throw new Error(`zaman aşımı: ${what}`)
+        await page.waitForTimeout(250)
+      }
+    }
+    const settingsNow = async () => {
+      const r = await page.evaluate(() => window.codepartner.invoke('settings:get'))
+      assert.ok(r.ok)
+      return r.ok ? r.data : (null as never)
+    }
+    const capNow = async (id: string) => {
+      const r = await page.evaluate(() => window.codepartner.invoke('creative:status', {}))
+      return r.ok ? (r.data.capabilities.find((x) => x.id === id) ?? null) : null
+    }
+    const AVAIL_TEXT: Record<string, string> = { available: 'Aktif', disabled: 'Devre dışı', missing_deps: 'Bağımlılık eksik', not_integrated: 'Entegre değil', error: 'Hata' }
+    const st = await page.evaluate(() => window.codepartner.invoke('creative:status', {}))
+    assert.ok(st.ok, JSON.stringify(st))
+    const caps = st.ok ? st.data.capabilities : []
+    for (const cat of ['image_generation', 'image_editing', 'design_styling', 'marketing_creatives', 'brand_design', 'creative_analysis']) await page.getByTestId(`creative-cat-${cat}`).waitFor()
+    // Arayüzdeki her kart kayıttaki gerçek durumu gösterir (uydurma "aktif" yok)
+    for (const c of caps) {
+      const shown = await page.getByTestId(`creative-cap-${c.id}`).first().getAttribute('data-availability')
+      assert.equal(shown, c.availability, `${c.id} durumu`)
+    }
+    // Görsel düzenleme: entegre yetenek yok ve nedeni yazılı
+    assert.match(await page.getByTestId('creative-empty-image_editing').innerText(), /img2img/)
+    const mg = caps.find((c) => c.id === 'mg-styles')
+    const lemo = caps.find((c) => c.id === 'lemo-opuscar')
+    console.log(`    (mg-styles: ${mg?.availability} · lemo-opuscar: ${lemo?.availability} · z-image: ${caps.find((c) => c.id === 'z-image')?.availability} · entegre olmayan: ${caps.filter((c) => c.integration === 'discovered').map((c) => c.id).join(', ') || 'yok'})`)
+    const discovered = caps.find((c) => c.integration === 'discovered')
+    if (discovered) {
+      assert.equal(discovered.enabled, false)
+      const rej = await page.evaluate((id) => window.codepartner.invoke('creative:setEnabled', { id, enabled: true }), discovered.id)
+      assert.equal(rej.ok, false, 'entegre olmayan etkinleştirilemez')
+    }
+    const badId = await page.evaluate(() => window.codepartner.invoke('creative:check', { id: '../x', deep: false }))
+    assert.equal(badId.ok, false)
+
+    // Gerçek deneme: kütüphanenin kendi oluşturucusu (headless Chrome) geçici klasörde 1 kare üretir
+    if (mg?.availability === 'available' && process.env.CP_E2E_CREATIVE_DEEP !== '0') {
+      await page.getByTestId('creative-deep-mg-styles').click()
+      await until('mg-styles derin sağlık kontrolü', async () => (await capNow('mg-styles'))?.health?.level === 'deep', 120000)
+      const h = (await capNow('mg-styles'))!.health
+      assert.ok(h?.ok, `mg-styles gerçek deneme: ${h?.detail}`)
+      console.log(`    (mg-styles gerçek deneme: ${h!.detail}, ${h!.durationMs} ms)`)
+    }
+
+    // Etkinleştir / devre dışı bırak (yalnızca entegre adaptör)
+    const target = mg ?? caps.find((c) => c.integration === 'adapter')!
+    await page.locator(`#creative-toggle-${target.id}`).click()
+    await page.getByTestId(`creative-state-${target.id}`).filter({ hasText: 'Devre dışı' }).waitFor({ timeout: 10000 })
+    assert.ok((await settingsNow()).creative.disabled.includes(target.id))
+    assert.equal((await capNow(target.id))!.availability, 'disabled')
+    await page.locator(`#creative-toggle-${target.id}`).click()
+    await until('yeniden etkinleştirme', async () => !(await settingsNow()).creative.disabled.includes(target.id))
+    await page.getByTestId(`creative-state-${target.id}`).filter({ hasText: AVAIL_TEXT[target.availability] }).waitFor({ timeout: 10000 })
+
+    // Yönlendirme önizlemesi: görsel düzenleme için seçim yok; Free modda yalnızca ücretsiz+yerel
+    await page.getByTestId('creative-route-task').selectOption('image_editing')
+    await page.getByTestId('creative-route-note').filter({ hasText: /img2img/ }).waitFor({ timeout: 10000 })
+    assert.equal(await page.getByTestId('creative-route-chosen').getAttribute('data-chosen'), '')
+    await page.getByTestId('creative-route-mode').selectOption('free')
+    await page.getByTestId('creative-route-task').selectOption('social_visual')
+    await page.waitForTimeout(500)
+    const chosen = await page.getByTestId('creative-route-chosen').getAttribute('data-chosen')
+    if (chosen) {
+      const c = caps.find((x) => x.id === chosen)!
+      assert.ok(c.cost === 'free' && c.execMode === 'local', 'Free Mode yalnızca ücretsiz ve yerel yetenek seçer')
+    }
+    // Manual seçim: kaydedilir, yönlendirici aynısını döndürür, kaldırılır
+    const adCap = caps.find((c) => c.integration === 'adapter' && c.tasks.includes('ad_creative'))
+    if (adCap) {
+      await page.getByTestId('creative-manual-ad_creative').selectOption(adCap.id)
+      await until('Manual seçim kaydı', async () => (await settingsNow()).creative.manual.ad_creative === adCap.id)
+      const d = await page.evaluate(() => window.codepartner.invoke('creative:route', { task: 'ad_creative', mode: 'manual' }))
+      assert.ok(d.ok && d.data.source === 'manual_pin' && (d.data.chosen === adCap.id || (adCap.availability !== 'available' && d.data.chosen === null)))
+      await page.getByTestId('creative-manual-ad_creative').selectOption('')
+      await until('Manual seçimin kaldırılması', async () => !(await settingsNow()).creative.manual.ad_creative)
+    }
+    // Desteklemediği görev için Manual seçim IPC'de reddedilir
+    const wrong = await page.evaluate(() => window.codepartner.invoke('creative:setManual', { task: 'composition_analysis', id: 'mg-styles' }))
+    assert.equal(wrong.ok, false)
+    await page.screenshot({ path: path.join(shots, '62-creative-studio.png'), fullPage: true })
+
+    // Ajan Yönetim Merkezi → Yaratıcı yetenekler
+    await page.getByTestId('nav-agents').click()
+    await page.getByTestId('agents-tab-creative').click()
+    await page.getByTestId('agents-creative').waitFor({ timeout: 10000 })
+    for (const c of caps) assert.equal(await page.getByTestId(`agents-creative-${c.id}`).getAttribute('data-availability'), c.availability)
+    await page.screenshot({ path: path.join(shots, '63-agents-creative.png') })
+    await page.getByTestId('agents-tab-agents').click()
+    await page.getByTestId('nav-agents').click()
   })
 
   await step('Sohbet içi ilerleme: animasyonlu plan kartı, çalışan işlem satırı; soru kartı (önerilen seçenek ilk sırada), yanıt ajana gider', async () => {

@@ -13,6 +13,8 @@ import { CreativeError, procError, runProcess, type AdapterInfo, type AdapterRes
 import { dep, dirSize, fileDep, findChrome, findNode, findPlaywrightShell, homeDir, nodeMajor, readLicense } from '../env'
 
 const SIZE = /^(\d{2,4})x(\d{2,4})$/
+/** CP_CREATIVE_SOFTWARE_GL=1: headless Chrome yazılım GL'si (SwiftShader) ile çalışır; GPU kullanılmaz (yavaş 3B) */
+const softwareGl = (): boolean => process.env.CP_CREATIVE_SOFTWARE_GL === '1'
 const MAX_FILM_BYTES = 300 * 1024 * 1024
 
 export const filmInput = z
@@ -219,7 +221,7 @@ export function mgStylesAdapter(): CreativeAdapter {
     info: {
       id: 'mg-styles',
       name: 'mg-styles-15 (motion design)',
-      description: '15 hareketli tasarım stili (flat vector, aurora/glass, Bauhaus, izometrik, synthwave, HUD…). Sayfa koddan yazılır, kütüphanenin headless Chrome oluşturucusu ile sabit kare (PNG) ya da 10–20 sn MP4 üretilir.',
+      description: 'Hareketli tasarım stilleri (flat vector, aurora/glass, Bauhaus, izometrik, synthwave, HUD…). Sayfa koddan yazılır, kütüphanenin headless Chrome oluşturucusu ile sabit kare (PNG) ya da 10–20 sn MP4 üretilir.',
       category: 'design_styling',
       categories: ['design_styling', 'marketing_creatives', 'brand_design'],
       tasks: ['design_styling', 'motion_design', 'ad_creative', 'social_visual', 'brand_design'],
@@ -253,7 +255,9 @@ export function mgStylesAdapter(): CreativeAdapter {
       if (w && h) args.push('--w', String(w), '--h', String(h))
       if (!still) args.push('--noaudio')
       const ff = ffmpegCached()
-      const env = { ...process.env, MG_CHROME: findChrome() ?? '', PATH: ff ? `${path.dirname(ff.ffmpeg)}${path.delimiter}${process.env.PATH ?? ''}` : process.env.PATH }
+      const env: NodeJS.ProcessEnv = { ...process.env, MG_CHROME: findChrome() ?? '', PATH: ff ? `${path.dirname(ff.ffmpeg)}${path.delimiter}${process.env.PATH ?? ''}` : process.env.PATH }
+      // GPU başka bir uygulamayla meşgulken (ör. Unreal) yazılım GL'si: GPU belleğine dokunmaz, 2B sayfalarda çıktı aynıdır
+      if (softwareGl()) env.MG_GPU_ARGS = '--use-gl=angle --use-angle=swiftshader --no-sandbox'
       return { args, env }
     },
     stageInsideLib: true,
@@ -268,7 +272,7 @@ export function lemoOpuscarAdapter(): CreativeAdapter {
     info: {
       id: 'lemo-opuscar',
       name: 'Lemo-Opuscar (film stilleri)',
-      description: '68 koddan film stili (dark keynote, swiss motion, glass product, ukiyo-e, watercolor…). Sayfa koddan yazılır, kütüphanenin oluşturucusu (Playwright headless Chrome) ile sabit kare (JPG) ya da sessiz MP4 üretilir.',
+      description: 'Koddan film stilleri (dark keynote, swiss motion, glass product, ukiyo-e, watercolor…). Sayfa koddan yazılır, kütüphanenin oluşturucusu (Playwright headless Chrome) ile sabit kare (JPG) ya da sessiz MP4 üretilir.',
       category: 'design_styling',
       categories: ['design_styling', 'marketing_creatives', 'brand_design'],
       tasks: ['design_styling', 'motion_design', 'ad_creative', 'social_visual', 'brand_design'],
@@ -306,7 +310,8 @@ export function lemoOpuscarAdapter(): CreativeAdapter {
         ? [path.join(lib, 'core', 'render', 'still.mjs'), film, ...times.map((t) => t.toFixed(2)), '--out', outDir, ...size]
         : [path.join(lib, 'core', 'render', 'video.mjs'), film, '--out', outMp4, ...size]
       const ff = ffmpegCached()
-      const env = { ...process.env, PATH: ff ? `${path.dirname(ff.ffmpeg)}${path.delimiter}${process.env.PATH ?? ''}` : process.env.PATH }
+      const env: NodeJS.ProcessEnv = { ...process.env, PATH: ff ? `${path.dirname(ff.ffmpeg)}${path.delimiter}${process.env.PATH ?? ''}` : process.env.PATH }
+      if (softwareGl()) env.LEMO_ANGLE = 'swiftshader'
       return { args, env }
     },
     stageInsideLib: false,

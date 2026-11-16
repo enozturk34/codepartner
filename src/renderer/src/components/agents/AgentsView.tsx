@@ -3,6 +3,7 @@ import { Bot, Pause, Play, RefreshCw, RotateCcw, Square, Eye, Trash2, Wallet, Al
 import type { AgentEventRecord, AgentRoleId, AgentStatus, AgentView, BudgetScope, TokenTotals, UsageRecordView } from '@shared/types'
 import { ACTIVE_AGENT_STATUSES } from '@shared/types'
 import { useAgents, type AgentsTab, type DateRange } from '../../stores/agents'
+import { CreativeCapabilitiesTable } from '../creative/CreativeStudioView'
 import { useApp } from '../../stores/app'
 import { formatCost } from '../../stores/models'
 import { cn, formatTokens, relativeTime } from '../../lib/utils'
@@ -141,7 +142,8 @@ export function AgentsView() {
   const tabs: Array<[AgentsTab, string]> = [
     ['agents', 'Ajanlar'],
     ['usage', 'Kullanım ve maliyet'],
-    ['budgets', 'Bütçeler']
+    ['budgets', 'Bütçeler'],
+    ['creative', 'Yaratıcı yetenekler']
   ]
   return (
     <div data-testid="agents-view" className="flex min-h-0 flex-1 flex-col">
@@ -166,8 +168,8 @@ export function AgentsView() {
         </Button>
       </div>
       <BudgetApprovals />
-      {tab !== 'budgets' && <Filters />}
-      <div className="min-h-0 flex-1 overflow-hidden">{tab === 'agents' ? <AgentsTabView /> : tab === 'usage' ? <UsageTab /> : <BudgetsTab />}</div>
+      {tab !== 'budgets' && tab !== 'creative' && <Filters />}
+      <div className="min-h-0 flex-1 overflow-hidden">{tab === 'agents' ? <AgentsTabView /> : tab === 'usage' ? <UsageTab /> : tab === 'creative' ? <CreativeCapabilitiesTable /> : <BudgetsTab />}</div>
     </div>
   )
 }

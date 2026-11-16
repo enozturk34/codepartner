@@ -3,7 +3,7 @@ import type { AgentDetail, AgentView, BudgetApprovalRequest, BudgetStatus, CostB
 import { call, errorMessage, subscribe } from '../lib/api'
 import { toast } from './toast'
 
-export type AgentsTab = 'agents' | 'usage' | 'budgets'
+export type AgentsTab = 'agents' | 'usage' | 'budgets' | 'creative'
 export type DateRange = 'today' | '7d' | '30d' | 'all'
 
 export interface AgentFilterState extends Omit<UsageFilters, 'from' | 'to'> {
