@@ -2,6 +2,25 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
+## 1.0.4
+
+Tarih: 2026-11-16 · Önceki sürüm: 1.0.3 · Kurulum dosyası: `CodePartner-Setup-1.0.4.exe` · Veritabanı şeması değişmedi (13)
+
+### Ekler bütün modellerde
+- **Claude Code resim okur:** Eklenen resimler Claude'a gerçekten gönderilir (önceden "Claude Code yolunda görseller iletilemez" uyarısı çıkıyordu). Uzun istemler (ör. büyük ekli belge) artık 30 bin karakterde kesilmez.
+- **Resim okuyamayan modeller** (ör. DeepSeek V4 Pro, bazı OpenRouter modelleri): Resim bilgisayardaki yerel görsel modelle (gemma4:12b) açıklanır; resimdeki metinler dahil açıklama mesaja eklenir. Ücretsiz, veri bilgisayardan çıkmaz; açıklama bir kez üretilip saklanır. Intelligent moddaki Orchestrator da bu açıklamayı alır.
+- **Büyük fotoğraflar küçültülür** (uzun kenar en fazla 2000 piksel, en fazla 1,5 MB): daha az token ve ücret, sağlayıcı boyut sınırlarına takılmaz. 15 MB üstü fotoğraflar reddedilmek yerine küçültülür.
+- **Ses dosyası eki** (mp3, wav, m4a, ogg, flac, webm): Yerel Whisper ile yazıya çevrilip belge olarak eklenir.
+
+### Kenar çubuğu düzeltmeleri
+- "Tümü" görünümünde yeniden adlandırma, sabitleme, arşivleme, silme ve dallandırma hemen görünür (önceden eski hâli kalıyordu).
+- Dallar kaynak sohbetin hemen altında, girintili (Bu klasör ve Tümü görünümlerinde aynı).
+- Yeniden adlandırma kutudan çıkınca da kaydedilir; Esc vazgeçer.
+- Başka klasörün sohbeti dallandırılınca o klasöre geçilip dal açılır.
+
+### Diğer
+- Üst çubuktaki model seçici kaldırıldı (yazma kutusunda zaten var).
+
 ## 1.0.3
 
 Tarih: 2026-11-16 · Önceki sürüm: 1.0.2 · Kurulum dosyası: `CodePartner-Setup-1.0.3.exe` · Veritabanı şeması değişmedi (13)
