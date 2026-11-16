@@ -27,6 +27,9 @@ interface ChatState {
   lastRequest: Record<string, string>
   /** Yanıtlanan sorular (yanıt arayüzde gösterilir; kalıcı kayıt araç sonucundadır) */
   answers: Record<string, string>
+  /** Siz bakmıyorken biten oturumlar (kenar çubuğunda işaret; oturum açılınca kalkar) */
+  unread: Record<string, 'done' | 'error'>
+  markRead(sessionId: string): void
   changes: Record<string, FileChange[]>
   checkpoints: Record<string, Checkpoint[]>
   load(sessionId: string): Promise<void>
@@ -55,7 +58,16 @@ export const useChat = create<ChatState>((set, get) => ({
   planRequests: {},
   lastRequest: {},
   answers: {},
+  unread: {},
   changes: {},
+
+  markRead(sessionId) {
+    if (!get().unread[sessionId]) return
+    set((s) => {
+      const { [sessionId]: _drop, ...rest } = s.unread
+      return { unread: rest }
+    })
+  },
   checkpoints: {},
 
   async loadCheckpoints(projectId) {
@@ -271,6 +283,11 @@ export const useChat = create<ChatState>((set, get) => ({
         break
       case 'done':
       case 'error': {
+        // Açık olmayan (ya da pencere arka plandayken biten) oturum okunmamış işaretlenir; iptal işaretlenmez
+        const unseen = useApp.getState().activeSessionId !== sid || (typeof document !== 'undefined' && !document.hasFocus())
+        if (unseen && !(ev.type === 'done' && ev.message?.meta?.cancelled)) {
+          set((s) => ({ unread: { ...s.unread, [sid]: ev.type === 'error' ? 'error' : 'done' } }))
+        }
         set((s) => {
           const { [sid]: _removed, ...rest } = s.streams
           const list = s.messages[sid] ?? []

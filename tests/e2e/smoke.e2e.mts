@@ -1248,7 +1248,11 @@ try {
     const cli = await page.evaluate(() => window.codepartner.invoke('claudeAgent:status', {}))
     assert.ok(cli.ok)
     if (cli.ok && cli.data.cli.installed) {
-      await sec.getByText(/CLI .* · bulut/).waitFor({ timeout: 10000 })
+      await sec.getByText(/CLI \S+ · (aboneliğinizin kotasından düşer|API anahtarınızdan ücretlendirilir)/).waitFor({ timeout: 10000 })
+      assert.match(await sec.innerText(), /CLAUDE CODE\s*ÜCRETLİ|Claude Code\s*Ücretli/i)
+      // Bölüm sırası: ücretsiz yerel modeller → Claude Code (ücretli) → OpenRouter (bulut)
+      const order = await page.evaluate(() => ['picker-local', 'claude-code-section', 'picker-openrouter'].map((id) => document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect().top ?? -1))
+      assert.ok(order[0]! >= 0 && order[0]! < order[1]! && order[1]! < order[2]!, `sıra: ${order.join(',')}`)
       for (const id of ['default', 'fable', 'opus', 'sonnet', 'haiku']) await page.getByTestId(`claude-code-${id}`).waitFor()
       await page.screenshot({ path: path.join(shots, '54-claude-code-picker.png') })
       await page.getByTestId('claude-code-sonnet').click()
@@ -1606,6 +1610,29 @@ try {
       return list.ok ? list.data.filter((p) => /\\Windows$/i.test(p.path)).length : -1
     })
     assert.equal(sys, 0)
+  })
+  await step('Kenar çubuğu "Tümü": oturumlar klasör başlıkları altında; başka klasörün oturumuna tıklayınca o klasöre geçilir, görünüm Tümü kalır', async () => {
+    await page.getByTestId('scope-all').first().click()
+    const all = page.getByTestId('all-sessions')
+    await all.waitFor({ timeout: 10000 })
+    const groups = all.getByTestId('session-group')
+    const t0 = Date.now()
+    while ((await groups.count()) < 3 && Date.now() - t0 < 10000) await page.waitForTimeout(200)
+    const names = await groups.evaluateAll((els) => els.map((e) => e.querySelector('button')?.textContent ?? ''))
+    for (const n of ['demo-proje', 'Sağ tık klasörü', 'İkinci klasör']) assert.ok(names.some((x) => x.includes(n)), `${n} grubu olmalı: ${names.join(' | ')}`)
+    // En son kullanılan klasör (İkinci klasör) en üstte
+    assert.match(names[0]!, /İkinci klasör/)
+    const demo = groups.filter({ hasText: 'demo-proje' })
+    await demo.getByText('Merhaba! Kendini tanıt.').click()
+    await page.getByText('Merhaba, ben Gemma (sahte sunucu).').first().waitFor({ timeout: 10000 })
+    await all.waitFor()
+    // Grup katlanır
+    await demo.locator('button').first().click()
+    assert.equal(await demo.getByTestId('session-row').count(), 0)
+    await page.screenshot({ path: path.join(shots, '61-all-sessions.png') })
+    // Bu klasör görünümüne dönüş
+    await page.getByTestId('scope-project').first().click()
+    await all.waitFor({ state: 'detached' })
   })
   await third.app.close().catch(() => {})
   app = null

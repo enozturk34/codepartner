@@ -157,6 +157,13 @@ export class ProjectRepo {
 export class SessionRepo {
   constructor(private readonly db: Db) {}
 
+  /** Tüm klasörlerin (arşivlenmemiş, üst düzey) oturumları — kenar çubuğu "Tümü" görünümü */
+  listAll(limit = 400): Session[] {
+    return (
+      this.db.prepare('SELECT * FROM sessions WHERE parent_id IS NULL AND archived_at IS NULL AND project_id IS NOT NULL ORDER BY updated_at DESC LIMIT ?').all(limit) as Row[]
+    ).map(toSession)
+  }
+
   listByProject(projectId: string): Session[] {
     return (
       this.db.prepare('SELECT * FROM sessions WHERE project_id = ? AND parent_id IS NULL ORDER BY updated_at DESC').all(projectId) as Row[]

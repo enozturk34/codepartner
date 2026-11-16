@@ -1,0 +1,71 @@
+// Claude Code model seçenekleri: sürüm adları (ör. "Claude Opus 5.5") canlı model kataloğundan çözülür.
+// - Bilinen aileler (fable, opus, sonnet, haiku) CLI takma adıyla seçilir: CLI takma adı her zaman o ailenin en yeni
+//   sürümünü çalıştırır, bu yüzden yeni sürüm çıktığında seçim kendiliğinden güncellenir; etiket katalogdan gelir.
+// - Katalogda yeni bir aile görünürse tam model kimliğiyle (claude-<aile>-<sürüm>) listelenir.
+// - Katalog yoksa aileler "en güncel" etiketiyle gösterilir (sürüm uydurulmaz).
+
+export const CLAUDE_ALIASES = ['fable', 'opus', 'sonnet', 'haiku'] as const
+
+export interface ClaudeChoice {
+  /** Oturum modeline yazılacak kimlik: takma ad ya da claude-<aile>-<sürüm> */
+  id: string
+  family: string
+  version: string | null
+  label: string
+}
+
+const cap = (s: string): string => s.charAt(0).toLocaleUpperCase('tr-TR') + s.slice(1)
+
+function cmpVersion(a: string, b: string): number {
+  const pa = a.split(/[.-]/).map(Number)
+  const pb = b.split(/[.-]/).map(Number)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0)
+    if (d) return d
+  }
+  return 0
+}
+
+/** "anthropic/claude-opus-5.5" ya da eski biçim "anthropic/claude-3.5-sonnet" → { family, version } */
+export function parseClaudeId(id: string): { family: string; version: string } | null {
+  const bare = id.replace(/^anthropic\//, '')
+  if (bare.includes(':')) return null // :batch, :free vb. varyantlar
+  let m = bare.match(/^claude-([a-z]+)-(\d+(?:[.-]\d+){0,2})$/)
+  if (m) return { family: m[1]!, version: m[2]!.replace(/-/g, '.') }
+  m = bare.match(/^claude-(\d+(?:\.\d+){0,2})-([a-z]+)$/)
+  if (m) return { family: m[2]!, version: m[1]! }
+  return null
+}
+
+export function claudeChoices(catalogIds: readonly string[] | null): ClaudeChoice[] {
+  const best = new Map<string, string>()
+  for (const id of catalogIds ?? []) {
+    if (!id.startsWith('anthropic/')) continue
+    const p = parseClaudeId(id)
+    if (!p) continue
+    const cur = best.get(p.family)
+    if (!cur || cmpVersion(p.version, cur) > 0) best.set(p.family, p.version)
+  }
+  const known = CLAUDE_ALIASES as readonly string[]
+  // Katalogda hiç Claude yoksa (katalog yüklenmemiş/erişilemiyor) bilinen aileler sürümsüz gösterilir
+  const families = [...known.filter((f) => best.has(f) || best.size === 0), ...[...best.keys()].filter((f) => !known.includes(f)).sort()]
+  return families.map((family) => {
+    const version = best.get(family) ?? null
+    const alias = known.includes(family)
+    return {
+      id: alias ? family : `claude-${family}-${version!.replace(/\./g, '-')}`,
+      family,
+      version,
+      label: version ? `Claude ${cap(family)} ${version}` : `Claude ${cap(family)} (en güncel)`
+    }
+  })
+}
+
+/** Seçili Claude Code modelinin görünen adı */
+export function claudeLabel(modelId: string, choices: readonly ClaudeChoice[], settingsModel: string): string {
+  if (modelId === 'default') return settingsModel ? `Claude Code (${settingsModel})` : 'Claude Code (CLI varsayılanı)'
+  const c = choices.find((x) => x.id === modelId)
+  if (c) return c.label
+  const p = parseClaudeId(modelId.replace(/^claude-([a-z]+)-(\d+)-(\d+)$/, 'claude-$1-$2.$3'))
+  return p ? `Claude ${cap(p.family)} ${p.version}` : `Claude ${cap(modelId)}`
+}

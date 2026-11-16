@@ -103,6 +103,8 @@ export interface InvokeMap {
   'projects:reveal': { in: { id: string }; out: void }
 
   'sessions:list': { in: { projectId: string }; out: Session[] }
+  /** Tüm klasörlerin oturumları (en yeni önce; arşivlenmemiş) */
+  'sessions:listAll': { in: void; out: Session[] }
   'sessions:create': { in: { projectId: string; model?: ModelRef | null }; out: Session }
   'sessions:rename': { in: { id: string; title: string }; out: Session }
   /** Bulut modeline geçiş `cloudAck: true` gerektirir (veri gizliliği onayı) */
@@ -196,6 +198,8 @@ export interface InvokeMap {
   }
   'mcp:remove': { in: { id: string }; out: void }
   'mcp:reconnect': { in: { id: string }; out: McpServerStatus }
+  /** Sağlayıcı hesabının engellediği model sınıfları (ör. OpenRouter ücretsiz modeller; gerekçe ya da null) */
+  'providers:accountBlocks': { in: void; out: { openrouterFree: string | null } }
   // ---------- Skills ve özel komutlar ----------
   'skills:list': { in: { projectId?: string }; out: SkillView[] }
   'skills:setEnabled': { in: { key: string; enabled: boolean }; out: void }
@@ -387,6 +391,7 @@ export const INVOKE_CHANNELS = [
   'projects:remove',
   'projects:reveal',
   'sessions:list',
+  'sessions:listAll',
   'sessions:create',
   'sessions:rename',
   'sessions:setModel',
@@ -436,6 +441,7 @@ export const INVOKE_CHANNELS = [
   'mcp:save',
   'mcp:remove',
   'mcp:reconnect',
+  'providers:accountBlocks',
   'skills:list',
   'skills:setEnabled',
   'skills:openDir',

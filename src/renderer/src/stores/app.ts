@@ -5,6 +5,7 @@ import { ApiError, call, errorMessage, subscribe } from '../lib/api'
 import { MODE_LABEL } from '../lib/permissions'
 import { toast } from './toast'
 import { isCloudProvider, useModels } from './models'
+import { useChat } from './chat'
 
 export type SettingsSection =
   | 'general'
@@ -36,6 +37,7 @@ export type SettingsSection =
 export type AppView = 'chat' | 'settings' | 'agents' | 'performance' | 'resources'
 
 const LAST_PROJECT_KEY = 'cp.lastProject'
+const SCOPE_KEY = 'cp.sidebarScope'
 
 function readLocal(key: string): string | null {
   try {
@@ -82,6 +84,13 @@ interface AppState {
   /** "Yeni sohbet" klasör menüsü açık mı (Ctrl+N ile de açılır) */
   newChatOpen: boolean
   setNewChatOpen(open: boolean): void
+  /** Kenar çubuğu: yalnızca açık klasörün oturumları ya da tüm klasörler (klasör seçili değilse her zaman tümü) */
+  sidebarScope: 'project' | 'all'
+  allSessions: Session[]
+  setSidebarScope(scope: 'project' | 'all'): void
+  refreshAllSessions(): Promise<void>
+  /** Herhangi bir klasördeki oturumu açar (gerekirse klasöre geçer) */
+  openSessionAnywhere(projectId: string, sessionId: string): Promise<void>
   selectSession(id: string | null): void
   renameSession(id: string, title: string): Promise<void>
   deleteSession(id: string): Promise<void>
@@ -121,6 +130,27 @@ export const useApp = create<AppState>((set, get) => ({
   pendingCloudModel: null,
   pendingFork: null,
   newChatOpen: false,
+  sidebarScope: readLocal(SCOPE_KEY) === 'all' ? 'all' : 'project',
+  allSessions: [],
+
+  setSidebarScope(scope) {
+    set({ sidebarScope: scope })
+    writeLocal(SCOPE_KEY, scope)
+    if (scope === 'all') void get().refreshAllSessions()
+  },
+
+  async refreshAllSessions() {
+    try {
+      set({ allSessions: await call('sessions:listAll') })
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  },
+
+  async openSessionAnywhere(projectId, sessionId) {
+    if (get().activeProjectId !== projectId) await get().openProject(projectId)
+    if (get().activeProjectId === projectId) get().selectSession(sessionId)
+  },
 
   setNewChatOpen(open) {
     set({ newChatOpen: open })
@@ -283,6 +313,8 @@ export const useApp = create<AppState>((set, get) => ({
 
   selectSession(id) {
     set({ activeSessionId: id, view: 'chat' })
+    // Açılan oturumun "tamamlandı" işareti kalkar
+    if (id) useChat.getState().markRead(id)
   },
 
   async renameSession(id, title) {

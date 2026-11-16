@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Archive,
   ArchiveRestore,
@@ -23,6 +23,7 @@ import {
 import type { Project, Session } from '@shared/types'
 import { selectActiveProject, useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
+import { subscribe } from '../../lib/api'
 import { cn, relativeTime } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { ConfirmDialog, Dialog, Input, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../ui/primitives'
@@ -37,6 +38,17 @@ export function Sidebar() {
   const groups = groupSessions(app.sessions)
   const [showArchive, setShowArchive] = useState(false)
   const row = (it: SessionItem) => <SessionRow key={it.session.id} item={it} active={it.session.id === app.activeSessionId} />
+  // Klasör seçili değilse her zaman tüm klasörlerin oturumları
+  const showAll = !project || app.sidebarScope === 'all'
+  // Pencereye dönülünce açık oturumun "tamamlandı" işareti kalkar
+  useEffect(() => {
+    const onFocus = (): void => {
+      const id = useApp.getState().activeSessionId
+      if (id) useChat.getState().markRead(id)
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [])
 
   return (
     <aside className="flex w-[264px] shrink-0 flex-col border-r border-border bg-panel">
@@ -62,10 +74,14 @@ export function Sidebar() {
           </Section>
         )}
 
+        {showAll ? (
+          <AllSessions />
+        ) : (
+          <>
         {project && groups.pinned.length > 0 && <Section title="Sabitlenmiş sohbetler">{groups.pinned.map(row)}</Section>}
 
         {project && (
-          <Section title="Sohbetler">
+          <Section title="Sohbetler" right={<ScopeToggle />}>
             {groups.recent.length === 0 ? (
               <p className="px-2 py-1.5 text-xs text-subtle">{app.sessions.length ? 'Diğer sohbetler sabitlenmiş veya arşivde.' : 'Bu projede henüz sohbet yok.'}</p>
             ) : (
@@ -85,6 +101,8 @@ export function Sidebar() {
             </button>
             {showArchive && <div className="flex flex-col gap-px">{groups.archived.map(row)}</div>}
           </div>
+        )}
+          </>
         )}
         <ForkDialog />
       </div>
@@ -135,13 +153,126 @@ export function Sidebar() {
   )
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, right, children }: { title: string; right?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="mb-3">
-      <div className="px-2 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wider text-subtle">{title}</div>
+      <div className="flex items-center justify-between px-2 pb-1 pt-1">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-subtle">{title}</span>
+        {right}
+      </div>
       <div className="flex flex-col gap-px">{children}</div>
     </div>
   )
+}
+
+/** "Bu klasör / Tümü" seçimi (klasör seçili değilse yalnızca tümü) */
+function ScopeToggle() {
+  const scope = useApp((s) => s.sidebarScope)
+  const setScope = useApp((s) => s.setSidebarScope)
+  const project = useApp(selectActiveProject)
+  const opt = (v: 'project' | 'all', label: string) => (
+    <button
+      data-testid={`scope-${v}`}
+      disabled={v === 'project' && !project}
+      onClick={() => setScope(v)}
+      className={cn('rounded px-1.5 py-px text-[10.5px] font-medium normal-case tracking-normal disabled:opacity-40', (project ? scope : 'all') === v ? 'bg-elevated text-fg' : 'text-subtle hover:text-muted')}
+    >
+      {label}
+    </button>
+  )
+  return (
+    <span className="flex rounded-md border border-border bg-panel-2 p-px">
+      {opt('project', 'Bu klasör')}
+      {opt('all', 'Tümü')}
+    </span>
+  )
+}
+
+/** Tüm klasörlerin oturumları: klasör başlıkları altında (en son kullanılan klasör önce), katlanabilir */
+function AllSessions() {
+  const app = useApp()
+  const sessions = useApp((s) => s.allSessions)
+  const [closed, setClosed] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    void app.refreshAllSessions()
+    // Görev başlayınca/bitince başlık ve sıra güncellenir (yarım saniyede bir en fazla)
+    let t: ReturnType<typeof setTimeout> | null = null
+    const off = subscribe('chat:event', (ev) => {
+      if (ev.type !== 'start' && ev.type !== 'done' && ev.type !== 'error') return
+      if (t) return
+      t = setTimeout(() => {
+        t = null
+        void useApp.getState().refreshAllSessions()
+      }, 500)
+    })
+    return () => {
+      off()
+      if (t) clearTimeout(t)
+    }
+  }, [app.sessions.length]) // eslint-disable-line react-hooks/exhaustive-deps
+  const groups: Array<{ project: Project | null; projectId: string; list: Session[] }> = []
+  for (const s of sessions) {
+    const pid = s.projectId ?? ''
+    let g = groups.find((x) => x.projectId === pid)
+    if (!g) groups.push((g = { projectId: pid, project: app.projects.find((p) => p.id === pid) ?? null, list: [] }))
+    g.list.push(s)
+  }
+  return (
+    <div data-testid="all-sessions" className="mb-3">
+      <div className="flex items-center justify-between px-2 pb-1 pt-1">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-subtle">Tüm sohbetler</span>
+        <ScopeToggle />
+      </div>
+      {groups.length === 0 && <p className="px-2 py-1.5 text-xs text-subtle">Henüz sohbet yok.</p>}
+      {groups.map((g) => {
+        const isClosed = closed.has(g.projectId)
+        const short = g.project ? g.project.path.split(/[\\/]/).slice(-2, -1)[0] : null
+        return (
+          <div key={g.projectId} data-testid="session-group" className="mb-2">
+            <button
+              className="flex w-full items-center gap-1 px-2 pb-0.5 pt-1.5 text-left text-[12px] text-subtle hover:text-muted"
+              title={g.project?.path}
+              onClick={() =>
+                setClosed((c) => {
+                  const n = new Set(c)
+                  if (n.has(g.projectId)) n.delete(g.projectId)
+                  else n.add(g.projectId)
+                  return n
+                })
+              }
+            >
+              <span className="truncate font-semibold text-muted">{g.project?.name ?? 'Bilinmeyen klasör'}</span>
+              {short && <span className="truncate">· {short}</span>}
+              <ChevronDown className={cn('size-3.5 shrink-0 transition-transform', isClosed && '-rotate-90')} />
+            </button>
+            {!isClosed && (
+              <div className="flex flex-col gap-px">
+                {g.list.map((s) => (
+                  <SessionRow key={s.id} item={{ session: s, depth: 0, sourceTitle: null }} active={s.id === app.activeSessionId} onOpen={() => void app.openSessionAnywhere(g.projectId, s.id)} />
+                ))}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Oturum durumu: çalışıyor (yanıp söner), bakmadığınız sırada tamamlandı (sönük nokta) ya da hata (sarı nokta) */
+function SessionStatus({ sessionId }: { sessionId: string }) {
+  const running = useChat((s) => !!s.streams[sessionId])
+  const unread = useChat((s) => s.unread[sessionId])
+  if (running)
+    return (
+      <span data-testid="session-running" title="Çalışıyor" className="relative mr-0.5 flex size-2 shrink-0">
+        <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" />
+        <span className="relative inline-flex size-2 rounded-full bg-accent" />
+      </span>
+    )
+  if (unread)
+    return <span data-testid="session-unread" title={unread === 'error' ? 'Hata ile bitti — henüz bakmadınız' : 'Tamamlandı — henüz bakmadınız'} className={cn('mr-0.5 size-2 shrink-0 rounded-full', unread === 'error' ? 'bg-warning' : 'bg-muted/70')} />
+  return null
 }
 
 function ProjectSwitcher() {
@@ -271,7 +402,7 @@ function ForkDialog() {
   )
 }
 
-function SessionRow({ item, active }: { item: SessionItem; active: boolean }) {
+function SessionRow({ item, active, onOpen }: { item: SessionItem; active: boolean; onOpen?: () => void }) {
   const { session, depth, sourceTitle } = item
   const app = useApp()
   const streaming = useChat((s) => !!s.streams[session.id])
@@ -316,10 +447,8 @@ function SessionRow({ item, active }: { item: SessionItem; active: boolean }) {
         active ? 'bg-hover text-fg' : 'text-muted'
       )}
     >
-      <button className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => app.selectSession(session.id)}>
-        {streaming ? (
-          <span className="cp-dot mx-[5px] size-1.5 shrink-0 rounded-full bg-accent" />
-        ) : session.forkedFromSessionId ? (
+      <button className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => (onOpen ? onOpen() : app.selectSession(session.id))}>
+        {session.forkedFromSessionId ? (
           <GitBranch className="size-4 shrink-0" />
         ) : session.pinnedAt ? (
           <Pin className="size-4 shrink-0" />
@@ -327,6 +456,7 @@ function SessionRow({ item, active }: { item: SessionItem; active: boolean }) {
           <MessageSquare className="size-4 shrink-0" />
         )}
         <span className="min-w-0 flex-1 truncate">{session.title}</span>
+        <SessionStatus sessionId={session.id} />
         <span className="shrink-0 text-[11px] text-subtle group-hover:hidden">{relativeTime(session.updatedAt)}</span>
       </button>
       <Menu>

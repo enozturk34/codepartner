@@ -106,6 +106,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
 
   // ---------- Oturumlar ----------
   router.handle('sessions:list', S['sessions:list'], ({ projectId }) => repos.sessions.listByProject(projectId))
+  router.handle('sessions:listAll', S['sessions:listAll'], () => repos.sessions.listAll())
   router.handle('sessions:create', S['sessions:create'], ({ projectId, model }) => {
     repos.projects.get(projectId)
     const m = model ?? settings.get().defaultModel
@@ -370,6 +371,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     repos.mcpServers.remove(id)
   })
   router.handle('mcp:reconnect', S['mcp:reconnect'], ({ id }) => ctx.mcp.connect(id))
+  router.handle('providers:accountBlocks', S['providers:accountBlocks'], () => ({ openrouterFree: agent.router.accountBlockReason({ providerId: 'openrouter', modelId: '*' }, true) }))
 
   // ---------- Skills ve özel komutlar (proje + kullanıcı; .claude uyumlu) ----------
   const home = os.homedir()

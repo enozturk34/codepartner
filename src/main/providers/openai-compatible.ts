@@ -201,6 +201,16 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
   })
   if (!res.ok || !res.body) {
     const text = await res.text().catch(() => '')
+    // OpenRouter hesap gizlilik ayarı engeli: ham JSON yerine anlaşılır açıklama (yönlendiricinin tanıdığı ifadeler korunur)
+    if (/guardrail restrictions and data policy/i.test(text)) {
+      const free = /free.model.training/i.test(text)
+      throw new ProviderHttpError(
+        res.status,
+        `OpenRouter hesabınızın gizlilik ayarı bu modeli engelliyor (guardrail restrictions and data policy).` +
+          (free ? ' Ücretsiz modellerin girdileri eğitimde kullanmasına izin verilmemiş (Free model training).' : '') +
+          ' Ayarı https://openrouter.ai/settings/privacy adresinden değiştirebilir ya da yerel veya ücretli bir model seçebilirsiniz.'
+      )
+    }
     const hint = res.status === 401 ? ' — API anahtarı geçersiz veya eksik.' : res.status === 402 ? ' — Hesap bakiyesi yetersiz.' : res.status === 429 ? ' — Hız sınırı aşıldı, biraz sonra tekrar deneyin.' : ''
     throw new ProviderHttpError(res.status, `Sağlayıcı hatası (HTTP ${res.status})${hint}: ${safeBody(text, opts.apiKey)}`)
   }

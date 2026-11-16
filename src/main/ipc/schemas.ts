@@ -84,6 +84,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'app:info': none,
   'app:openUserData': none,
   'app:takePendingFolder': none,
+  'sessions:listAll': none,
   'app:testNotification': none,
   'shell:contextMenu': z.object({ enable: z.boolean().optional() }).strict(),
   'settings:get': none,
@@ -100,7 +101,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   // Claude Code CLI de oturum modeli olabilir (yalnızca bilinen takma adlar)
   'sessions:setModel': z.object({
     id,
-    model: z.union([modelRefSchema, z.object({ providerId: z.literal(CLAUDE_CODE_PROVIDER), modelId: z.enum(CLAUDE_CODE_MODELS.map((m) => m.id) as [string, ...string[]]) })]),
+    model: z.union([modelRefSchema, z.object({ providerId: z.literal(CLAUDE_CODE_PROVIDER), modelId: z.union([z.enum(CLAUDE_CODE_MODELS.map((m) => m.id) as [string, ...string[]]), z.string().regex(/^claude-[a-z0-9][a-z0-9-]{2,60}$/)]) })]),
     cloudAck: z.boolean().optional()
   }),
   'sessions:delete': z.object({ id }),
@@ -215,6 +216,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
     ),
   'mcp:remove': z.object({ id }),
   'mcp:reconnect': z.object({ id }),
+  'providers:accountBlocks': none,
   'skills:list': z.object({ projectId: id.optional() }),
   'skills:setEnabled': z.object({ key: z.string().regex(/^(project|user):[\p{L}\p{N}._-]{1,64}$/u), enabled: z.boolean() }),
   'skills:openDir': z.object({ projectId: id.optional(), key: z.string().max(80).optional() }),
