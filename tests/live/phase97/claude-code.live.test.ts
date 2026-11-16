@@ -80,6 +80,9 @@ describe('Gerçek Claude Code CLI', () => {
     const settings = new SettingsService(repos.kv)
     settings.update({
       permissions: { defaultMode: 'auto' },
+      // 10.6'dan beri Claude Agent arka ucu yalnızca Intelligent modda kullanılır (Manual: tek seçili model; Free: ücretli kaynak yok).
+      // Varsayılan mod Manual olduğu için bu ayar olmadan görev Claude CLI'a hiç gitmez (1.0.0 denetiminde bulundu).
+      modes: { default: 'intelligent' },
       claudeAgent: {
         backends: { research: 'native', code: 'claude-agent', test: 'native', review: 'native' },
         dataAck: true,

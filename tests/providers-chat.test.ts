@@ -1,6 +1,8 @@
 import { describe, it, expect, afterEach } from 'vitest'
+import http from 'node:http'
 import { streamChat, readSse } from '../src/main/providers/openai-compatible'
 import { probeProvider } from '../src/main/providers/local-providers'
+import { isProviderFailure } from '../src/main/agent/routing/fallback'
 import { startMockServer, type MockServer } from './mock-llm-server.mts'
 
 let server: MockServer | null = null
@@ -94,5 +96,88 @@ describe('streaming sohbet', () => {
     ])
     expect(events.at(-1)).toEqual({ type: 'done', finishReason: 'tool_calls' })
     expect(server.requests[0]!.body).toMatchObject({ tools, tool_choice: 'auto' })
+  })
+})
+
+// 1.0.0: bağlantı zaman aşımı akışın toplam süresini sınırlamamalı; kopan akış boşta kalma süresiyle algılanmalı.
+// Önceden fetch'e AbortSignal.timeout(120 sn) verildiği için 120 sn'den uzun her akış yarıda kesiliyordu.
+describe('akış zaman aşımları (gerçek HTTP sunucusu)', () => {
+  const servers: import('node:http').Server[] = []
+  afterEach(() => {
+    for (const s of servers.splice(0)) s.close()
+  })
+  async function serve(handler: (res: import('node:http').ServerResponse) => void): Promise<string> {
+    const srv = http.createServer((_q, r) => handler(r))
+    servers.push(srv)
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r))
+    return `http://127.0.0.1:${(srv.address() as { port: number }).port}`
+  }
+  const chunk = (t: string): string => `data: ${JSON.stringify({ choices: [{ delta: { content: t } }] })}\n\n`
+  const run = async (baseUrl: string, o: { connectTimeoutMs?: number; idleTimeoutMs?: number; signal?: AbortSignal }) => {
+    let text = ''
+    let err: unknown = null
+    let finish: string | null = null
+    try {
+      for await (const e of streamChat({ baseUrl, model: 'm', messages: [{ role: 'user', content: 'x' }], signal: o.signal ?? new AbortController().signal, connectTimeoutMs: o.connectTimeoutMs, idleTimeoutMs: o.idleTimeoutMs })) {
+        if (e.type === 'text') text += e.delta
+        if (e.type === 'done') finish = e.finishReason
+      }
+    } catch (e) {
+      err = e
+    }
+    return { text, err, finish }
+  }
+
+  it('bağlantı süresinden uzun süren ama veri akan yanıt sonuna kadar okunur', async () => {
+    const url = await serve((r) => {
+      r.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      let i = 0
+      const t = setInterval(() => {
+        r.write(chunk('x'))
+        if (++i === 10) {
+          clearInterval(t)
+          r.end('data: [DONE]\n\n')
+        }
+      }, 120)
+    })
+    const o = await run(url, { connectTimeoutMs: 400, idleTimeoutMs: 1000 })
+    expect(o.err).toBeNull()
+    expect(o.text).toBe('xxxxxxxxxx')
+    expect(o.finish).toBe('stop')
+  })
+
+  it('kopan (veri gelmeyen) akış boşta kalma süresinde açık hatayla biter', async () => {
+    const url = await serve((r) => {
+      r.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      r.write(chunk('a'))
+    })
+    const t0 = Date.now()
+    const o = await run(url, { connectTimeoutMs: 5000, idleTimeoutMs: 300 })
+    expect(o.text).toBe('a')
+    expect((o.err as { code?: string })?.code).toBe('STREAM_TIMEOUT')
+    expect(String((o.err as Error).message)).toMatch(/Akış koptu/)
+    // Yönlendirici bunu sağlayıcı hatası sayar (kurallı yedeğe geçiş mümkün)
+    expect(isProviderFailure((o.err as Error).message)).toBe(true)
+    expect(Date.now() - t0).toBeLessThan(3000)
+  })
+
+  it('başlık hiç gelmezse bağlantı zaman aşımı', async () => {
+    const url = await serve(() => {})
+    const o = await run(url, { connectTimeoutMs: 300 })
+    expect((o.err as { code?: string })?.code).toBe('STREAM_TIMEOUT')
+    expect(String((o.err as Error).message)).toMatch(/bağlantı zaman aşımı/)
+    expect(isProviderFailure((o.err as Error).message)).toBe(true)
+  })
+
+  it('kullanıcı iptali zaman aşımı sayılmaz', async () => {
+    const url = await serve((r) => {
+      r.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      r.write(chunk('a'))
+    })
+    const ac = new AbortController()
+    setTimeout(() => ac.abort(), 150)
+    const o = await run(url, { idleTimeoutMs: 5000, signal: ac.signal })
+    expect((o.err as { code?: string } | null)?.code).not.toBe('STREAM_TIMEOUT')
+    expect(ac.signal.aborted).toBe(true)
   })
 })

@@ -257,7 +257,7 @@ describe('Akıllı model yönlendirici — gerçek sağlayıcılar', () => {
       const main = agent.routingDecisions({ orchestrationId: o.id }).find((r) => !r.taskId)
       const t = repos.usage.totalsByAgent([o.mainAgentId]).get(o.mainAgentId)
       guard.add(t?.costUsd, worst ?? 0)
-      return { d, e, o, main, t, cloud } as const
+      return { d, e, o, main, t, cloud, sid: s.id } as const
     }
     let a1: Awaited<ReturnType<typeof attempt>>
     try {
@@ -272,9 +272,11 @@ describe('Akıllı model yönlendirici — gerçek sağlayıcılar', () => {
     }
     let final = a1
     // Aşama 10.7: hesap politikası engeli → yönlendirici engeli kaydeder, yeniden karar engelli modeli (ve $0 modelleri) seçmez
-    if (ACCOUNT_POLICY_RE.test(a1.o.error ?? '')) {
+    const timedOut = /bağlantı zaman aşımı|akış zaman aşımı/i.test(a1.o.error ?? '')
+    if (ACCOUNT_POLICY_RE.test(a1.o.error ?? '') || timedOut) {
       const firstFree = !!a1.e.free
-      const reason = agent.router.accountBlockReason(a1.d.chosen!, firstFree)
+      // 1.0.0: yanıt vermeyen bulut model (zaman aşımı) de hesap engeli gibi yeniden kararda seçilmemeli
+      const reason = timedOut ? agent.router.unresponsiveReason(a1.d.chosen!) : agent.router.accountBlockReason(a1.d.chosen!, firstFree)
       let retry: Awaited<ReturnType<typeof attempt>> | null = null
       let retryErr: string | null = null
       try {
@@ -283,11 +285,11 @@ describe('Akıllı model yönlendirici — gerçek sağlayıcılar', () => {
         retryErr = (err as Error).message
       }
       const d2 = retry?.d
-      const avoided = !!d2?.chosen && d2.chosen.modelId !== a1.d.chosen!.modelId && !(retry && 'cloud' in retry && retry.cloud.find((x) => x.ref.modelId === d2.chosen!.modelId)?.free && firstFree)
+      const avoided = !!d2?.chosen && d2.chosen.modelId !== a1.d.chosen!.modelId && (timedOut || !(retry && 'cloud' in retry && retry.cloud.find((x) => x.ref.modelId === d2.chosen!.modelId)?.free && firstFree))
       const blockedExcluded = d2?.candidates.find((c) => c.ref.modelId === a1.d.chosen!.modelId)?.excluded ?? null
       report.add({
-        id: 'R5a',
-        title: 'Hesap politikası engeli tanınır; yeniden kararda engellenen model (ücretsiz-model engelinde $0 modeller) seçilmez',
+        id: timedOut ? 'R5b' : 'R5a',
+        title: timedOut ? 'Yanıt vermeyen bulut model (zaman aşımı) tanınır; yeniden kararda seçilmez' : 'Hesap politikası engeli tanınır; yeniden kararda engellenen model (ücretsiz-model engelinde $0 modeller) seçilmez',
         verdict: reason && avoided && blockedExcluded ? 'PASS' : 'FAIL',
         detail: `ilk seçim ${a1.d.chosen!.modelId} (ücretsiz=${firstFree}) → hata: ${(a1.o.error ?? '').slice(0, 160)}; kayıtlı engel: ${reason ?? 'YOK'}; yeniden seçim: ${d2?.chosen?.modelId ?? retryErr ?? ('skipped' in (retry ?? {}) ? (retry as { skipped: string }).skipped : '—')}; ilk modelin yeni karardaki durumu: ${blockedExcluded ?? 'elenmedi'}`
       })
@@ -297,13 +299,42 @@ describe('Akıllı model yönlendirici — gerçek sağlayıcılar', () => {
       }
       final = retry
     }
+    // 1.0.0: yeniden denemede seçilen model de yanıt vermezse (zaman aşımı) yönlendirici onu da dışlar; bir kez daha denenir
+    if (final !== a1 && !('skipped' in final) && /bağlantı zaman aşımı|akış zaman aşımı/i.test(final.o.error ?? '')) {
+      const prev = final
+      const reason = agent.router.unresponsiveReason(prev.d.chosen!)
+      let retry: Awaited<ReturnType<typeof attempt>> | null = null
+      let retryErr: string | null = null
+      try {
+        retry = await attempt('c')
+      } catch (err) {
+        retryErr = (err as Error).message
+      }
+      const d3 = retry?.d
+      // Karar kaydı elenen adaylardan en fazla 12'sini gösterir; dışlama kayıt girdisinden (kullanılabilirlik + gerekçe) okunur
+      const regEntry = retry && 'cloud' in retry ? retry.cloud.find((x) => x.ref.modelId === prev.d.chosen!.modelId) : undefined
+      const excluded = d3?.candidates.find((c) => c.ref.modelId === prev.d.chosen!.modelId)?.excluded ?? (regEntry && !regEntry.available ? `Kullanılamıyor: ${regEntry.availabilityReason}` : null)
+      report.add({
+        id: 'R5b',
+        title: 'Yanıt vermeyen bulut model (zaman aşımı) tanınır; yeniden kararda seçilmez',
+        verdict: reason && d3?.chosen && d3.chosen.modelId !== prev.d.chosen!.modelId && excluded ? 'PASS' : 'FAIL',
+        detail: `yanıt vermeyen ${prev.d.chosen!.modelId} → hata: ${(prev.o.error ?? '').slice(0, 140)}; kayıtlı engel: ${reason ?? 'YOK'}; yeniden seçim: ${d3?.chosen?.modelId ?? retryErr ?? '—'}; eski modelin yeni karardaki durumu: ${excluded ?? 'elenmedi'}`
+      })
+      if (!retry || 'skipped' in retry) {
+        report.add({ id: 'R5', title: 'Gerçek OpenRouter çağrısı ile karar kaydı ve maliyet', verdict: retryErr ? 'BLOCKED' : 'FAIL', detail: retryErr ?? (retry as { skipped: string } | null)?.skipped ?? 'yeniden deneme yapılamadı' })
+        return
+      }
+      final = retry
+    }
     const { d, o, main, t } = final
+    // Teşhis (başarısızlıkta): oturumdaki mesajların rolü, uzunluğu ve bitiş nedeni
+    const diag = o.status === 'completed' ? '' : '; mesajlar: ' + repos.messages.list(final.sid).map((m) => `${m.role}:${m.content.length}${m.meta?.finishReason ? '/' + m.meta.finishReason : ''}`).join(', ')
     const ok = !!main && o.status === 'completed' && main.status === 'completed' && main.source === 'pinned' && main.chosen?.modelId === d.chosen!.modelId && (main.actual?.calls ?? 0) > 0 && (main.actual?.input ?? 0) > 0 && Math.abs((main.actual?.costUsd ?? -1) - (t?.costUsd ?? -2)) < 1e-9 && guard.spent <= MAX_USD
     report.add({
       id: 'R5',
       title: 'Gerçek OpenRouter: yönlendirici seçimi bütçe içinde, karar kaydı ve maliyet usage_records ile eşleşir',
       verdict: ok ? 'PASS' : 'FAIL',
-      detail: `${final === a1 ? '' : 'yeniden deneme: '}hata=${(o.error ?? '—').slice(0, 300)}; seçilen ${d.chosen!.modelId} (tahmini $${d.estimatedCostUsd?.toFixed(6)}; gerekçe: ${d.rationale.slice(0, 2).join(' / ')}); mod=${o.mode}, durum=${o.status}; karar kaynağı=${main?.source}, çağrı=${main?.actual?.calls}, gerçek maliyet $${(t?.costUsd ?? 0).toFixed(6)} (bilinmeyen maliyetli çağrı ${t?.unknownCostCalls ?? 0}); toplam harcama $${guard.spent.toFixed(6)} / bütçe $${MAX_USD}`
+      detail: `${final === a1 ? '' : 'yeniden deneme: '}hata=${(o.error ?? '—').slice(0, 300)}; seçilen ${d.chosen!.modelId} (tahmini $${d.estimatedCostUsd?.toFixed(6)}; gerekçe: ${d.rationale.slice(0, 2).join(' / ')}); mod=${o.mode}, durum=${o.status}; karar kaynağı=${main?.source}, çağrı=${main?.actual?.calls}, gerçek maliyet $${(t?.costUsd ?? 0).toFixed(6)} (bilinmeyen maliyetli çağrı ${t?.unknownCostCalls ?? 0}); toplam harcama $${guard.spent.toFixed(6)} / bütçe $${MAX_USD}${diag}`
     })
   })
 })

@@ -47,8 +47,10 @@ export interface StreamChatOptions {
   apiKey?: string
   headers?: Record<string, string>
   temperature?: number
-  /** İlk bayt için en fazla bekleme süresi (model yükleme dahil) */
+  /** Yanıt başlıkları için en fazla bekleme süresi (model yükleme dahil). Akışın toplam süresini SINIRLAMAZ. */
   connectTimeoutMs?: number
+  /** Akış başladıktan sonra iki veri parçası arasında en fazla bekleme (kopan/donan akış). Varsayılan 180 sn. */
+  idleTimeoutMs?: number
   /** false → streaming desteklemeyen sağlayıcılar için tek parça yanıt (varsayılan true) */
   stream?: boolean
   /** Sağlayıcıya özgü ek gövde alanları (ör. OpenRouter `usage: {include: true}`) */
@@ -62,6 +64,14 @@ function safeBody(text: string, apiKey?: string): string {
   let t = text.slice(0, 500)
   if (apiKey) t = t.split(apiKey).join('***')
   return t
+}
+
+/** Akış zaman aşımı (bağlantı kurulamadı veya akış koptu). Kullanıcı iptalinden ayırt edilir. */
+export class StreamTimeoutError extends Error {
+  readonly code = 'STREAM_TIMEOUT'
+  constructor(message: string) {
+    super(message)
+  }
 }
 
 export class ProviderHttpError extends Error {
@@ -180,94 +190,144 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
 
   const streaming = opts.stream !== false
   if (!streaming) headers.Accept = 'application/json'
-  const connectTimeout = AbortSignal.timeout(opts.connectTimeoutMs ?? 120_000)
-  const connectSignal = AbortSignal.any([opts.signal, connectTimeout])
-  const res = await fetch(`${opts.baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers,
-    // Akışsız istekte bağlantı zaman aşımı tüm yanıtı kapsar
-    signal: streaming ? connectSignal : AbortSignal.any([opts.signal, AbortSignal.timeout(opts.connectTimeoutMs ?? 600_000)]),
-    body: JSON.stringify({
-      ...opts.extraBody,
-      model: opts.model,
-      messages: opts.cache?.systemBreakpoint ? withSystemBreakpoint(opts.messages, opts.cache.systemBreakpoint) : opts.messages,
-      ...(opts.cache?.topLevel ? { cache_control: opts.cache.topLevel } : {}),
-      ...(opts.cache?.sessionId ? { session_id: opts.cache.sessionId } : {}),
-      stream: streaming,
-      ...(streaming ? { stream_options: { include_usage: true } } : {}),
-      ...(opts.tools?.length ? { tools: opts.tools, tool_choice: 'auto' } : {}),
-      ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {})
-    })
-  })
-  if (!res.ok || !res.body) {
-    const text = await res.text().catch(() => '')
-    // OpenRouter hesap gizlilik ayarı engeli: ham JSON yerine anlaşılır açıklama (yönlendiricinin tanıdığı ifadeler korunur)
-    if (/guardrail restrictions and data policy/i.test(text)) {
-      const free = /free.model.training/i.test(text)
-      throw new ProviderHttpError(
-        res.status,
-        `OpenRouter hesabınızın gizlilik ayarı bu modeli engelliyor (guardrail restrictions and data policy).` +
-          (free ? ' Ücretsiz modellerin girdileri eğitimde kullanmasına izin verilmemiş (Free model training).' : '') +
-          ' Ayarı https://openrouter.ai/settings/privacy adresinden değiştirebilir ya da yerel veya ücretli bir model seçebilirsiniz.'
-      )
-    }
-    const hint = res.status === 401 ? ' — API anahtarı geçersiz veya eksik.' : res.status === 402 ? ' — Hesap bakiyesi yetersiz.' : res.status === 429 ? ' — Hız sınırı aşıldı, biraz sonra tekrar deneyin.' : ''
-    throw new ProviderHttpError(res.status, `Sağlayıcı hatası (HTTP ${res.status})${hint}: ${safeBody(text, opts.apiKey)}`)
+  // Zaman aşımı kendi denetleyicimizle: fetch'e verilen sinyal yanıt GÖVDESİNİ de keser. Önceden 120 sn'lik "bağlantı"
+  // zaman aşımı AbortSignal.timeout olarak verildiği için 120 sn'den uzun süren her akış yarıda kesiliyordu (1.0.0 düzeltmesi).
+  // Şimdi: başlıklar gelene kadar bağlantı süresi; akış sırasında boşta kalma süresi (her veri parçasında sıfırlanır).
+  const connectMs = opts.connectTimeoutMs ?? (streaming ? 120_000 : 600_000)
+  const idleMs = opts.idleTimeoutMs ?? 180_000
+  const timer = new AbortController()
+  let timeoutMsg: string | null = null
+  let handle: ReturnType<typeof setTimeout> | null = null
+  const arm = (ms: number, msg: string): void => {
+    if (handle) clearTimeout(handle)
+    handle = setTimeout(() => {
+      timeoutMsg = msg
+      timer.abort(new StreamTimeoutError(msg))
+    }, ms)
   }
-
-  if (!streaming) {
-    const full = (await res.json()) as FullResponse
-    if (full.error) throw new Error(typeof full.error === 'string' ? full.error : (full.error.message ?? 'Bilinmeyen sağlayıcı hatası'))
-    const choice = full.choices?.[0]
-    const reasoning = choice?.message?.reasoning ?? choice?.message?.reasoning_content
-    if (reasoning) yield { type: 'reasoning', delta: reasoning }
-    if (choice?.message?.content) yield { type: 'text', delta: choice.message.content }
-    for (const [i, tc] of (choice?.message?.tool_calls ?? []).entries()) {
-      if (tc.function?.name) yield { type: 'tool_call', id: tc.id || `call_${i}_${Date.now().toString(36)}`, name: tc.function.name, args: tc.function.arguments || '{}' }
-    }
-    const u = usageEvent(full.usage, full.id)
-    if (u) yield u
-    yield { type: 'done', finishReason: choice?.finish_reason ?? 'stop' }
-    return
+  const disarm = (): void => {
+    if (handle) clearTimeout(handle)
+    handle = null
   }
-
-  let finishReason = 'stop'
-  // Parça parça gelen araç çağrıları index'e göre birleştirilir
-  const calls = new Map<number, { id: string; name: string; args: string }>()
-  for await (const data of readSse(res.body)) {
-    if (opts.signal.aborted) break
-    if (data === '[DONE]') break
-    let chunk: Chunk
+  const signal = AbortSignal.any([opts.signal, timer.signal])
+  const asTimeout = (err: unknown): unknown => (timeoutMsg && !opts.signal.aborted ? new StreamTimeoutError(timeoutMsg) : err)
+  let sse: AsyncGenerator<string> | null = null
+  arm(connectMs, `Sağlayıcı ${Math.round(connectMs / 1000)} sn içinde yanıt vermedi (bağlantı zaman aşımı)`)
+  try {
+    let res: Response
     try {
-      chunk = JSON.parse(data) as Chunk
-    } catch {
-      continue
+      res = await fetch(`${opts.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        // Akışsız istekte bağlantı süresi tüm yanıtı kapsar (gövde okunana kadar zamanlayıcı kurulu kalır)
+        signal,
+        body: JSON.stringify({
+          ...opts.extraBody,
+          model: opts.model,
+          messages: opts.cache?.systemBreakpoint ? withSystemBreakpoint(opts.messages, opts.cache.systemBreakpoint) : opts.messages,
+          ...(opts.cache?.topLevel ? { cache_control: opts.cache.topLevel } : {}),
+          ...(opts.cache?.sessionId ? { session_id: opts.cache.sessionId } : {}),
+          stream: streaming,
+          ...(streaming ? { stream_options: { include_usage: true } } : {}),
+          ...(opts.tools?.length ? { tools: opts.tools, tool_choice: 'auto' } : {}),
+          ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {})
+        })
+      })
+    } catch (err) {
+      throw asTimeout(err)
     }
-    if (chunk.error) {
-      const msg = typeof chunk.error === 'string' ? chunk.error : (chunk.error.message ?? 'Bilinmeyen sağlayıcı hatası')
-      throw new Error(msg)
+    if (streaming) arm(idleMs, `Akış koptu: sağlayıcıdan ${Math.round(idleMs / 1000)} sn boyunca veri gelmedi (akış zaman aşımı)`)
+    if (!res.ok || !res.body) {
+      const text = await res.text().catch(() => '')
+      // OpenRouter hesap gizlilik ayarı engeli: ham JSON yerine anlaşılır açıklama (yönlendiricinin tanıdığı ifadeler korunur)
+      if (/guardrail restrictions and data policy/i.test(text)) {
+        const free = /free.model.training/i.test(text)
+        throw new ProviderHttpError(
+          res.status,
+          `OpenRouter hesabınızın gizlilik ayarı bu modeli engelliyor (guardrail restrictions and data policy).` +
+            (free ? ' Ücretsiz modellerin girdileri eğitimde kullanmasına izin verilmemiş (Free model training).' : '') +
+            ' Ayarı https://openrouter.ai/settings/privacy adresinden değiştirebilir ya da yerel veya ücretli bir model seçebilirsiniz.'
+        )
+      }
+      const hint = res.status === 401 ? ' — API anahtarı geçersiz veya eksik.' : res.status === 402 ? ' — Hesap bakiyesi yetersiz.' : res.status === 429 ? ' — Hız sınırı aşıldı, biraz sonra tekrar deneyin.' : ''
+      throw new ProviderHttpError(res.status, `Sağlayıcı hatası (HTTP ${res.status})${hint}: ${safeBody(text, opts.apiKey)}`)
     }
-    const choice = chunk.choices?.[0]
-    const reasoning = choice?.delta?.reasoning ?? choice?.delta?.reasoning_content
-    if (reasoning) yield { type: 'reasoning', delta: reasoning }
-    if (choice?.delta?.content) yield { type: 'text', delta: choice.delta.content }
-    for (const tc of choice?.delta?.tool_calls ?? []) {
-      const idx = tc.index ?? calls.size
-      const cur = calls.get(idx) ?? { id: '', name: '', args: '' }
-      if (tc.id) cur.id = tc.id
-      if (tc.function?.name) cur.name += tc.function.name
-      if (tc.function?.arguments) cur.args += tc.function.arguments
-      calls.set(idx, cur)
+
+    if (!streaming) {
+      let full: FullResponse
+      try {
+        full = (await res.json()) as FullResponse
+      } catch (err) {
+        throw asTimeout(err)
+      }
+      disarm()
+      if (full.error) throw new Error(typeof full.error === 'string' ? full.error : (full.error.message ?? 'Bilinmeyen sağlayıcı hatası'))
+      const choice = full.choices?.[0]
+      const reasoning = choice?.message?.reasoning ?? choice?.message?.reasoning_content
+      if (reasoning) yield { type: 'reasoning', delta: reasoning }
+      if (choice?.message?.content) yield { type: 'text', delta: choice.message.content }
+      for (const [i, tc] of (choice?.message?.tool_calls ?? []).entries()) {
+        if (tc.function?.name) yield { type: 'tool_call', id: tc.id || `call_${i}_${Date.now().toString(36)}`, name: tc.function.name, args: tc.function.arguments || '{}' }
+      }
+      const u = usageEvent(full.usage, full.id)
+      if (u) yield u
+      yield { type: 'done', finishReason: choice?.finish_reason ?? 'stop' }
+      return
     }
-    if (choice?.finish_reason) finishReason = choice.finish_reason
-    const u = usageEvent(chunk.usage, chunk.id)
-    if (u) yield u
+
+    let finishReason = 'stop'
+    // Parça parça gelen araç çağrıları index'e göre birleştirilir
+    const calls = new Map<number, { id: string; name: string; args: string }>()
+    sse = readSse(res.body)
+    for (;;) {
+      let next: IteratorResult<string>
+      try {
+        next = await sse.next()
+      } catch (err) {
+        // Kullanıcı iptali önceki davranışla aynı (hata yukarı iletilir); zaman aşımı: açık StreamTimeoutError
+        throw asTimeout(err)
+      }
+      if (next.done) break
+      const data = next.value
+      arm(idleMs, `Akış koptu: sağlayıcıdan ${Math.round(idleMs / 1000)} sn boyunca veri gelmedi (akış zaman aşımı)`)
+      if (opts.signal.aborted) break
+      if (data === '[DONE]') break
+      let chunk: Chunk
+      try {
+        chunk = JSON.parse(data) as Chunk
+      } catch {
+        continue
+      }
+      if (chunk.error) {
+        const msg = typeof chunk.error === 'string' ? chunk.error : (chunk.error.message ?? 'Bilinmeyen sağlayıcı hatası')
+        throw new Error(msg)
+      }
+      const choice = chunk.choices?.[0]
+      const reasoning = choice?.delta?.reasoning ?? choice?.delta?.reasoning_content
+      if (reasoning) yield { type: 'reasoning', delta: reasoning }
+      if (choice?.delta?.content) yield { type: 'text', delta: choice.delta.content }
+      for (const tc of choice?.delta?.tool_calls ?? []) {
+        const idx = tc.index ?? calls.size
+        const cur = calls.get(idx) ?? { id: '', name: '', args: '' }
+        if (tc.id) cur.id = tc.id
+        if (tc.function?.name) cur.name += tc.function.name
+        if (tc.function?.arguments) cur.args += tc.function.arguments
+        calls.set(idx, cur)
+      }
+      if (choice?.finish_reason) finishReason = choice.finish_reason
+      const u = usageEvent(chunk.usage, chunk.id)
+      if (u) yield u
+    }
+    if (!opts.signal.aborted) {
+      for (const [idx, c] of [...calls.entries()].sort((a, b) => a[0] - b[0])) {
+        if (!c.name) continue
+        yield { type: 'tool_call', id: c.id || `call_${idx}_${Date.now().toString(36)}`, name: c.name, args: c.args || '{}' }
+      }
+    }
+    yield { type: 'done', finishReason: opts.signal.aborted ? 'cancelled' : finishReason }
+  } finally {
+    disarm()
+    // Erken çıkışta (DONE, iptal, hata) okuyucu kilidi bırakılır
+    if (sse) void sse.return(undefined).catch(() => {})
   }
-  if (!opts.signal.aborted) {
-    for (const [idx, c] of [...calls.entries()].sort((a, b) => a[0] - b[0])) {
-      if (!c.name) continue
-      yield { type: 'tool_call', id: c.id || `call_${idx}_${Date.now().toString(36)}`, name: c.name, args: c.args || '{}' }
-    }
-  }
-  yield { type: 'done', finishReason: opts.signal.aborted ? 'cancelled' : finishReason }
 }

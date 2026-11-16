@@ -471,6 +471,8 @@ export class AgentRuntime {
       if (free && /data policy|guardrail|training violation/i.test(msg)) this.guard.markUnavailable(ref, `Hesabın veri politikası bu modeli engelliyor (${msg.slice(0, 160)})`)
       // Aşama 10.7: tüm modlarda yönlendirici hesabın engellediği modeli (ve ücretsiz-model eğitim engelinde $0 modelleri) bir süre seçmez
       this.router.markAccountBlocked(ref, msg)
+      // 1.0.0: yanıt vermeyen bulut modeli (zaman aşımı) yönlendirmede bir süre seçilmez (yerel modeller hariç; kayıtta süzülür)
+      if (!opts.signal?.aborted) this.router.markUnresponsive(ref, msg)
       throw err
     } finally {
       lease?.release(outcome)

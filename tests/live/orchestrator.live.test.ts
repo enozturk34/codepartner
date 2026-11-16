@@ -24,7 +24,7 @@ import { SecretStore, type Cipher } from '../../src/main/security/secrets'
 import { streamChat } from '../../src/main/providers/openai-compatible'
 import type { ChatStreamEvent, ModelInfo, OrchestrationView } from '../../src/shared/types'
 
-type Verdict = 'PASS' | 'FAIL' | 'NOT TESTED'
+type Verdict = 'PASS' | 'FAIL' | 'NOT TESTED' | 'BLOCKED'
 interface Check {
   id: string
   title: string
@@ -193,7 +193,9 @@ describe.skipIf(!target)('Orchestrator — gerçek model', () => {
     const p = project('p7')
     const s = repos.sessions.create(p.id, 'canlı-7', target!.providerId, target!.id)
     const a = runtime()
-    settings.update({ orchestrator: { centralModel: { providerId: target!.providerId, modelId: target!.id } } })
+    // Merkezi model ayarı Intelligent moda aittir: 10.6'dan beri Manual'da tüm istekler oturum modeliyle yapılır (merkezi model
+    // bilinçli olarak yok sayılır). Bu madde bu yüzden Intelligent modda çalışır (1.0.0 denetiminde bulundu).
+    settings.update({ modes: { default: 'intelligent' }, orchestrator: { centralModel: { providerId: target!.providerId, modelId: target!.id } } })
     requests.length = 0
     await a.send(s.id, 'README.md dosyasını oku ve tek cümleyle özetle.').done
     const first = requests.map((r) => r.model)
@@ -205,8 +207,9 @@ describe.skipIf(!target)('Orchestrator — gerçek model', () => {
     const sess = repos.sessions.get(s.id)
     const lastMsg = repos.messages.list(s.id).at(-1)
     const ok = list[0]!.status === 'completed' && first.every((m) => m === target!.id) && second.length > 0 && second.every((m) => m === free!.id) && sess.modelId === target!.id && list[0]!.centralModel.modelId === free.id && list[1]!.centralModel.modelId === target!.id
-    add({ id: 'S7', title: 'Merkezi model değiştirilir', verdict: ok ? 'PASS' : lastMsg?.meta?.error ? 'NOT TESTED' : 'FAIL', detail: `1. görev: ${[...new Set(first)].join(',')}; 2. görev: ${[...new Set(second)].join(',')} (${free.id}, $0); oturum modeli: ${sess.modelId}; 2. görev durumu: ${list[0]!.status}${lastMsg?.meta?.error ? `; sağlayıcı hatası: ${String(lastMsg.meta.error).slice(0, 160)}` : ''}` })
-    settings.update({ orchestrator: { centralModel: null, cloudAck: false } })
+    const policy = /guardrail restrictions and data policy|gizlilik ayarı/i.test(String(lastMsg?.meta?.error ?? '') + ' ' + String(list[0]?.error ?? ''))
+    add({ id: 'S7', title: 'Merkezi model değiştirilir', verdict: ok ? 'PASS' : policy ? 'BLOCKED' : lastMsg?.meta?.error ? 'NOT TESTED' : 'FAIL', detail: `1. görev: ${[...new Set(first)].join(',')}; 2. görev: ${[...new Set(second)].join(',')} (${free.id}, $0); oturum modeli: ${sess.modelId}; 2. görev durumu: ${list[0]!.status}${lastMsg?.meta?.error ? `; sağlayıcı hatası: ${String(lastMsg.meta.error).slice(0, 160)}` : ''}` })
+    settings.update({ modes: { default: 'manual' }, orchestrator: { centralModel: null, cloudAck: false } })
   })
 
   it('9) alt ajan iptal edilir (gerçek model çalışırken)', T, async () => {

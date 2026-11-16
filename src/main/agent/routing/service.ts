@@ -44,6 +44,9 @@ export interface DecideInput {
 const REGISTRY_TTL_MS = 30_000
 /** Hesap politikası engelinin geçerlilik süresi (kullanıcı sağlayıcı ayarını değiştirebilir) */
 const ACCOUNT_BLOCK_TTL_MS = 60 * 60_000
+/** Yanıt vermeyen (bağlantı/akış zaman aşımı) bulut modeli bu süre boyunca otomatik seçilmez (1.0.0) */
+const UNRESPONSIVE_TTL_MS = 15 * 60_000
+const STREAM_TIMEOUT_RE = /bağlantı zaman aşımı|akış zaman aşımı/i
 
 /** OpenRouter: hesabın gizlilik/veri politikası modelin uç noktalarını engelledi (HTTP 404, "guardrail restrictions and data policy") */
 export const ACCOUNT_POLICY_RE = /guardrail restrictions and data policy|data policy|training violation \(account settings\)/i
@@ -55,6 +58,8 @@ export class ModelRouter {
   private readonly accountBlocked = new Map<string, { reason: string; at: number }>()
   /** Hesap ayarı sağlayıcının ücretsiz (eğitimde kullanan) modellerini engelliyor */
   private readonly freeBlocked = new Map<string, { reason: string; at: number }>()
+  /** Yanıt vermeyen bulut modelleri (bağlantı kurulamadı veya akış koptu); yalnızca bulut kayıt girdilerine uygulanır */
+  private readonly unresponsive = new Map<string, { reason: string; at: number }>()
 
   constructor(private readonly d: RouterDeps) {}
 
@@ -104,6 +109,23 @@ export class ModelRouter {
     return true
   }
 
+  /**
+   * Bulut model yanıt vermedi (bağlantı zaman aşımı ya da akış koptu): Intelligent yönlendirme modeli 15 dk seçmez; böylece
+   * kalıcı olarak yanıt vermeyen bir model her görevde yeniden seçilip dakikalarca beklenmez. Manual'da oturum modeli yine
+   * kullanılır (kullanıcının seçimi değiştirilmez). Yerel modellere uygulanmaz (model yükleme gecikmesi). Döndürür: tanındı mı.
+   */
+  markUnresponsive(ref: ModelRef, message: string): boolean {
+    if (!STREAM_TIMEOUT_RE.test(message)) return false
+    this.unresponsive.set(`${ref.providerId}/${ref.modelId}`, { reason: `Model yanıt vermedi (${message.replace(/\s+/g, ' ').slice(0, 120)}); 15 dk otomatik seçilmez`, at: Date.now() })
+    return true
+  }
+
+  /** Yanıt vermeme engeli (yoksa null) */
+  unresponsiveReason(ref: ModelRef): string | null {
+    const m = this.unresponsive.get(`${ref.providerId}/${ref.modelId}`)
+    return m && Date.now() - m.at < UNRESPONSIVE_TTL_MS ? m.reason : null
+  }
+
   /** Hesap politikası engeli (yoksa null) */
   accountBlockReason(ref: ModelRef, free = false): string | null {
     const now = Date.now()
@@ -115,9 +137,9 @@ export class ModelRouter {
   }
 
   private applyAccountBlocks(list: RegistryEntry[]): RegistryEntry[] {
-    if (!this.accountBlocked.size && !this.freeBlocked.size) return list
+    if (!this.accountBlocked.size && !this.freeBlocked.size && !this.unresponsive.size) return list
     return list.map((e) => {
-      const r = e.available ? this.accountBlockReason(e.ref, e.free) : null
+      const r = e.available ? (this.accountBlockReason(e.ref, e.free) ?? (e.locality === 'cloud' ? this.unresponsiveReason(e.ref) : null)) : null
       return r ? { ...e, available: false, availabilityReason: r } : e
     })
   }

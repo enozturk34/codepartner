@@ -493,6 +493,36 @@ describe('Hesap politikası engeli (Aşama 10.7)', () => {
     expect(after.candidates.find((c) => c.ref.modelId === 'acme/other:free')!.excluded).toMatch(/Kullanılamıyor: Sağlayıcı hesabınızın/)
   })
 
+  it('1.0.0: yanıt vermeyen bulut model (akış/bağlantı zaman aşımı) bir süre otomatik seçilmez; diğer hatalar ve yerel modeller etkilenmez', async () => {
+    const r = mkRouter()
+    const first = await r.decide(input)
+    const chosen = first.chosen!
+    expect(r.markUnresponsive(chosen, 'HTTP 503 Service Unavailable')).toBe(false)
+    expect(r.unresponsiveReason(chosen)).toBeNull()
+    expect(r.markUnresponsive(chosen, 'Akış koptu: sağlayıcıdan 180 sn boyunca veri gelmedi (akış zaman aşımı)')).toBe(true)
+    const e = (await r.registry()).find((x) => x.ref.modelId === chosen.modelId)!
+    expect(e.available).toBe(false)
+    expect(e.availabilityReason).toMatch(/yanıt vermedi.*15 dk/)
+    const again = await r.decide(input)
+    expect(again.chosen?.modelId).not.toBe(chosen.modelId)
+    // Yerel kayıt girdisine uygulanmaz (model yükleme gecikmesi zaman aşımına yol açabilir)
+    const local = new ModelRouter({
+      repos: { routing: { benchmarkStats: () => [] } } as never,
+      settings: () => DEFAULT_SETTINGS,
+      statuses: async () => [status('ollama', 'ollama', 'local', [llm('ollama', 'gemma4:12b', { tools: 'yes', contextLength: 131072 }, { parameterSize: '12.2B' })])],
+      openRouterCatalog: async () => [],
+      claude: async () => null,
+      media: () => ({ tts: { installed: false, enabled: false, engine: 'ema' }, image: { installed: false, enabled: false }, video: { available: false, enabled: false } }),
+      perf: () => emptyPerf
+    })
+    const before = (await local.registry()).filter((x) => x.locality === 'local')
+    expect(before.length).toBeGreaterThan(0)
+    for (const x of before) local.markUnresponsive(x.ref, 'Sağlayıcı 120 sn içinde yanıt vermedi (bağlantı zaman aşımı)')
+    local.invalidate()
+    const after = (await local.registry()).filter((x) => x.locality === 'local')
+    expect(after.map((x) => x.available)).toEqual(before.map((x) => x.available))
+  })
+
   it('pickFallback: ücretsiz model hesap engeline takılırsa YALNIZCA tanımlı bütçe içindeki bilinen maliyetli modele geçilir', () => {
     const registry = reg({ cloud: [freeA, OR('acme/nano', 0.1, 0.4), OR('acme/mid', 1, 5)] })
     const d = select(analysis('fonksiyon ekle'), { registry, budget: { limitUsd: 0.01, label: 'Görev bütçesi' } })

@@ -123,6 +123,13 @@ if (needsOr && !env.OPENROUTER_API_KEY) {
 }
 // Abonelik modunda Claude Code testi API anahtarı kullanmaz (alt süreç ortamından da temizlenir)
 const needsAnthropic = suite === 'anthropic' || suite === 'all' || (suite === 'claude' && env.CP_CLAUDE_AUTH !== 'subscription')
+if (needsAnthropic && !env.ANTHROPIC_API_KEY) {
+  const k = appSecret('provider:anthropic', 'sk-ant-')
+  if (k) {
+    env.ANTHROPIC_API_KEY = k
+    console.log(`Anthropic anahtarı uygulamanın şifreli deposundan alındı (${k.length} karakter).`)
+  }
+}
 if (process.stdin.isTTY) {
   if (needsOr && !env.OPENROUTER_API_KEY) {
     const k = clean(await askHidden('OpenRouter API anahtarını yapıştırıp Enter\'a basın (ekranda görünmez, kaydedilmez; atlamak için boş Enter): '))
@@ -140,5 +147,5 @@ if (process.stdin.isTTY) {
   }
 }
 console.log(`Paket: ${suite} · bütçe: $${env.CP_MAX_USD ?? 'varsayılan'} · anahtarlar: OpenRouter ${env.OPENROUTER_API_KEY ? 'var' : 'yok'}, Anthropic ${env.ANTHROPIC_API_KEY ? 'var' : 'yok'}`)
-const r = spawnSync(process.execPath, [path.join(root, 'node_modules/vitest/vitest.mjs'), 'run', '-c', 'vitest.live.config.mts', ...list.map((f) => `tests/live/phase97/${f}`)], { cwd: root, env, stdio: 'inherit' })
+const r = spawnSync(process.execPath, [path.join(root, 'node_modules/vitest/vitest.mjs'), 'run', '-c', 'vitest.live.config.mts', ...list.map((f) => `tests/live/phase97/${f}`), ...(opt('grep') ? ['-t', opt('grep')] : [])], { cwd: root, env, stdio: 'inherit' })
 process.exit(r.status ?? 1)

@@ -60,6 +60,8 @@ export class CreativeRegistry {
   private readonly health = new Map<string, CreativeHealth>()
   private readonly recent: CreativeRunRecord[] = []
   private readonly running = new Map<string, AbortController>()
+  /** Süren derin sağlık kontrolleri (kapanışta iptal için) */
+  private readonly checks = new Set<AbortController>()
   private scannedAt = 0
 
   constructor(private readonly d: CreativeRegistryDeps) {
@@ -285,6 +287,16 @@ export class CreativeRegistry {
     }
   }
 
+  /**
+   * Uygulama kapanırken: çalışan tüm işleri ve derin sağlık kontrollerini iptal eder (oluşturucu süreç ağacı
+   * `taskkill /T /F` ile sonlanır; headless Chrome/Node artığı kalmaz). İptal edilen iş sayısını döndürür.
+   */
+  cancelAll(): number {
+    const all = [...this.running.values(), ...this.checks]
+    for (const ac of all) ac.abort()
+    return all.length
+  }
+
   /** Çalışan bir yaratıcı işi iptal eder */
   cancel(runId: string): boolean {
     const ac = this.running.get(runId)
@@ -305,6 +317,7 @@ export class CreativeRegistry {
     else if (deep && a.deepCheck) {
       const ac = new AbortController()
       signal?.addEventListener('abort', () => ac.abort(), { once: true })
+      this.checks.add(ac)
       let gate: CreativeGate | null = null
       try {
         if (a.info.resources.gpu && !a.info.selfGated && this.d.gate) gate = await this.d.gate({ label: `${a.info.name} sağlık kontrolü`, gpu: true, needMB: a.info.resources.vramMB }, ac.signal)
@@ -314,6 +327,7 @@ export class CreativeRegistry {
         h = { ok: false, level: 'deep', at: this.now(), detail: (err instanceof Error ? err.message : String(err)).slice(0, 500), durationMs: this.now() - t0 }
       } finally {
         gate?.release(h! ? (h.ok ? 'ok' : 'failed') : 'failed')
+        this.checks.delete(ac)
       }
     } else h = { ok: true, level: 'deps', at: this.now(), detail: 'Tüm zorunlu bağımlılıklar bulundu', durationMs: this.now() - t0 }
     this.health.set(id, h)

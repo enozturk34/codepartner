@@ -335,6 +335,21 @@ describe('2) Adapter mimarisi ve kayıt (registry)', () => {
     await expect(p).rejects.toMatchObject({ code: 'cancelled' })
     expect(reg.cancel(run.id)).toBe(false)
   })
+
+  it('kapanışta cancelAll: çalışan iş ve süren derin sağlık kontrolü birlikte iptal edilir (1.0.0)', async () => {
+    const waitAbort = (signal: AbortSignal): Promise<never> => new Promise((_r, rej) => signal.addEventListener('abort', () => rej(new CreativeError('iptal', 'cancelled'))))
+    const slow = { ...fakeAdapter({ id: 'slow3' }), schema: z.object({}).strict(), run: (_i: unknown, ctx: { signal: AbortSignal }) => waitAbort(ctx.signal), deepCheck: (_d: unknown, signal: AbortSignal) => waitAbort(signal) } as unknown as CreativeAdapter
+    const reg = new CreativeRegistry({ adapters: [slow], settings: settingsOf() })
+    const p = reg.execute('slow3', {}, ctxOf(project()), { task: null, sessionId: null })
+    const c = reg.check('slow3', true)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(reg.cancelAll()).toBe(2)
+    await expect(p).rejects.toMatchObject({ code: 'cancelled' })
+    const h = await c
+    expect(h.ok).toBe(false)
+    expect(h.level).toBe('deep')
+    expect(reg.cancelAll()).toBe(0)
+  })
 })
 
 // ============================================================================================

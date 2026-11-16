@@ -65,6 +65,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
   let tts: TtsService | null = null
   let comfy: ComfyService | null = null
   let resources: ResourceManager | null = null
+  let creativeReg: CreativeRegistry | null = null
 
   const emit = <C extends EventChannel>(channel: C, payload: EventMap[C]): void => {
     const win = getMainWindow()
@@ -239,6 +240,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
       onChange: () => emit('creative:event', { type: 'changed' })
     })
     setCreativeRegistry(creative)
+    creativeReg = creative
     agent = new AgentRuntime({
       creative,
       repos,
@@ -415,6 +417,8 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
       e.preventDefault()
       resourcesClosed = true
       agent?.cancelAll()
+      // Creative Studio'dan başlatılan oluşturma/derin kontrol işleri ajana bağlı değildir: ayrıca iptal edilir
+      creativeReg?.cancelAll()
       void resources
         .shutdown()
         .then((r) => log.info(`kaynaklar kapatıldı: ${r.unloaded.length} sabit model boşaltıldı, ${r.ffmpegKilled} FFmpeg süreci sonlandırıldı`))
@@ -423,6 +427,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
       return
     }
     agent?.cancelAll()
+    creativeReg?.cancelAll()
     void agent?.bridge.stop()
     ptys?.disposeAll()
     uia?.dispose()
