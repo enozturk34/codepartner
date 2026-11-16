@@ -17,6 +17,7 @@ import {
   MemoryStick,
   Palette,
   Trash2,
+  Wallet,
   X,
   ChevronDown,
   ExternalLink
@@ -145,6 +146,15 @@ export function Sidebar() {
           title="Creative Studio: entegre yaratıcı yetenekler (görsel, tasarım, pazarlama, marka, analiz)"
         >
           <Palette /> Creative Studio
+        </Button>
+        <Button
+          variant="ghost"
+          data-testid="nav-usage"
+          className={cn('w-full justify-start', app.view === 'usage' && 'bg-hover text-fg')}
+          onClick={() => app.openView(app.view === 'usage' ? 'chat' : 'usage')}
+          title="Kullanım: Claude Code aboneliği kotası, Claude API harcaması, OpenRouter bakiyesi ve harcaması"
+        >
+          <Wallet /> Kullanım
         </Button>
       </div>
       <div className="flex items-center gap-1 p-2">

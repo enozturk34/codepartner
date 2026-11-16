@@ -21,6 +21,7 @@ import { AgentsView } from './components/agents/AgentsView'
 import { PerformanceView } from './components/performance/PerformanceView'
 import { ResourcesView } from './components/resources/ResourcesView'
 import { CreativeStudioView } from './components/creative/CreativeStudioView'
+import { UsageView } from './components/usage/UsageView'
 
 let booted = false
 
@@ -90,6 +91,8 @@ export function App() {
           <ResourcesView />
         ) : view === 'creative' ? (
           <CreativeStudioView />
+        ) : view === 'usage' ? (
+          <UsageView />
         ) : project ? (
           <div className="flex min-h-0 flex-1">
             <ChatView />

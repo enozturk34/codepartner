@@ -534,7 +534,28 @@ export interface OpenRouterAccount {
   fetchedAt: number
 }
 
+/** CodePartner'ın kendi kullanım kayıtlarından harcama (sağlayıcı/CLI bildirimi veya fiyat tablosu) */
+export interface SpendTotals {
+  runs: number
+  inputTokens: number
+  outputTokens: number
+  costUsd: number
+  /** Maliyeti bilinmeyen çağrı sayısı */
+  unknownCost: number
+}
+export interface SpendWindows {
+  /** Yerel saatle bugün */
+  today: SpendTotals
+  last7Days: SpendTotals
+  last30Days: SpendTotals
+  total: SpendTotals
+}
+
 export interface AccountUsageReport {
+  /** CodePartner'ın bu bilgisayardaki harcaması: Claude API (anahtar modu) ve OpenRouter */
+  spend: { claudeApi: SpendWindows; openrouter: SpendWindows }
+  /** Anthropic API anahtarı kayıtlı mı (değer asla gönderilmez) */
+  anthropicKeySaved: boolean
   openrouter: { status: 'ok'; account: OpenRouterAccount } | { status: 'no_key' } | { status: 'error'; error: string }
   claude: {
     authMode: 'api_key' | 'subscription'

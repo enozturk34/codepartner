@@ -7,7 +7,7 @@ import { openDatabase } from '../src/main/persistence/db'
 import { createRepos } from '../src/main/persistence/repositories'
 import { parseClaudeLine, parseRateLimitInfo } from '../src/main/providers/claude-agent'
 import { fetchOpenRouterAccount } from '../src/main/providers/openrouter'
-import { CLAUDE_RATE_LIMIT_KEY, claudeSubscriptionUsage, lastClaudeRateLimit, saveClaudeRateLimit } from '../src/main/usage/accounts'
+import { CLAUDE_RATE_LIMIT_KEY, claudeSubscriptionUsage, codepartnerSpend, lastClaudeRateLimit, saveClaudeRateLimit } from '../src/main/usage/accounts'
 
 const HOUR = 3_600_000
 
@@ -64,6 +64,30 @@ describe('Claude Code rate_limit_event', () => {
     expect(u.lastSevenDays.inputTokens).toBe(300)
     expect(u.total.runs).toBe(3)
     expect(u.total.inputTokens).toBe(700)
+  })
+
+  it('Kullanım görünümü harcaması: Claude API (claude-agent + doğrudan anthropic) ve OpenRouter ayrı; abonelik ve yerel sayılmaz; bilinmeyen maliyet ayrı', () => {
+    const { db } = openDatabase(':memory:')
+    const repos = createRepos(db)
+    const now = new Date(2026, 10, 16, 15, 0, 0).getTime()
+    const base = { agentId: null, parentAgentId: null, sessionId: null, agentSessionId: null, projectId: null, modelId: 'm', providerRequestId: null, runId: null, purpose: 'agent' as const, outputTokens: 10, cachedTokens: 0, cacheWriteTokens: 0, reasoningTokens: null, totalTokens: null, usageSource: 'provider' as const, costSource: 'provider' as const, pricingId: null, status: 'ok' as const, errorCode: null, finishReason: null }
+    const add = (at: number, providerId: string, backend: string, cost: number | null, locality: 'local' | 'cloud' = 'cloud') =>
+      repos.usage.add({ ...base, providerId, backend, locality, inputTokens: 100, costUsd: cost, requestedAt: at, respondedAt: at + 1 } as Parameters<typeof repos.usage.add>[0])
+    add(now - HOUR, 'anthropic', 'claude-agent', 0.25) // bugün
+    add(now - 3 * 24 * HOUR, 'anthropic', 'native', 0.5) // 7 gün
+    add(now - 20 * 24 * HOUR, 'anthropic', 'claude-agent', 1) // 30 gün
+    add(now - 60 * 24 * HOUR, 'anthropic', 'claude-agent', null) // yalnızca toplam, maliyet bilinmiyor
+    add(now - HOUR, 'anthropic', 'claude-subscription', 0) // abonelik: sayılmaz
+    add(now - HOUR, 'openrouter', 'native', 0.1)
+    add(now - 2 * 24 * HOUR, 'openrouter', 'native', 0)
+    add(now - HOUR, 'ollama', 'native', 0, 'local') // yerel: sayılmaz
+    const s = codepartnerSpend(repos, now)
+    expect(s.claudeApi.today).toMatchObject({ runs: 1, costUsd: 0.25 })
+    expect(s.claudeApi.last7Days).toMatchObject({ runs: 2, costUsd: 0.75 })
+    expect(s.claudeApi.last30Days).toMatchObject({ runs: 3, costUsd: 1.75 })
+    expect(s.claudeApi.total).toMatchObject({ runs: 4, costUsd: 1.75, unknownCost: 1, inputTokens: 400, outputTokens: 40 })
+    expect(s.openrouter.today).toMatchObject({ runs: 1, costUsd: 0.1 })
+    expect(s.openrouter.total).toMatchObject({ runs: 2, costUsd: 0.1, unknownCost: 0 })
   })
 })
 

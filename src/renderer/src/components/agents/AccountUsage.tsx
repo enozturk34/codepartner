@@ -59,7 +59,7 @@ function Row({ label, value, testId }: { label: string; value: string; testId?: 
 const totals = (t: UsageWindowTotals) => (t.runs ? `${t.runs} çalıştırma · ${formatTokens(t.inputTokens + t.outputTokens)} token` : 'yok')
 const usd = (v: number | null) => (v === null ? 'bildirilmedi' : formatCost(v))
 
-function OpenRouterPanel({ or }: { or: AccountUsageReport['openrouter'] }) {
+export function OpenRouterPanel({ or }: { or: AccountUsageReport['openrouter'] }) {
   return (
     <div data-testid="account-openrouter" data-status={or.status} className="rounded-md border border-border bg-panel-2 p-2.5">
       <div className="mb-1 text-[12px] font-semibold">OpenRouter</div>
@@ -89,7 +89,7 @@ function OpenRouterPanel({ or }: { or: AccountUsageReport['openrouter'] }) {
   )
 }
 
-function ClaudePanel({ c }: { c: AccountUsageReport['claude'] }) {
+export function ClaudePanel({ c }: { c: AccountUsageReport['claude'] }) {
   const rl = c.rateLimit
   const sub = c.authMode === 'subscription'
   return (

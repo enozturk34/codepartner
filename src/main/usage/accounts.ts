@@ -3,7 +3,7 @@
 // - Claude aboneliği: kota, Claude Code'un kendi stream-json çıktısındaki `rate_limit_event` mesajından gözlenir
 //   (OAuth token okunmaz, Anthropic'e ayrıca istek atılmaz). Yalnızca CodePartner abonelikle görev çalıştırdığında
 //   güncellenir; son gözlem zamanıyla gösterilir.
-import type { ClaudeRateLimit, UsageWindowTotals } from '@shared/types'
+import type { ClaudeRateLimit, SpendTotals, SpendWindows, UsageWindowTotals } from '@shared/types'
 import type { Repos } from '../persistence/repositories'
 
 export const CLAUDE_RATE_LIMIT_KEY = 'claude.rateLimit'
@@ -26,6 +26,39 @@ export function claudeSubscriptionUsage(repos: Repos, now = Date.now()): { lastF
       t.outputTokens += u.outputTokens ?? 0
       t.cachedTokens += u.cachedTokens ?? 0
       t.cacheWriteTokens += u.cacheWriteTokens ?? 0
+    }
+  }
+  return out
+}
+
+const emptySpend = (): SpendTotals => ({ runs: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, unknownCost: 0 })
+
+/**
+ * CodePartner'ın kendi kayıtlarından harcama pencereleri (bugün / 7 gün / 30 gün / toplam).
+ * - claudeApi: Claude Code CLI'ın API anahtarı modundaki çalıştırmaları (CLI'ın bildirdiği maliyet) ve doğrudan Anthropic çağrıları
+ * - openrouter: OpenRouter çağrıları (sağlayıcının bildirdiği ya da fiyat tablosundan hesaplanan maliyet)
+ * Abonelik çalıştırmaları ($0, kotadan düşer) burada sayılmaz.
+ */
+export function codepartnerSpend(repos: Repos, now = Date.now()): { claudeApi: SpendWindows; openrouter: SpendWindows } {
+  const mk = (): SpendWindows => ({ today: emptySpend(), last7Days: emptySpend(), last30Days: emptySpend(), total: emptySpend() })
+  const out = { claudeApi: mk(), openrouter: mk() }
+  const midnight = new Date(now)
+  midnight.setHours(0, 0, 0, 0)
+  for (const u of repos.usage.list({}, 200_000)) {
+    const bucket =
+      u.backend === 'claude-agent' || (u.backend === 'native' && u.providerId === 'anthropic') ? out.claudeApi : u.backend === 'native' && u.providerId === 'openrouter' ? out.openrouter : null
+    if (!bucket) continue
+    const at = u.requestedAt ?? 0
+    const targets = [bucket.total]
+    if (at >= now - 30 * 24 * HOUR) targets.push(bucket.last30Days)
+    if (at >= now - 7 * 24 * HOUR) targets.push(bucket.last7Days)
+    if (at >= midnight.getTime()) targets.push(bucket.today)
+    for (const t of targets) {
+      t.runs++
+      t.inputTokens += u.inputTokens ?? 0
+      t.outputTokens += u.outputTokens ?? 0
+      if (typeof u.costUsd === 'number') t.costUsd += u.costUsd
+      else t.unknownCost++
     }
   }
   return out

@@ -27,7 +27,7 @@ import type { McpManager } from '../mcp/manager'
 import { commandText, listCommands, listSkills } from '../agent/extensions'
 import type { SkillView } from '@shared/types'
 import { fetchOpenRouterAccount, testOpenRouterKey } from '../providers/openrouter'
-import { claudeSubscriptionUsage, lastClaudeRateLimit } from '../usage/accounts'
+import { claudeSubscriptionUsage, codepartnerSpend, lastClaudeRateLimit } from '../usage/accounts'
 import type { CustomProvider, ModelRef, ProviderStatus } from '@shared/types'
 import { agentDetail, buildSummary, listAgents } from '../usage/summary'
 import { computePerformance } from '../usage/performance'
@@ -622,6 +622,8 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     }
     const cli = await ctx.claudeCli(!!refresh)
     return {
+      spend: codepartnerSpend(repos),
+      anthropicKeySaved: secrets.has(secretNameFor('anthropic')),
       openrouter,
       claude: {
         authMode: settings.get().claudeAgent.authMode,
