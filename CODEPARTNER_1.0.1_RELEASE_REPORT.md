@@ -23,7 +23,7 @@ Tarih: 2026-11-16 · Dal: `main` · Önceki sürüm: 1.0.0 (`v1.0.0`, yerel etik
 | E2E, kaynaktan | PASS: **54/54** |
 | E2E, paketlenmiş 1.0.1 (`release/win-unpacked/CodePartner.exe`) | PASS: **54/54**. Görsel/video adımları bu çalıştırmada ortam kapatılarak atlandı (gerçek ComfyUI/FFmpeg kaynaktan E2E'de ve 1.0.0'da doğrulandı) |
 | Türkçe açıklama çevirisi, gerçek `gemma4:12b` (`tests/live/catalog-translate.live.test.ts`) | PASS (gerçek): 2 gerçek açıklama Türkçeye çevrildi, adlar korundu, ikinci istek önbellekten |
-| Claude abonelik geçişi | PASS (gerçek CLI): E2E bu bilgisayardaki gerçek Claude Code CLI'ın (Claude hesabıyla giriş) uygunluk sonucunu kullandı; model seçicide Abonelik → API geçişi denendi. Abonelikle gerçek görev **NOT TESTED** |
+| Claude abonelik geçişi | E2E bu bilgisayardaki gerçek Claude Code CLI'ın uygunluk sonucuna göre dallanır (uygunsa Abonelik → API geçişi denenir, değilse seçeneğin kapalı olduğu doğrulanır); çalıştırmada hangi dalın çalıştığı kaydedilmedi. **Düzeltme:** CLI durumu Claude Code oturumu içinden okunduğunda ortam değişkenleri nedeniyle "claude.ai" görünüyordu; CodePartner'ın kullandığı temiz ortamda CLI API anahtarıyla (Console) girişli. Abonelikle gerçek görev **NOT TESTED** |
 | Çıktı sınırı | PASS (mock): istek gövdesinde `max_tokens` gerçek HTTP ile doğrulandı; gerçek ücretli modelle **NOT TESTED** |
 
 ## 3. Kurulum dosyası
