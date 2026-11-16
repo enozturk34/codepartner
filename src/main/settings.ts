@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { PROVIDER_ID_RE, type AppSettings, type ModelRef } from '@shared/types'
+import { CLAUDE_CODE_MODELS, CLAUDE_CODE_PROVIDER, PROVIDER_ID_RE, type AppSettings, type ModelRef } from '@shared/types'
 import { DEFAULT_ROUTING_WEIGHTS, type PinnableRole } from '@shared/routing-types'
 import { DEFAULT_PRIORITIES, RESOURCE_LIMITS } from '@shared/resource-types'
 import type { DeepPartial } from '@shared/ipc'
@@ -20,6 +20,15 @@ export const modelRefSchema = z.object({
   providerId: providerIdSchema,
   modelId: z.string().min(1).max(300)
 })
+
+/** Claude Code CLI oturum modeli (`claude-agent/<takma ad | claude-…>`): yalnızca bilinen takma adlar ve tam Claude model adları */
+export const claudeCodeModelRefSchema = z.object({
+  providerId: z.literal(CLAUDE_CODE_PROVIDER),
+  modelId: z.union([z.enum(CLAUDE_CODE_MODELS.map((m) => m.id) as [string, ...string[]]), z.string().regex(/^claude-[a-z0-9][a-z0-9-]{2,60}$/)])
+})
+
+/** Oturum ve yeni oturum varsayılanı olabilen model: sağlayıcı modeli veya Claude Code */
+export const sessionModelRefSchema = z.union([modelRefSchema, claudeCodeModelRefSchema])
 
 export const agentSettingsSchema = z.object({
   toolsEnabled: z.boolean(),
@@ -173,7 +182,8 @@ export const settingsSchema = z.object({
       baseUrl: httpUrl.refine((u) => /^https:\/\//i.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(u), 'Bulut sağlayıcı için https gerekir')
     })
   }),
-  defaultModel: modelRefSchema.nullable(),
+  // Model seçicide açık oturum yokken seçilen model yeni oturumların varsayılanı olur (Claude Code dahil)
+  defaultModel: sessionModelRefSchema.nullable(),
   recentModels: z.array(modelRefSchema).max(12)
 }) satisfies z.ZodType<AppSettings, unknown>
 

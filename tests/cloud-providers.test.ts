@@ -238,4 +238,18 @@ describe('IPC şemaları (Aşama 5)', () => {
   it('OpenRouter adresi https olmalı (localhost hariç)', () => {
     expect(() => settings.update({ providers: { openrouter: { baseUrl: 'http://evil.example.com/api/v1' } } })).toThrow()
   })
+
+  it('1.0.1: Claude Code modeli yeni oturumların varsayılanı olabilir (açık sohbet yokken model seçimi); geçersizler reddedilir', () => {
+    const upd = invokeSchemas['settings:update']
+    for (const modelId of ['opus', 'fable', 'default', 'claude-opus-5-5']) {
+      expect(upd.safeParse({ defaultModel: { providerId: 'claude-agent', modelId } }).success).toBe(true)
+    }
+    expect(upd.safeParse({ defaultModel: { providerId: 'claude-agent', modelId: '../evil' } }).success).toBe(false)
+    expect(upd.safeParse({ defaultModel: { providerId: 'evil', modelId: 'x' } }).success).toBe(false)
+    expect(invokeSchemas['sessions:create'].safeParse({ projectId: crypto.randomUUID(), model: { providerId: 'claude-agent', modelId: 'sonnet' } }).success).toBe(true)
+    // Ayar servisi de kabul eder ve yeniden yüklemede korunur
+    settings.update({ defaultModel: { providerId: 'claude-agent', modelId: 'opus' } })
+    expect(new SettingsService(repos.kv).get().defaultModel).toEqual({ providerId: 'claude-agent', modelId: 'opus' })
+    expect(() => settings.update({ defaultModel: { providerId: 'claude-agent', modelId: 'rm -rf' } })).toThrow()
+  })
 })

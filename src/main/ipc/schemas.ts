@@ -1,9 +1,8 @@
 import { z, type ZodType } from 'zod'
 import { OLLAMA_MODEL_RE } from '../local-ai/ollama-manager'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
-import { CLAUDE_CODE_MODELS, CLAUDE_CODE_PROVIDER } from '@shared/types'
 import { CREATIVE_TASKS, type CreativeTask } from '@shared/creative-types'
-import { agentSettingsSchema, orchestratorSchema, routingSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema, resourcesSchema, notificationsSchema } from '../settings'
+import { agentSettingsSchema, orchestratorSchema, routingSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, sessionModelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema, resourcesSchema, notificationsSchema } from '../settings'
 
 const id = z.string().uuid()
 const apiKeySchema = z
@@ -52,7 +51,7 @@ const partialSettings = z
         openrouter: z.object({ enabled: z.boolean(), baseUrl: z.string().max(500) }).partial()
       })
       .partial(),
-    defaultModel: modelRefSchema.nullable(),
+    defaultModel: sessionModelRefSchema.nullable(),
     video: z.object({ enabled: z.boolean(), format: z.enum(['16:9', '9:16', '1:1']), subtitles: z.boolean(), motion: z.boolean() }).partial().strict(),
     // Sabitlemeler 'resources:pin' ile değişir; sınırlar main tarafında da şemayla korunur
     resources: resourcesSchema.omit({ pinned: true }).partial().strict(),
@@ -99,12 +98,12 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'projects:remove': z.object({ id }),
   'projects:reveal': z.object({ id }),
   'sessions:list': z.object({ projectId: id }),
-  'sessions:create': z.object({ projectId: id, model: modelRefSchema.nullable().optional() }),
+  'sessions:create': z.object({ projectId: id, model: sessionModelRefSchema.nullable().optional() }),
   'sessions:rename': z.object({ id, title: z.string().trim().min(1).max(200) }),
   // Claude Code CLI de oturum modeli olabilir (yalnızca bilinen takma adlar)
   'sessions:setModel': z.object({
     id,
-    model: z.union([modelRefSchema, z.object({ providerId: z.literal(CLAUDE_CODE_PROVIDER), modelId: z.union([z.enum(CLAUDE_CODE_MODELS.map((m) => m.id) as [string, ...string[]]), z.string().regex(/^claude-[a-z0-9][a-z0-9-]{2,60}$/)]) })]),
+    model: sessionModelRefSchema,
     cloudAck: z.boolean().optional()
   }),
   'sessions:delete': z.object({ id }),
