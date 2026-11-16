@@ -54,7 +54,7 @@ export interface CommandResult {
  * Komutu PowerShell veya CMD ile çalıştırır. Komut metni tek bir argüman olarak geçirilir;
  * kabuk komutları string birleştirme ile oluşturulmaz.
  */
-export function runShellCommand(opts: { command: string; cwd: string; shell: 'powershell' | 'cmd'; timeoutMs: number; signal: AbortSignal }): Promise<CommandResult> {
+export function runShellCommand(opts: { command: string; cwd: string; shell: 'powershell' | 'cmd'; timeoutMs: number; signal: AbortSignal; onData?: (chunk: string) => void }): Promise<CommandResult> {
   const started = Date.now()
   return new Promise((resolve, reject) => {
     let file: string
@@ -86,7 +86,9 @@ export function runShellCommand(opts: { command: string; cwd: string; shell: 'po
     })
     let out = ''
     const onData = (d: Buffer): void => {
-      out += d.toString('utf8')
+      const s = d.toString('utf8')
+      out += s
+      opts.onData?.(s)
       if (out.length > MAX_OUTPUT * 4) out = out.slice(0, HEAD) + out.slice(-(MAX_OUTPUT * 3))
     }
     child.stdout.on('data', onData)
@@ -145,7 +147,8 @@ const runCommand = defineTool({
       cwd,
       shell: a.shell,
       timeoutMs: (a.timeout_sec ?? ctx.settings.commandTimeoutSec) * 1000,
-      signal: ctx.signal
+      signal: ctx.signal,
+      onData: ctx.progress
     })
     ctx.recordCommand?.({ tool: 'run_command', command: a.command, cwd, exitCode: r.exitCode ?? null, timedOut: !!r.timedOut, cancelled: !!r.cancelled, output: r.output, startedAt, finishedAt: Date.now() })
     const status = r.cancelled

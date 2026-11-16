@@ -9,6 +9,8 @@ import {
   Keyboard,
   Monitor,
   Palette,
+  Bell,
+  ScrollText,
   Plug,
   RefreshCw,
   Server,
@@ -47,6 +49,7 @@ import { LocalModelManager, VoiceSection } from './LocalAiSections'
 import { ImageSection } from './ImageSection'
 import { VideoSection } from './VideoSection'
 import { ResourcesSection } from './ResourcesSection'
+import { SkillsSection } from './SkillsSection'
 import { OrchestratorSection } from './OrchestratorSection'
 import { RoutingSection } from './RoutingSection'
 
@@ -60,6 +63,8 @@ interface NavItem {
 const NAV: NavItem[] = [
   { id: 'general', label: 'Genel', icon: <SlidersHorizontal /> },
   { id: 'appearance', label: 'Görünüm', icon: <Palette /> },
+  { id: 'notifications', label: 'Bildirimler', icon: <Bell /> },
+  { id: 'skills', label: 'Skills ve komutlar', icon: <ScrollText /> },
   { id: 'providers', label: 'LLM sağlayıcıları', icon: <Server /> },
   { id: 'models', label: 'Yerel modeller', icon: <Cpu /> },
   { id: 'voice', label: 'Ses (Türkçe)', icon: <AudioLines /> },
@@ -112,6 +117,8 @@ export function SettingsView() {
         <div className="mx-auto max-w-2xl px-8 py-8">
           {settingsSection === 'general' && <GeneralSection />}
           {settingsSection === 'appearance' && <AppearanceSection />}
+          {settingsSection === 'notifications' && <NotificationsSection />}
+          {settingsSection === 'skills' && <SkillsSection />}
           {settingsSection === 'providers' && <ProvidersSection />}
           {settingsSection === 'models' && <ModelsSection />}
           {settingsSection === 'openrouter' && <OpenRouterSection />}
@@ -198,6 +205,49 @@ function ExplorerMenuRow() {
     >
       <Switch checked={!!st?.enabled && st.current} disabled={!st || busy} onCheckedChange={(v) => void toggle(v)} />
     </Row>
+  )
+}
+
+// ---------------- Bildirimler ----------------
+function NotificationsSection() {
+  const n = useApp((s) => s.settings?.notifications)
+  const update = useApp((s) => s.updateSettings)
+  if (!n) return null
+  const set = (patch: Partial<typeof n>): void => void update({ notifications: patch })
+  return (
+    <>
+      <Title desc="Uzun süren görevlerde CodePartner arka plandayken Windows bildirimiyle haber verir. Bildirime tıklayınca ilgili sohbet açılır.">Bildirimler</Title>
+      <Card>
+        <Row label="Masaüstü bildirimleri" desc="Tümünü açar veya kapatır.">
+          <Switch checked={n.enabled} onCheckedChange={(v) => set({ enabled: v })} />
+        </Row>
+        <Row label="Tamamlanan görevler" desc="Ajan bir görevi bitirdiğinde ya da görev hata ile sonlandığında.">
+          <Switch checked={n.completed} disabled={!n.enabled} onCheckedChange={(v) => set({ completed: v })} />
+        </Row>
+        <Row label="Onay istekleri" desc="Ajan bir komut ya da dosya işlemi için onayınızı beklediğinde.">
+          <Switch checked={n.approval} disabled={!n.enabled} onCheckedChange={(v) => set({ approval: v })} />
+        </Row>
+        <Row label="Ajanın soruları" desc="Ajan devam etmek için sizden bir seçim istediğinde.">
+          <Switch checked={n.question} disabled={!n.enabled} onCheckedChange={(v) => set({ question: v })} />
+        </Row>
+        <Row label="Yalnızca pencere arka plandayken" desc="Kapalıysa CodePartner'a bakarken de bildirim gösterilir.">
+          <Switch checked={n.onlyWhenUnfocused} disabled={!n.enabled} onCheckedChange={(v) => set({ onlyWhenUnfocused: v })} />
+        </Row>
+        <Row label="Deneme" desc="Windows Odak Yardımı / Rahatsız etmeyin açıksa bildirimler görünmeyebilir.">
+          <Button
+            size="sm"
+            data-testid="notify-test"
+            onClick={() =>
+              void call('app:testNotification')
+                .then((r) => (r.supported ? toast.info('Deneme bildirimi gönderildi.') : toast.error('Bu sistemde masaüstü bildirimleri kullanılamıyor.')))
+                .catch((e) => toast.error(errorMessage(e)))
+            }
+          >
+            Deneme bildirimi gönder
+          </Button>
+        </Row>
+      </Card>
+    </>
   )
 }
 

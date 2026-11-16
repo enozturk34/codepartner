@@ -216,6 +216,8 @@ export interface ToolCallView {
   durationMs?: number
   /** Onay beklerken kullanıcıya gösterilecek gerekçe */
   reason?: string
+  /** Çalışırken komut çıktısının son kısmı (canlı; kalıcı kayıt output'tadır) */
+  liveOutput?: string
   /** Kararın verildiği andaki izin modu */
   mode?: PermissionMode
   /** Alt ajanın yaptığı çağrıysa: onu başlatan spawn_subagent çağrısı ve rolü */
@@ -354,8 +356,49 @@ export interface CachingSettings {
   responseCache: boolean
 }
 
+/** Masaüstü bildirimleri */
+export interface NotificationSettings {
+  enabled: boolean
+  /** Görev tamamlandı / hata ile bitti */
+  completed: boolean
+  /** Bir işlem onayınızı bekliyor */
+  approval: boolean
+  /** Ajan seçenekli soru soruyor (ask_user) */
+  question: boolean
+  /** Yalnızca CodePartner penceresi odakta değilken */
+  onlyWhenUnfocused: boolean
+}
+
+/** Skills ve özel komutlar */
+export interface SkillsSettings {
+  /** Ajan skill listesini görür ve use_skill ile yükleyebilir */
+  enabled: boolean
+  /** Kapatılan skill anahtarları ("project:ad" | "user:ad") */
+  disabled: string[]
+}
+
+export interface SkillView {
+  key: string
+  name: string
+  description: string
+  scope: 'project' | 'user'
+  compat: boolean
+  dir: string
+  enabled: boolean
+}
+
+export interface CommandView {
+  name: string
+  description: string
+  argumentHint: string | null
+  scope: 'project' | 'user' | 'builtin'
+  compat: boolean
+}
+
 export interface AppSettings {
   ui: { fontSize: number }
+  notifications: NotificationSettings
+  skills: SkillsSettings
   router: RouterSettings
   caching: CachingSettings
   claudeAgent: ClaudeAgentSettings

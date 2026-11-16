@@ -6,6 +6,8 @@ import { Button } from '../ui/button'
 import { ModelPicker } from './ModelPicker'
 import { McpButton } from './McpDialog'
 import { RouterHint } from './RouterHint'
+import { SlashMenu, useSlashMenu } from './SlashMenu'
+import type { CommandView } from '@shared/types'
 
 export function Composer(props: {
   streaming: boolean
@@ -37,25 +39,56 @@ export function Composer(props: {
   }, [])
 
   // Ajan çalışırken de mesaj gönderilebilir: görev sırasında araya girme olarak iletilir.
-  const canSend = !!text.trim() && !!props.model
+  // Yerleşik / komutları (ör. /mcp) model seçilmeden de çalışır.
+  const slash = useSlashMenu(text)
+  const isBuiltin = /^\/(mcp|compact|yeni|skills)\s*$/i.test(text.trim())
+  const canSend = !!text.trim() && (!!props.model || isBuiltin)
 
-  const submit = async (): Promise<void> => {
-    if (!canSend) return
-    const value = text
+  const submit = async (override?: string): Promise<void> => {
+    const value = override ?? text
+    if (!value.trim() || (!props.model && !/^\/(mcp|compact|yeni|skills)\s*$/i.test(value.trim()))) return
     setText('')
     const ok = await props.onSend(value.trim())
     if (!ok) setText(value)
   }
 
+  /** Menüden seçim: argümansız komut hemen çalışır; argüman bekleyen komut "/ad " olarak tamamlanır */
+  const pick = (c: CommandView): void => {
+    if (c.scope === 'builtin' || !c.argumentHint) void submit(`/${c.name}`)
+    else {
+      setText(`/${c.name} `)
+      ref.current?.focus()
+    }
+  }
+
   return (
     <div className="mx-auto w-full max-w-3xl px-6 pb-4">
       {props.sessionId && <RouterHint sessionId={props.sessionId} text={text} streaming={props.streaming} />}
+      {slash.open && <SlashMenu items={slash.items} sel={slash.sel} onPick={pick} onHover={slash.setSel} />}
       <div className="rounded-xl border border-border bg-panel shadow-lg focus-within:border-border-strong">
         <textarea
           ref={ref}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
+            if (slash.open) {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault()
+                slash.setSel((slash.sel + (e.key === 'ArrowDown' ? 1 : slash.items.length - 1)) % slash.items.length)
+                return
+              }
+              if ((e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) || e.key === 'Tab') {
+                e.preventDefault()
+                const c = slash.items[slash.sel]
+                if (c) pick(c)
+                return
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                slash.dismiss()
+                return
+              }
+            }
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
               void submit()

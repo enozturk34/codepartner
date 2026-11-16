@@ -12,7 +12,8 @@ export const CHAT_ONLY_PROMPT = [
   'Kod örneklerini Markdown kod blokları içinde ver.'
 ].join('\n')
 
-const INSTRUCTION_FILES = ['CODEPARTNER.md', 'AGENTS.md']
+// İlk bulunan kullanılır; CLAUDE.md Claude Code projeleriyle uyumluluk için
+const INSTRUCTION_FILES = ['CODEPARTNER.md', 'AGENTS.md', 'CLAUDE.md']
 const MAX_INSTRUCTIONS = 8000
 
 function projectInstructions(root: string): string | null {
@@ -28,6 +29,15 @@ function projectInstructions(root: string): string | null {
     }
   }
   return null
+}
+
+/** Skill listesi: istem şişmesin diye en çok 40 skill, açıklamalar kısaltılır */
+function skillsSection(skills: Array<{ name: string; description: string }>): string {
+  return [
+    '# Skills',
+    'Görev aşağıdaki skill açıklamalarından birine uyuyorsa işe başlamadan önce use_skill ile o skill\'i yükle ve talimatlarını izle. Uymuyorsa yükleme.',
+    ...skills.slice(0, 40).map((s) => `- ${s.name}: ${s.description.replace(/\s+/g, ' ').slice(0, 220)}`)
+  ].join('\n')
 }
 
 function computerSection(c: { browser: boolean; desktop: boolean; vision: boolean }): string {
@@ -91,6 +101,8 @@ export async function buildAgentPrompt(opts: {
   /** @deprecated 9.3: istemde kullanılmaz; contextForRequest ile kullanıcı isteğine eklenir */
   relevant?: RelevantFile[]
   subagents?: boolean
+  /** Kullanılabilir skill'ler (yalnızca ad + açıklama; içerik use_skill ile yüklenir) */
+  skills?: Array<{ name: string; description: string }>
 }): Promise<string> {
   const { entries, truncated } = await opts.files.walk(opts.files.root, { maxDepth: 1, limit: 80 })
   const top = entries.map((e) => `${e.rel}${e.isDir ? '/' : ''}`).join('\n') + (truncated ? '\n…' : '')
@@ -122,6 +134,7 @@ export async function buildAgentPrompt(opts: {
     // sabit proje bağlamı (kök listesi, hafıza). İsteğe özgü "ilgili dosyalar" sistem istemine girmez;
     // güncel kullanıcı isteğine eklenir (contextForRequest).
     ...(opts.subagents ? ['', SUBAGENT_SECTION] : []),
+    ...(opts.skills?.length ? ['', skillsSection(opts.skills)] : []),
     ...(opts.computerUse ? ['', computerSection(opts.computerUse)] : []),
     ...(opts.textProtocol ? ['', opts.textProtocol] : []),
     ...(instr ? ['', instr] : []),

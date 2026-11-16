@@ -26,6 +26,35 @@ const updatePlan = defineTool({
   }
 })
 
+// Skill yükleme: SKILL.md içeriği ve (istenirse) skill klasöründeki bir dosya
+export const useSkill = defineTool({
+  name: 'use_skill',
+  description: 'Sistem istemindeki "Skills" listesinden bir skill\'in talimatlarını (SKILL.md) yükler. file verilirse skill klasöründeki o dosyayı (ör. references/x.md) okur.',
+  category: 'agent',
+  schema: z.object({ name: z.string().min(1).max(64), file: z.string().max(300).optional().describe('Skill klasörüne göre göreli dosya yolu') }),
+  risk: () => ({ kind: 'none', scope: 'project' }),
+  summarize: (a) => `Skill: ${a.name}${a.file ? ` › ${a.file}` : ''}`,
+  async execute(a, ctx) {
+    if (!ctx.skills) return { output: 'Skills bu bağlamda kullanılamıyor.', isError: true }
+    try {
+      const r = ctx.skills.read(a.name, a.file)
+      if (!r) return { output: `Skill bulunamadı ya da kapalı: ${a.name}`, isError: true }
+      const others = r.files.filter((f) => f !== 'SKILL.md')
+      return {
+        output: [
+          a.file ? `# ${a.name} › ${a.file}` : `# Skill: ${a.name}`,
+          `(Skill klasörü: ${r.dir})`,
+          '',
+          r.content,
+          ...(!a.file && others.length ? ['', `Skill klasöründeki diğer dosyalar (use_skill ile file vererek okuyabilirsin): ${others.slice(0, 40).join(', ')}`] : [])
+        ].join('\n')
+      }
+    } catch (err) {
+      return { output: err instanceof Error ? err.message : String(err), isError: true }
+    }
+  }
+})
+
 // Aşama 10.7+: kullanıcıya seçenekli soru (arayüzde soru kartı; önerilen seçenek ilk sırada, "Diğer" ile serbest yanıt)
 export const askUser = defineTool({
   name: 'ask_user',
@@ -137,6 +166,7 @@ export function createDefaultRegistry(): ToolRegistry {
     ...GIT_TOOLS,
     updatePlan as ToolDefinition,
     askUser as ToolDefinition,
+    useSkill as ToolDefinition,
     spawnSubagent as ToolDefinition,
     memorySave as ToolDefinition,
     ...BROWSER_TOOLS,

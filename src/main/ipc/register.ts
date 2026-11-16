@@ -24,6 +24,8 @@ import type { SecretStore } from '../security/secrets'
 import type { BrowserManager } from '../computer/browser'
 import type { AttachmentStore } from '../computer/attachments'
 import type { McpManager } from '../mcp/manager'
+import { commandText, listCommands, listSkills } from '../agent/extensions'
+import type { SkillView } from '@shared/types'
 import { fetchOpenRouterAccount, testOpenRouterKey } from '../providers/openrouter'
 import { claudeSubscriptionUsage, lastClaudeRateLimit } from '../usage/accounts'
 import type { CustomProvider, ModelRef, ProviderStatus } from '@shared/types'
@@ -368,6 +370,42 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     repos.mcpServers.remove(id)
   })
   router.handle('mcp:reconnect', S['mcp:reconnect'], ({ id }) => ctx.mcp.connect(id))
+
+  // ---------- Skills ve özel komutlar (proje + kullanıcı; .claude uyumlu) ----------
+  const home = os.homedir()
+  const rootOf = (projectId?: string): string | null => (projectId ? repos.projects.get(projectId).path : null)
+  const skillViews = (projectId?: string): SkillView[] => {
+    const off = settings.get().skills.disabled
+    return listSkills(rootOf(projectId), home).map((s) => ({ key: s.key, name: s.name, description: s.description, scope: s.scope, compat: s.compat, dir: s.dir, enabled: !off.includes(s.key) }))
+  }
+  router.handle('skills:list', S['skills:list'], ({ projectId }) => skillViews(projectId))
+  router.handle('skills:setEnabled', S['skills:setEnabled'], ({ key, enabled }) => {
+    const cur = settings.get().skills.disabled.filter((k) => k !== key)
+    settings.update({ skills: { disabled: enabled ? cur : [...cur, key] } })
+  })
+  router.handle('skills:openDir', S['skills:openDir'], async ({ projectId, key }) => {
+    const sk = key ? skillViews(projectId).find((s) => s.key === key) : null
+    const dir = sk ? sk.dir : path.join(home, '.codepartner', 'skills')
+    await mkdir(dir, { recursive: true })
+    const err = await shell.openPath(dir)
+    if (err) throw new Error(err)
+  })
+  router.handle('skills:create', S['skills:create'], async ({ name, description }) => {
+    const dir = path.join(home, '.codepartner', 'skills', name)
+    if (existsSync(dir)) throw new Error(`Bu adla bir skill zaten var: ${dir}`)
+    await mkdir(dir, { recursive: true })
+    const body = ['---', `name: ${name}`, `description: ${description.replace(/\r?\n/g, ' ')}`, '---', '', `# ${name}`, '', 'Bu skill yüklendiğinde ajanın izleyeceği talimatları buraya yazın:', '', '1. …', ''].join('\n')
+    await writeFile(path.join(dir, 'SKILL.md'), body, 'utf8')
+    const v = skillViews().find((s) => s.dir === dir) ?? skillViews().find((s) => s.name === name)
+    if (!v) throw new Error('Skill oluşturuldu ama okunamadı')
+    void shell.openPath(dir)
+    return v
+  })
+  router.handle('commands:list', S['commands:list'], ({ projectId }) => listCommands(rootOf(projectId), home).map((c) => ({ name: c.name, description: c.description, argumentHint: c.argumentHint, scope: c.scope, compat: c.compat })))
+  router.handle('commands:expand', S['commands:expand'], ({ projectId, name, args }) => {
+    const c = listCommands(rootOf(projectId), home).find((x) => x.name.toLowerCase() === name.toLowerCase())
+    return c ? { text: commandText(c, args) } : null
+  })
   // Proje .mcp.json: her açılışta dosya yeniden okunur; onay yoksa yalnızca durum döner
   router.handle('mcp:project', S['mcp:project'], ({ projectId }) => ctx.mcp.syncProject(projectId, repos.projects.get(projectId).path))
   router.handle('mcp:approveProject', S['mcp:approveProject'], async ({ projectId, approve }) => {

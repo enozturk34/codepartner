@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
+import { listSkills, readSkillFile, type SkillInfo } from './extensions'
 import { FINAL_AGENT_STATUSES } from '@shared/types'
 import type {
   AgentEventType,
@@ -243,6 +244,8 @@ export interface AgentDeps {
    * Kaynak yöneticisi (Aşama 10.7): yerel model çağrısından önce zamanlayıcı izni ve modelin önceden yüklenmesi.
    * Yoksa çağrılar doğrudan sağlayıcıya gider (önceki davranış).
    */
+  /** Kullanıcı düzeyi skills/komutlar için ev klasörü (uygulamada os.homedir(); testlerde verilmezse yalnızca proje) */
+  extensionsHome?: string | null
   resources?: {
     acquireLlm(
       ref: ModelRef,
@@ -1211,7 +1214,8 @@ export class AgentRuntime {
           computerUse: computerOn ? { browser: cu.browser, desktop: cu.desktop, vision } : null,
           memory,
           relevant,
-          subagents: specs.some((s) => s.function.name === 'spawn_subagent')
+          subagents: specs.some((s) => s.function.name === 'spawn_subagent'),
+          skills: specs.some((s) => s.function.name === 'use_skill') ? this.skillsFor(project.path).map((s) => ({ name: s.name, description: s.description })) : undefined
         })
       }
       return [subagentPrompt(scope.role!, project.name, root), textProtocol, memorySection(memory)].filter((s): s is string => !!s).join('\n\n')
@@ -1493,6 +1497,17 @@ export class AgentRuntime {
         this.plans.set(run.sessionId, steps)
         this.d.emit({ type: 'plan', sessionId: run.sessionId, requestId: run.requestId, steps })
       },
+      // Skills: yalnızca ana ajan; kapatılanlar görünmez
+      skills: scope.agent.isMain
+        ? {
+            read: (name, file) => {
+              const sk = this.skillsFor(root).find((s) => s.name.toLowerCase() === name.toLowerCase())
+              if (!sk) return null
+              const r = readSkillFile(sk, file)
+              return { ...r, dir: sk.dir }
+            }
+          }
+        : undefined,
       // Soru kartı: yalnızca kullanıcının doğrudan konuştuğu ana ajan sorabilir
       askUser: scope.agent.isMain
         ? (toolCallId, signal) =>
@@ -1510,6 +1525,14 @@ export class AgentRuntime {
             })
         : undefined
     }
+  }
+
+  /** Açık skill'ler (proje + kullanıcı; kullanıcı klasörü yalnızca extensionsHome verilmişse) */
+  skillsFor(projectRoot: string): SkillInfo[] {
+    const s = this.d.settings.get().skills
+    if (!s.enabled) return []
+    const home = this.d.extensionsHome ?? null
+    return listSkills(projectRoot, home ?? path.join(projectRoot, '.codepartner-yok')).filter((k) => !s.disabled.includes(k.key) && (home !== null || k.scope === 'project'))
   }
 
   /** ask_user sorusunun yanıtı (arayüzden). Bekleyen soru yoksa false. */
@@ -2661,7 +2684,11 @@ export class AgentRuntime {
     let terminalCommand: string | null = null
 
     const emit = (): void => this.d.emit({ type: 'tool', sessionId, requestId, toolCall: { ...view } })
+    let liveTimer: NodeJS.Timeout | null = null
     const finish = (status: ToolStatus, output: string, isError: boolean, extra: Partial<ToolCallView> & { decision?: string } = {}) => {
+      if (liveTimer) clearTimeout(liveTimer)
+      liveTimer = null
+      delete view.liveOutput
       const { decision, ...rest } = extra
       Object.assign(view, rest, { status, output: output.length > 20_000 ? output.slice(0, 20_000) + '\n…' : output, isError })
       repos.toolCalls.update(call.id, { status, output: clipForModel(output), isError, durationMs: view.durationMs, decision })
@@ -2855,6 +2882,15 @@ export class AgentRuntime {
         },
         recordCommand: (c) => {
           repos.commands.add({ ...c, agentId: h.id, sessionId: recordSession, projectId: base.projectId, toolCallId: call.id })
+        },
+        // Canlı çıktı: son ≈4000 karakter, en fazla ≈4 kez/sn arayüze (kalıcı kayıt araç bitince output'a yazılır)
+        progress: (chunk) => {
+          view.liveOutput = ((view.liveOutput ?? '') + chunk).slice(-4000)
+          if (liveTimer) return
+          liveTimer = setTimeout(() => {
+            liveTimer = null
+            if (view.status === 'running') emit()
+          }, 250)
         },
         backupFile: (abs) => this.d.backups.save(abs)
       }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Ban,
   Bot,
@@ -175,6 +175,20 @@ function argsPreview(args: unknown): string {
   }
 }
 
+/** Çalışan komutun canlı çıktısı (son satırlar; alta kayar) */
+function LiveOutput({ text }: { text: string }) {
+  const ref = useRef<HTMLPreElement>(null)
+  useEffect(() => {
+    if (ref.current) ref.current.scrollTop = ref.current.scrollHeight
+  }, [text])
+  const lines = text.replace(/\r\n?/g, '\n').split('\n').slice(-200).join('\n')
+  return (
+    <pre ref={ref} data-testid="tool-live-output" className="selectable max-h-48 overflow-y-auto whitespace-pre-wrap break-all border-t border-border bg-bg/60 px-3 py-2 font-mono text-[11.5px] leading-snug text-muted">
+      {lines}
+    </pre>
+  )
+}
+
 export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: ToolCallView }) {
   const approve = useChat((s) => s.approve)
   const openChange = useEditor((s) => s.openChange)
@@ -251,6 +265,8 @@ export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: T
           </div>
         </div>
       )}
+
+      {status === 'running' && view?.liveOutput && <LiveOutput text={view.liveOutput} />}
 
       {showDetails && (
         <div className="space-y-2 border-t border-border px-3 py-2.5">

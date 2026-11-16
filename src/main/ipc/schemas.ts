@@ -2,7 +2,7 @@ import { z, type ZodType } from 'zod'
 import { OLLAMA_MODEL_RE } from '../local-ai/ollama-manager'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
 import { CLAUDE_CODE_MODELS, CLAUDE_CODE_PROVIDER } from '@shared/types'
-import { agentSettingsSchema, orchestratorSchema, routingSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema, resourcesSchema } from '../settings'
+import { agentSettingsSchema, orchestratorSchema, routingSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema, resourcesSchema, notificationsSchema } from '../settings'
 
 const id = z.string().uuid()
 const apiKeySchema = z
@@ -29,6 +29,8 @@ const usageFilters = z
 const partialSettings = z
   .object({
     ui: z.object({ fontSize: z.number() }).partial(),
+    notifications: notificationsSchema.partial().strict(),
+    skills: z.object({ enabled: z.boolean() }).partial().strict(),
     // Arka uç seçimi ve veri paylaşımı onayı yalnızca 'claudeAgent:setBackends' ile değişir
     claudeAgent: claudeAgentSchema.pick({ model: true, maxTurns: true }).partial(),
     caching: z.object({ mode: z.enum(['automatic', 'aggressive', 'disabled']), responseCache: z.boolean() }).partial(),
@@ -82,6 +84,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'app:info': none,
   'app:openUserData': none,
   'app:takePendingFolder': none,
+  'app:testNotification': none,
   'shell:contextMenu': z.object({ enable: z.boolean().optional() }).strict(),
   'settings:get': none,
   'settings:update': partialSettings,
@@ -212,6 +215,12 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
     ),
   'mcp:remove': z.object({ id }),
   'mcp:reconnect': z.object({ id }),
+  'skills:list': z.object({ projectId: id.optional() }),
+  'skills:setEnabled': z.object({ key: z.string().regex(/^(project|user):[\p{L}\p{N}._-]{1,64}$/u), enabled: z.boolean() }),
+  'skills:openDir': z.object({ projectId: id.optional(), key: z.string().max(80).optional() }),
+  'skills:create': z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{1,47}$/, 'Ad küçük harf, rakam ve tire içermeli (ör. rapor-yaz)'), description: z.string().trim().min(10).max(500) }),
+  'commands:list': z.object({ projectId: id.optional() }),
+  'commands:expand': z.object({ projectId: id.optional(), name: z.string().min(1).max(64), args: z.string().max(8000) }),
   'mcp:project': z.object({ projectId: id }),
   'mcp:approveProject': z.object({ projectId: id, approve: z.boolean() }),
   'mcp:reconnectProject': z.object({ projectId: id, name: z.string().regex(/^[\w.-]{1,64}$/) }),

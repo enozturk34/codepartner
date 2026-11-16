@@ -117,8 +117,12 @@ export const resourcesSchema = z.object({
   priorities: z.array(prioritySchema).length(5).refine((a) => new Set(a).size === 5, 'Öncelik sırası her sınıfı bir kez içermeli')
 })
 
+export const notificationsSchema = z.object({ enabled: z.boolean(), completed: z.boolean(), approval: z.boolean(), question: z.boolean(), onlyWhenUnfocused: z.boolean() })
+
 export const settingsSchema = z.object({
   ui: z.object({ fontSize: z.number().int().min(12).max(20) }),
+  notifications: notificationsSchema,
+  skills: z.object({ enabled: z.boolean(), disabled: z.array(z.string().min(3).max(140)).max(500) }),
   claudeAgent: claudeAgentSchema,
   caching: z.object({ mode: z.enum(['automatic', 'aggressive', 'disabled']), responseCache: z.boolean() }),
   router: routerSchema,
@@ -166,6 +170,9 @@ export const settingsSchema = z.object({
 
 export const DEFAULT_SETTINGS: AppSettings = {
   ui: { fontSize: 14 },
+  // Uzun görevlerde pencere arka plandayken haber verir; kullanıcı bakıyorsa göstermez
+  notifications: { enabled: true, completed: true, approval: true, question: true, onlyWhenUnfocused: true },
+  skills: { enabled: true, disabled: [] },
   caching: { mode: 'automatic', responseCache: false },
   router: { mode: 'manual', preferLocal: false, maxCostPerTaskUsd: null, preferredModels: [] },
   claudeAgent: { backends: { research: 'native', code: 'native', test: 'native', review: 'native', creative: 'native' }, model: '', maxTurns: 30, dataAck: false, authMode: 'api_key', subscriptionAttest: { commercialTerms: false, ownAccount: false, at: null } },

@@ -30,6 +30,10 @@ export interface ToolContext {
   /** Terminal işlemi günlüğü (9.7): komut, çalışma dizini, çıkış kodu, sonuç */
   recordCommand?(c: { tool: string; command: string; cwd: string; exitCode: number | null; timedOut: boolean; cancelled: boolean; output: string | null; startedAt: number; finishedAt: number | null }): void
   setPlan(steps: PlanStep[]): void
+  /** Skills (use_skill): yalnızca ana ajanda ve skills açıkken dolu */
+  skills?: { read(name: string, file?: string): { content: string; files: string[]; dir: string } | null }
+  /** Çalışan aracın canlı çıktısı (ör. terminal komutu); arayüze kısılmış aralıklarla aktarılır */
+  progress?(chunk: string): void
   /** Kullanıcıya seçenekli soru (ask_user): yanıt gelene ya da görev iptal edilene kadar bekler. Yalnızca ana ajanda dolu. */
   askUser?(toolCallId: string, signal: AbortSignal): Promise<string>
   /** Bilgisayar kontrolü (Aşama 6) — yalnızca özellik açıkken dolu */

@@ -29,6 +29,8 @@ export type SettingsSection =
   | 'image'
   | 'video'
   | 'resources'
+  | 'notifications'
+  | 'skills'
 
 /** Ana görünüm: sohbet, ayarlar, Ajan Yönetim Merkezi (9.0), Model Performansı (9.1) */
 export type AppView = 'chat' | 'settings' | 'agents' | 'performance' | 'resources'
@@ -153,6 +155,13 @@ export const useApp = create<AppState>((set, get) => ({
       ])
       set({ info, settings, projects })
       // "CodePartner ile aç": uygulama açıkken gelen klasör istekleri (ikinci başlatma)
+      // Bildirime tıklandı: ilgili projeye geçilir ve sohbet açılır
+      subscribe('app:openSession', ({ projectId, sessionId }) => {
+        void (async () => {
+          if (get().activeProjectId !== projectId) await get().openProject(projectId)
+          if (get().sessions.some((x) => x.id === sessionId)) get().selectSession(sessionId)
+        })()
+      })
       subscribe('app:openFolder', ({ projectId }) => {
         void call('projects:list')
           .then((list) => set({ projects: list }))

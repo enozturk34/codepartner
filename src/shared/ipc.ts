@@ -45,6 +45,8 @@ import type {
   CustomProvider,
   McpServerConfig,
   McpServerStatus,
+  SkillView,
+  CommandView,
   ProjectMcpView,
   MemoryItem,
   ModelInfo,
@@ -85,6 +87,8 @@ export interface InvokeMap {
   'app:openUserData': { in: void; out: void }
   /** "CodePartner ile aç" ile başlatıldıysa açılacak proje (bir kez döner, sonra temizlenir) */
   'app:takePendingFolder': { in: void; out: { projectId: string } | null }
+  /** Deneme bildirimi (Ayarlar → Bildirimler); supported=false ise sistem bildirimleri kullanılamıyor */
+  'app:testNotification': { in: void; out: { supported: boolean } }
   /** Gezgin sağ tık menüsü: durum (enable verilirse önce ekler/kaldırır) */
   'shell:contextMenu': { in: { enable?: boolean }; out: { supported: boolean; enabled: boolean; current: boolean } }
 
@@ -192,6 +196,16 @@ export interface InvokeMap {
   }
   'mcp:remove': { in: { id: string }; out: void }
   'mcp:reconnect': { in: { id: string }; out: McpServerStatus }
+  // ---------- Skills ve özel komutlar ----------
+  'skills:list': { in: { projectId?: string }; out: SkillView[] }
+  'skills:setEnabled': { in: { key: string; enabled: boolean }; out: void }
+  /** Skill klasörünü (ya da kullanıcı skills klasörünü) Gezgin'de açar */
+  'skills:openDir': { in: { projectId?: string; key?: string }; out: void }
+  /** Kullanıcı skills klasöründe şablonla yeni skill oluşturur */
+  'skills:create': { in: { name: string; description: string }; out: SkillView }
+  'commands:list': { in: { projectId?: string }; out: CommandView[] }
+  /** Özel komutu argümanlarla açar (gönderilecek metin); komut yoksa null */
+  'commands:expand': { in: { projectId?: string; name: string; args: string }; out: { text: string } | null }
   /** Projenin .mcp.json sunucuları (yeniden okunur) */
   'mcp:project': { in: { projectId: string }; out: ProjectMcpView }
   /** Proje sunucularını onayla / reddet (onaysız hiçbir komut çalıştırılmaz) */
@@ -350,6 +364,8 @@ export interface EventMap {
   'resources:event': ResourceEvent
   /** Uygulama açıkken "CodePartner ile aç" ile bir klasör istendi */
   'app:openFolder': { projectId: string }
+  /** Masaüstü bildirimine tıklandı: ilgili sohbet açılır */
+  'app:openSession': { projectId: string; sessionId: string }
 }
 
 export type InvokeChannel = keyof InvokeMap
@@ -360,6 +376,7 @@ export const INVOKE_CHANNELS = [
   'app:info',
   'app:openUserData',
   'app:takePendingFolder',
+  'app:testNotification',
   'shell:contextMenu',
   'settings:get',
   'settings:update',
@@ -419,6 +436,12 @@ export const INVOKE_CHANNELS = [
   'mcp:save',
   'mcp:remove',
   'mcp:reconnect',
+  'skills:list',
+  'skills:setEnabled',
+  'skills:openDir',
+  'skills:create',
+  'commands:list',
+  'commands:expand',
   'mcp:project',
   'mcp:approveProject',
   'mcp:reconnectProject',
@@ -502,7 +525,7 @@ export const INVOKE_CHANNELS = [
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]
 
-export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event', 'localAi:event', 'orchestrator:event', 'resources:event', 'app:openFolder'] as const satisfies readonly EventChannel[]
+export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event', 'localAi:event', 'orchestrator:event', 'resources:event', 'app:openFolder', 'app:openSession'] as const satisfies readonly EventChannel[]
 
 /** Preload'un renderer'a açtığı API */
 export interface CodePartnerBridge {

@@ -45,7 +45,7 @@ async function launch(opts: { tts?: boolean; comfy?: boolean; args?: string[] } 
   const app = await electron.launch({
     ...(exe ? { executablePath: path.resolve(exe), args: [...(opts.args ?? [])] } : { args: [path.join(root, 'out/main/index.js'), ...(opts.args ?? [])] }),
     cwd: root,
-    env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '', ...(opts.tts ? { CODEPARTNER_TTS_RUNTIME: TTS_RUNTIME } : {}), ...(opts.comfy ? { CODEPARTNER_COMFY_RUNTIME: COMFY_RUNTIME } : {}) }
+    env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '', CODEPARTNER_DISABLE_NOTIFICATIONS: '1', ...(opts.tts ? { CODEPARTNER_TTS_RUNTIME: TTS_RUNTIME } : {}), ...(opts.comfy ? { CODEPARTNER_COMFY_RUNTIME: COMFY_RUNTIME } : {}) }
   })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
@@ -133,6 +133,7 @@ const orchRoute = (b: Body): ScriptedTurn | null => {
   // Yalnızca son kullanıcı isteği ASK-E2E ise (sonraki adımların sohbetleri betikten yürür)
   const lastUser = [...(b.messages ?? [])].reverse().find((m) => m.role === 'user')
   if (lastUser && JSON.stringify(lastUser.content).includes('ASK-E2E') && !sys.startsWith('Sen bir konuşma özetleyicisisin')) return askE2E(b)
+  if (lastUser && JSON.stringify(lastUser.content).includes('OZET-E2E') && !sys.startsWith('Sen bir konuşma özetleyicisisin')) return { text: 'OZET-E2E tamam.' }
   if (JSON.stringify(b.messages ?? []).includes('ROUTE-E2E')) return routeE2E(b, sys)
   // Aşama 10.6: Free Mode görevi (betik sırasını tüketmez)
   if (JSON.stringify(b.messages ?? []).includes('FREE-E2E')) return { text: 'FREE-E2E yanıtı (yerel model).' }
@@ -1346,6 +1347,63 @@ try {
     await page.getByTestId('mcp-button').click()
     await dlg.waitFor()
     await page.keyboard.press('Escape')
+  })
+
+  await step('Komut menüsü (/): yerleşik ve proje özel komutları; argümanlı komut şablonla gönderilir; Skills sayfası ve sistem isteminde skill; Bildirimler sayfası', async () => {
+    mkdirSync(path.join(projectDir, '.codepartner', 'commands'), { recursive: true })
+    writeFileSync(path.join(projectDir, '.codepartner', 'commands', 'ozet.md'), '---\ndescription: Dosyayı özetle\nargument-hint: <dosya>\n---\nOZET-E2E $ARGUMENTS dosyasını tek cümlede özetle.')
+    mkdirSync(path.join(projectDir, '.codepartner', 'skills', 'e2e-skill'), { recursive: true })
+    writeFileSync(path.join(projectDir, '.codepartner', 'skills', 'e2e-skill', 'SKILL.md'), '---\nname: e2e-skill\ndescription: E2E testinde rapor biçimi\n---\nGİZLİ-SKILL-İÇERİĞİ')
+    const box = page.getByPlaceholder(/CodePartner'a bir görev verin/)
+    await box.fill('/')
+    const menu = page.getByTestId('slash-menu')
+    await menu.waitFor({ timeout: 10000 })
+    const all = await menu.getByTestId('slash-item').allInnerTexts()
+    for (const c of ['/mcp', '/compact', '/yeni', '/skills', '/ozet']) assert.ok(all.some((t) => t.includes(c)), `${c} menüde olmalı: ${all.join(' | ')}`)
+    assert.ok(all.some((t) => /\/ozet[\s\S]*Dosyayı özetle[\s\S]*Proje/.test(t)))
+    await box.fill('/oz')
+    assert.equal(await menu.getByTestId('slash-item').count(), 1)
+    await page.screenshot({ path: path.join(shots, '59-slash-menu.png') })
+    // Argüman bekleyen komut: Enter "/ozet " olarak tamamlar
+    await box.press('Enter')
+    assert.equal(await box.inputValue(), '/ozet ')
+    await box.pressSequentially('README.md')
+    await box.press('Enter')
+    await page.getByText('OZET-E2E tamam.').waitFor({ timeout: 20000 })
+    const req = mock.requests.filter((r) => JSON.stringify(r.body ?? '').includes('OZET-E2E')).at(-1)!
+    const msgs = (req.body as { messages: Array<{ role: string; content: unknown }> }).messages
+    assert.match(JSON.stringify(msgs.filter((m) => m.role === 'user').at(-1)!.content), /OZET-E2E README\.md dosyasını tek cümlede özetle/)
+    // Sistem isteminde skill adı + açıklaması var, içeriği yok (yalnızca use_skill ile yüklenir)
+    const sys = String(msgs[0]!.content)
+    assert.match(sys, /# Skills[\s\S]*- e2e-skill: E2E testinde rapor biçimi/)
+    assert.ok(!sys.includes('GİZLİ-SKILL-İÇERİĞİ'))
+    // Esc menüyü kapatır; /skills ayarlar sayfasını açar
+    await box.fill('/sk')
+    await menu.waitFor()
+    await box.press('Escape')
+    await menu.waitFor({ state: 'detached' })
+    await box.fill('/skills')
+    await box.press('Enter')
+    const row = page.getByTestId('skill-row').filter({ hasText: 'e2e-skill' })
+    await row.waitFor({ timeout: 10000 })
+    await row.getByRole('switch').click()
+    const t0 = Date.now()
+    let off = false
+    while (!off && Date.now() - t0 < 5000) {
+      const cfg = await page.evaluate(() => window.codepartner.invoke('settings:get'))
+      off = cfg.ok && cfg.data.skills.disabled.includes('project:e2e-skill')
+      if (!off) await page.waitForTimeout(100)
+    }
+    assert.ok(off, 'skill kapatılmalı')
+    await row.getByRole('switch').click()
+    await page.screenshot({ path: path.join(shots, '60-skills.png') })
+    // Bildirimler sayfası (testte bildirim gösterilmez: CODEPARTNER_DISABLE_NOTIFICATIONS)
+    await page.getByRole('button', { name: 'Bildirimler' }).click()
+    await page.getByTestId('notify-test').click()
+    await page.getByText('Deneme bildirimi gönderildi.').waitFor({ timeout: 5000 })
+    const n = await page.evaluate(() => window.codepartner.invoke('settings:get'))
+    assert.ok(n.ok && n.data.notifications.enabled && n.data.notifications.onlyWhenUnfocused)
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
   })
 
   await step('Terminal paneli açılır, komut çıktısı görünür', async () => {

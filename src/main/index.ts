@@ -1,4 +1,6 @@
-import { app, BrowserWindow, dialog, globalShortcut, safeStorage } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, Notification, safeStorage } from 'electron'
+import os from 'node:os'
+import { Notifier } from './notifier'
 import path from 'node:path'
 import { openDatabase, sqliteVersion, type Db } from './persistence/db'
 import { createRepos } from './persistence/repositories'
@@ -168,6 +170,56 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     setFfmpegGate((label, signal) => rmRef.gateCpu('ffmpeg', { label }, signal))
     // Video (Aşama 10.3): FFmpeg açılışta aranır; Ayarlar → Video durumu yeniden arar
     void findFfmpeg()
+    // Masaüstü bildirimleri (Ayarlar → Bildirimler); tıklanınca pencere öne gelir ve sohbet açılır
+    const liveNotes = new Set<Notification>()
+    const notifier = new Notifier({
+      settings: () => settings.get().notifications,
+      focused: () => {
+        const w = getMainWindow()
+        return !!w && w.isFocused() && !w.isMinimized() && w.isVisible()
+      },
+      show: (o) => {
+        // Uçtan uca testler görünmeyen masaüstünde çalışır; bildirimler kullanıcının gerçek ekranına düşmesin
+        if (process.env.CODEPARTNER_DISABLE_NOTIFICATIONS === '1' || !Notification.isSupported()) return
+        const n = new Notification({ title: o.title, body: o.body, silent: false })
+        liveNotes.add(n)
+        const drop = (): void => void liveNotes.delete(n)
+        n.on('click', () => {
+          drop()
+          const w = getMainWindow()
+          if (w) {
+            if (w.isMinimized()) w.restore()
+            w.show()
+            w.focus()
+          }
+          o.onClick()
+        })
+        n.on('close', drop)
+        n.show()
+      },
+      sessionTitle: (id) => {
+        try {
+          return repos.sessions.get(id).title
+        } catch {
+          return null
+        }
+      },
+      isUserSession: (id) => {
+        try {
+          return !repos.sessions.get(id).title.startsWith('[Benchmark]')
+        } catch {
+          return false
+        }
+      },
+      openSession: (id) => {
+        try {
+          const s = repos.sessions.get(id)
+          if (s.projectId) emit('app:openSession', { projectId: s.projectId, sessionId: id })
+        } catch {
+          /* oturum silinmiş */
+        }
+      }
+    })
     agent = new AgentRuntime({
       repos,
       settings,
@@ -178,6 +230,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
       backups: new BackupStore(path.join(app.getPath('userData'), 'backups')),
       providers,
       resources: rmRef,
+      extensionsHome: os.homedir(),
       voice: { installed: () => ttsRef.installed(), speak: (r) => ttsRef.speak(r) },
       image: { installed: () => comfyRef.installed(), generate: (r, signal) => comfyRef.generate(r, signal) },
       video: {
@@ -190,7 +243,10 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
         attachments,
         ownPids: () => new Set([process.pid, ...app.getAppMetrics().map((m) => m.pid)])
       },
-      emit: (ev) => emit('chat:event', ev),
+      emit: (ev) => {
+        emit('chat:event', ev)
+        notifier.handle(ev)
+      },
       emitAgent: (ev) => emit('agents:event', ev),
       emitBudget: (ev) => emit('budget:event', ev),
       emitOrchestration: (ev) => emit('orchestrator:event', ev),
@@ -284,6 +340,12 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
         }
       }
     }
+    router.handle('app:testNotification', S['app:testNotification'], () => {
+      if (process.env.CODEPARTNER_DISABLE_NOTIFICATIONS === '1') return { supported: true }
+      if (!Notification.isSupported()) return { supported: false }
+      new Notification({ title: 'CodePartner', body: 'Bildirimler çalışıyor. Görev bitince, onay ya da yanıt gerektiğinde burada haber vereceğim.' }).show()
+      return { supported: true }
+    })
     router.handle('app:takePendingFolder', S['app:takePendingFolder'], () => {
       const id = pendingFolder
       pendingFolder = null

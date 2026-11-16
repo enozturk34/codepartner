@@ -8,6 +8,7 @@ import { AssistantMessage, OrphanToolMessage, StreamingMessage, SummaryDivider, 
 import { Composer } from './Composer'
 import { ActivityLine, PlanCard } from './AgentProgress'
 import { McpDialog, useMcpDialog } from './McpDialog'
+import { call } from '../../lib/api'
 import { BudgetApprovals } from '../agents/BudgetApprovals'
 import { ActiveOrchestration } from '../agents/OrchestrationPanel'
 import { Button } from '../ui/button'
@@ -44,10 +45,29 @@ export function ChatView() {
       : (app.settings?.defaultModel ?? null)
 
   const handleSend = async (text: string): Promise<boolean> => {
-    // /mcp: MCP sunucuları penceresi (modele gönderilmez)
-    if (text.trim().toLowerCase() === '/mcp') {
+    // Yerleşik komutlar (modele gönderilmez)
+    const cmd = text.trim().toLowerCase()
+    if (cmd === '/mcp') {
       useMcpDialog.getState().setOpen(true)
       return true
+    }
+    if (cmd === '/yeni' || cmd === '/new') {
+      app.setNewChatOpen(true)
+      return true
+    }
+    if (cmd === '/skills') {
+      app.openSettings('skills')
+      return true
+    }
+    if (cmd === '/compact') {
+      if (session) await chat.compact(session.id)
+      return true
+    }
+    // Özel komut: .codepartner/commands/<ad>.md (ve .claude/commands) şablonu argümanlarla açılıp gönderilir
+    const m = text.trim().match(/^\/([\p{L}\p{N}._-]+)(?:\s+([\s\S]*))?$/u)
+    if (m) {
+      const r = await call('commands:expand', { ...(project ? { projectId: project.id } : {}), name: m[1]!, args: m[2] ?? '' }).catch(() => null)
+      if (r) text = r.text
     }
     let s = session
     if (!s) {
