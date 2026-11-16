@@ -24,6 +24,10 @@ const STOP_SHORTCUT = 'CommandOrControl+Alt+Q'
 const STOP_SHORTCUT_LABEL = 'Ctrl+Alt+Q'
 import { IpcRouter } from './ipc/router'
 import { registerIpc } from './ipc/register'
+import { CreativeRegistry } from './creative/registry'
+import { setCreativeRegistry } from './creative/tools'
+import { lemoOpuscarAdapter, mgStylesAdapter } from './creative/adapters/code-film'
+import { compositionAdapter, zImageAdapter } from './creative/adapters/local-media'
 import { registerLocalAiIpc } from './ipc/local-ai'
 import { OllamaManager } from './local-ai/ollama-manager'
 import { TtsService } from './voice/tts-service'
@@ -31,7 +35,7 @@ import { ComfyService } from './image/comfy-service'
 import { createVideo } from './video/video-service'
 import { ffmpegCached, findFfmpeg, setFfmpegGate } from './video/ffmpeg'
 import { videoDeps } from './ipc/local-ai'
-import { ResourceManager } from './resources/manager'
+import { COMFY_KEY, ResourceManager } from './resources/manager'
 import { HardwareMonitor } from './resources/hardware'
 import { contextMenuCommand, contextMenuStatus, folderFromArgv, OPEN_FOLDER_FLAG, setContextMenu } from './shell-integration'
 import { validateProjectRoot } from './security/paths'
@@ -220,7 +224,23 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
         }
       }
     })
+    // Aşama 10.8: yaratıcı yetenek kaydı (keşif yerel dosya sistemi; kurulum/indirme yapmaz)
+    const creative = new CreativeRegistry({
+      adapters: [
+        zImageAdapter({ installed: () => comfyRef.installed(), enabled: () => settings.get().image.enabled, measuredMB: () => rmRef.measuredMB(COMFY_KEY) }),
+        mgStylesAdapter(),
+        lemoOpuscarAdapter(),
+        compositionAdapter()
+      ],
+      settings: () => settings.get().creative,
+      kv: repos.kv,
+      gate: (meta, signal) => rmRef.gateCreative(meta, signal),
+      freeVramMB: () => rmRef.availableVramMB(),
+      onChange: () => emit('creative:event', { type: 'changed' })
+    })
+    setCreativeRegistry(creative)
     agent = new AgentRuntime({
+      creative,
       repos,
       settings,
       catalog,
@@ -279,6 +299,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     const sqlite = sqliteVersion(db)
     const router = new IpcRouter(isTrustedSender)
     registerIpc(router, {
+      creative,
       repos,
       settings,
       ptys,

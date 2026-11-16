@@ -419,6 +419,8 @@ export interface AppSettings {
   modes: ModesSettings
   /** GPU/sistem kaynak yöneticisi ve model zamanlayıcı (Aşama 10.7) */
   resources: ResourceSettings
+  /** Aşama 10.8: yaratıcı yetenekler (devre dışı bırakılanlar, Manual görev seçimleri) */
+  creative: import('./creative-types').CreativeSettings
   terminal: { defaultShell: ShellId; fontSize: number }
   providers: {
     ollama: ProviderEndpointSettings

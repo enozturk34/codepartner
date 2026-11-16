@@ -2,6 +2,7 @@ import { z, type ZodType } from 'zod'
 import { OLLAMA_MODEL_RE } from '../local-ai/ollama-manager'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
 import { CLAUDE_CODE_MODELS, CLAUDE_CODE_PROVIDER } from '@shared/types'
+import { CREATIVE_TASKS, type CreativeTask } from '@shared/creative-types'
 import { agentSettingsSchema, orchestratorSchema, routingSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema, resourcesSchema, notificationsSchema } from '../settings'
 
 const id = z.string().uuid()
@@ -12,6 +13,8 @@ const apiKeySchema = z
   .max(500)
   .regex(/^[\x21-\x7e]+$/, 'API anahtarı boşluk veya özel karakter içeremez')
 const none = z.undefined()
+const creativeId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/)
+const creativeTask = z.enum(CREATIVE_TASKS as [CreativeTask, ...CreativeTask[]])
 const ollamaModel = z.string().trim().min(1).max(300).regex(OLLAMA_MODEL_RE, 'Geçersiz model adı')
 const usageFilters = z
   .object({
@@ -334,6 +337,12 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'resources:pin': z.object({ key: z.string().min(3).max(320).regex(/^(ollama|comfyui):/), pinned: z.boolean() }),
   'resources:cancel': z.object({ id: z.string().regex(/^w\d{1,12}$/) }),
   'resources:advise': z.object({ name: ollamaModel }),
+  'creative:status': z.object({ rescan: z.boolean().optional() }).strict(),
+  'creative:check': z.object({ id: creativeId, deep: z.boolean() }).strict(),
+  'creative:setEnabled': z.object({ id: creativeId, enabled: z.boolean() }).strict(),
+  'creative:setManual': z.object({ task: creativeTask, id: creativeId.nullable() }).strict(),
+  'creative:route': z.object({ task: creativeTask, mode: z.enum(['manual', 'intelligent', 'free']).optional() }).strict(),
+  'creative:cancel': z.object({ runId: z.string().uuid() }).strict(),
   'localAi:load': z.object({ name: ollamaModel }),
   'localAi:unload': z.object({ name: ollamaModel }),
   'localAi:delete': z.object({ name: ollamaModel, confirmName: z.string().max(300) }).refine((v) => v.name === v.confirmName, 'Onay için model adını birebir yazın'),

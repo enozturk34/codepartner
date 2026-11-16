@@ -26,7 +26,7 @@ const STATE_TONE: Record<ModelState, 'neutral' | 'accent' | 'ok' | 'warn' | 'dan
   unloading: 'warn',
   error: 'danger'
 }
-const KIND_LABEL: Record<WorkloadView['kind'], string> = { llm: 'LLM', image: 'Görsel', tts: 'Ses', ffmpeg: 'FFmpeg' }
+const KIND_LABEL: Record<WorkloadView['kind'], string> = { llm: 'LLM', image: 'Görsel', tts: 'Ses', ffmpeg: 'FFmpeg', creative: 'Yaratıcı' }
 
 function Bar({ value, max, warnAt }: { value: number; max: number; warnAt?: number }) {
   const p = max > 0 ? Math.min(100, (value / max) * 100) : 0

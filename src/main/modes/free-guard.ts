@@ -257,6 +257,16 @@ export class FreeModeGuard {
     }
   }
 
+  /**
+   * Aşama 10.8: yaratıcı yetenek. Yalnızca ücretsiz (kayıtta cost 'free') VE yerel çalışan yetenekler geçer;
+   * ücretli, fiyatı doğrulanmamış ya da bulut/hibrit yetenek Free Mode'da engellenir.
+   */
+  assertCreative(c: { id: string; name: string; cost: 'free' | 'paid' | 'unknown'; execMode: 'local' | 'cloud' | 'hybrid' }, ctx: GuardContext): void {
+    if (c.cost === 'free' && c.execMode === 'local') return
+    const why = c.cost === 'paid' ? 'ücretli' : c.cost === 'unknown' ? 'fiyatı doğrulanmamış' : 'yerel değil (bulut/hibrit)'
+    this.block('media', null, c.name, `Yaratıcı yetenek ${c.name} ${why}; Free Mode'da çalıştırılamaz`, { ...ctx, stage: 'media' })
+  }
+
   /** MCP aracı: maliyet doğrulanamaz → Free Mode'da kullanıcı izin vermedikçe engellenir */
   assertTool(name: string, ctx: GuardContext): void {
     if (this.d.settings().modes.free.allowMcp) return

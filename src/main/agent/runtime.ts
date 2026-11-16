@@ -63,6 +63,10 @@ import type { BackupStore } from '../changes/revert'
 import type { UiaHost } from '../computer/uia-host'
 import type { BrowserManager } from '../computer/browser'
 import type { AttachmentStore } from '../computer/attachments'
+import type { CreativeRegistry } from '../creative/registry'
+import { CREATIVE_TOOL_NAMES } from '../creative/tools'
+import { CreativeError } from '../creative/adapter'
+import type { CreativeTask } from '@shared/creative-types'
 import { createLogger } from '../logger'
 import { AgentTracker } from './tracker'
 import { categorize } from './categorize'
@@ -254,6 +258,8 @@ export interface AgentDeps {
   }
   /** Aşama 10.6: OpenRouter uç nokta fiyatları (testlerde sahte; yoksa gerçek HTTP) */
   freeEndpoints?: (baseUrl: string, modelId: string, signal?: AbortSignal) => Promise<OpenRouterEndpoint[]>
+  /** Aşama 10.8: yaratıcı yetenek kaydı (yoksa creative_* araçları ve yaratıcı yetenekler kullanılamaz) */
+  creative?: CreativeRegistry
   /** Bilgisayar kontrolü altyapısı (yoksa ilgili araçlar devre dışı) */
   computer?: {
     uia: UiaHost
@@ -1490,6 +1496,33 @@ export class AgentRuntime {
             }
           }
         : undefined,
+      // Aşama 10.8: yaratıcı yetenekler. Free Mode maliyet denetimi ve Manual seçim koruması BURADA (backend) uygulanır.
+      creative: this.d.creative
+        ? {
+            mode: run.mode,
+            registry: this.d.creative,
+            runCtx: {
+              image: this.imageOn()
+                ? {
+                    settings: settings.get().image,
+                    generate: (r, sig) => {
+                      this.assertMedia(run, scope.agent, 'image')
+                      return this.d.image!.generate(r, sig)
+                    }
+                  }
+                : undefined,
+              saveImage: this.d.computer ? (png) => this.d.computer!.attachments.save(png) : undefined,
+              vision: o.vision ? 'yes' : 'no'
+            },
+            assertAllowed: (cap, task) => {
+              if (run.mode === 'free') this.guard.assertCreative(cap, { ...this.guardCtx(run, scope.agent, null), stage: 'media' })
+              if (run.mode === 'manual' && task) {
+                const pin = settings.get().creative.manual[task]
+                if (pin && pin !== cap.id) throw new CreativeError(`Manual mod: bu görev için seçili yetenek "${pin}"; "${cap.id}" kullanılamaz (seçim kendiliğinden değiştirilmez).`, 'manual_pin')
+              }
+            }
+          }
+        : undefined,
       memory: {
         save: (kind, content) => repos.memory.add({ projectId: project.id, kind, content, source: 'agent', sessionId: scope.recordSessionId })
       },
@@ -2163,7 +2196,17 @@ export class AgentRuntime {
   async capabilities(): Promise<CapabilityStatus[]> {
     const ref = this.d.settings.get().orchestrator.centralModel
     const info = ref && ref.providerId !== 'claude-agent' ? await this.d.catalog.find(ref).catch(() => null) : null
-    return capabilityStatus({ toolEnabled: (t) => this.toolEnabled(t), vision: info?.capabilities.vision ?? 'unknown' })
+    return capabilityStatus({ toolEnabled: (t) => this.toolEnabled(t), vision: info?.capabilities.vision ?? 'unknown', creative: (task) => this.creativeTask(task) })
+  }
+
+  /** Aşama 10.8: görev için entegre ve kullanılabilir yaratıcı yetenek var mı (orchestrator yetenek kaydı) */
+  private creativeTask(task: CreativeTask): { available: boolean; reason: string | null } {
+    if (!this.d.creative) return { available: false, reason: `Yaratıcı yetenek kaydı bu kurulumda yok (${task.replace(/_/g, ' ')} için entegre araç yok)` }
+    try {
+      return this.d.creative.taskStatus(task)
+    } catch (err) {
+      return { available: false, reason: err instanceof Error ? err.message : String(err) }
+    }
   }
 
   /** Görev başında merkezi modelin anlık görüntüsü; kullanılamıyorsa kontrollü hata (oturum bozulmaz) */
@@ -2373,7 +2416,7 @@ export class AgentRuntime {
         sessionId: run.sessionId,
         projectId: after.projectId,
         central: { ref: central.ref, kind: central.kind, locality: central.locality },
-        systemCaps: () => capabilityStatus({ toolEnabled: (t) => this.toolEnabled(t), vision: central.info?.capabilities.vision ?? 'unknown' }),
+        systemCaps: () => capabilityStatus({ toolEnabled: (t) => this.toolEnabled(t), vision: central.info?.capabilities.vision ?? 'unknown', creative: (task) => this.creativeTask(task) }),
         estimateComplexity: (t) => estimateComplexity(t, matchCategories(t)),
         emit: (type, data) => this.tracker.event(h.id, type as AgentEventType, data),
         // Aşama 10.6: Manual → görev başına yönlendirme yok (tüm görevler seçili modelle); Free → yalnızca doğrulanmış $0 adaylar
@@ -2584,7 +2627,10 @@ export class AgentRuntime {
     const cu = this.d.settings.get().computerUse
     if (t.category === 'desktop') return cu.enabled && cu.desktop && !!this.d.computer && process.platform === 'win32'
     if (t.category === 'browser') return cu.enabled && cu.browser && !!this.d.computer
-    if (t.category === 'media') return t.name === 'generate_image' ? this.imageOn() : t.name === 'create_video' ? this.videoOn() : this.voiceOn()
+    if (t.category === 'media') {
+      if (t.name && CREATIVE_TOOL_NAMES.has(t.name)) return !!this.d.creative
+      return t.name === 'generate_image' ? this.imageOn() : t.name === 'create_video' ? this.videoOn() : this.voiceOn()
+    }
     return true
   }
 

@@ -374,6 +374,23 @@ export class ResourceManager {
     }
   }
 
+  /** Aşama 10.8: ölçülmüş VRAM (MB) — yoksa null */
+  measuredMB(key: string): number | null {
+    return this.measurements[key]?.vramMB ?? null
+  }
+
+  /** Aşama 10.8: yönlendirici için kullanılabilir VRAM (VRAM hedefiyle); GPU okunamıyorsa null */
+  async availableVramMB(): Promise<number | null> {
+    const p = await this.probe()
+    if (!p.gpu) return null
+    return Math.max(0, Math.min(p.gpu.freeMB, (p.gpu.totalMB * this.d.settings().maxGpuPercent) / 100 - p.gpu.usedMB))
+  }
+
+  /** Aşama 10.8: yaratıcı yetenek işi (kendi kapısı olmayan adaptörler; ör. headless Chrome oluşturucusu) */
+  gateCreative(meta: { label: string; gpu: boolean; needMB: number; priority?: WorkloadPriority }, signal?: AbortSignal): Promise<Lease> {
+    return this.scheduler.acquire({ kind: 'creative', priority: meta.priority ?? 'media', label: meta.label, model: null, gpu: meta.gpu, needMB: meta.gpu ? meta.needMB : 0 }, signal)
+  }
+
   gateCpu(kind: 'tts' | 'ffmpeg', meta: { label: string; priority?: WorkloadPriority }, signal?: AbortSignal): Promise<Lease> {
     return this.scheduler.acquire({ kind, priority: meta.priority ?? 'media', label: meta.label, model: kind === 'tts' ? TTS_KEY : null, gpu: false, needMB: 0 }, signal)
   }

@@ -9,6 +9,13 @@ const RULES: Array<[OrchestratorCategory, RegExp]> = [
   ['music_generation', /(müzik|müziğ|muzik|muzig|şarkı|sarki|beste|melodi|\bmusic\b|\bsong\b|jingle)/i],
   ['audio_generation', /(ses efekti|efekt sesi|sound effect|\bsfx\b|ambiyans|ortam sesi|audio generation)/i],
   ['motion_design', /(motion design|motion graphic|hareketli grafik|kinetik tipografi|lottie)/i],
+  // Aşama 10.8: yaratıcı görevler (video/görsel kurallarından ÖNCE; daha özgül)
+  ['creative_analysis', /(kompozisyon(?:unu|u)? (?:analiz|incele|değerlendir)|kompozisyon analizi|(?:görsel(?:i|in)?|tasarım(?:ı|ın)?|afiş(?:i)?|kreatif(?:i)?) (?:analiz et|incele|değerlendir|eleştir)|creative review|composition analysis)/i],
+  ['image_editing', /(görsel(?:i|deki)? düzenle|fotoğraf(?:ı|taki)? düzenle|resm(?:i|i) düzenle|arka ?plan(?:ını|ı)? (?:kaldır|değiştir|sil|temizle)|rötuş|inpaint|img2img|image editing|edit (?:the |this )?(?:image|photo))/i],
+  ['style_transfer', /(stil(?:ini)? (?:dönüştür|aktar)|stiline çevir|tarzına (?:çevir|dönüştür)|stilinde yeniden çiz|style transfer)/i],
+  ['brand_design', /(marka kimliğ|kurumsal kimli|marka renkler|marka(?:mız)?a uygun|brand identity|brand guideline)/i],
+  ['ad_creative', /(reklam kreatif|reklam görsel|reklam banner|kampanya görsel|ad creative|ad banner)/i],
+  ['social_visual', /(sosyal medya (?:görsel|gönderi|postu|paylaşım)|instagram (?:gönderi|post|görsel|story)|linkedin görsel|story görsel|post görseli|paylaşım görseli)/i],
   ['text_to_speech', /(seslendir|sesli oku|sese çevir|konuşmaya çevir|text[- ]to[- ]speech|\btts\b|dış ses|anlatım sesi)/i],
   ['video_generation', /(video|tanıtım filmi|klip|\breels?\b|\bshorts\b)/i],
   ['image_generation', /(görsel üret|görsel oluştur|resim üret|resim oluştur|resim çiz|illüstrasyon|logo|ikon(?:lar)? (?:çiz|üret|oluştur)|generate (?:an )?image|banner görsel)/i],
@@ -49,7 +56,9 @@ export function matchCategories(task: string): OrchestratorCategory[] {
 export function estimateComplexity(task: string, cats: OrchestratorCategory[]): Complexity {
   const len = task.trim().length
   const listItems = (task.match(/^\s*(?:[-*•]|\d+[.)])\s+/gm) ?? []).length
-  const media = cats.filter((c) => ['image_generation', 'video_generation', 'text_to_speech', 'graphic_design', 'motion_design', 'music_generation', 'audio_generation'].includes(c)).length
+  const media = cats.filter((c) =>
+    ['image_generation', 'video_generation', 'text_to_speech', 'graphic_design', 'motion_design', 'music_generation', 'audio_generation', 'image_editing', 'style_transfer', 'ad_creative', 'social_visual', 'brand_design', 'creative_analysis'].includes(c)
+  ).length
   const engineering = cats.filter((c) => ['routine_coding', 'debugging', 'refactoring', 'architecture', 'ui_ux', 'documentation', 'data_analysis'].includes(c)).length
   let score = 0
   if (len > 600) score += 2
@@ -99,7 +108,16 @@ function expectedOutputFor(c: OrchestratorCategory): string {
       return 'Güncellenmiş/oluşturulmuş doküman dosyaları'
     case 'image_generation':
     case 'graphic_design':
+    case 'ad_creative':
+    case 'social_visual':
+    case 'brand_design':
+    case 'image_editing':
+    case 'style_transfer':
       return 'Proje içinde üretilmiş görsel dosyaları'
+    case 'motion_design':
+      return 'Proje içinde koddan oluşturulmuş kareler veya MP4'
+    case 'creative_analysis':
+      return 'Görselin kompozisyon değerlendirmesi ve düzeltme önerileri'
     case 'text_to_speech':
       return 'Proje içinde WAV ses dosyası'
     case 'video_generation':

@@ -103,6 +103,12 @@ export const modesSchema = z.object({
 
 const lim = (k: keyof typeof RESOURCE_LIMITS): z.ZodNumber => z.number().int().min(RESOURCE_LIMITS[k][0]).max(RESOURCE_LIMITS[k][1])
 const prioritySchema = z.enum(['interactive', 'orchestrator', 'coding', 'media', 'background'])
+// Aşama 10.8: yaratıcı yetenek kaydı. Yalnızca creative:* IPC kanallarıyla değişir (settings:update kabul etmez).
+export const creativeSettingsSchema = z.object({
+  disabled: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/)).max(64),
+  manual: z.record(z.string(), z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/))
+})
+
 export const resourcesSchema = z.object({
   maxGpuPercent: lim('maxGpuPercent'),
   maxRamPercent: lim('maxRamPercent'),
@@ -154,6 +160,7 @@ export const settingsSchema = z.object({
   routing: routingSchema,
   modes: modesSchema,
   resources: resourcesSchema,
+  creative: creativeSettingsSchema,
   terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number().int().min(10).max(24) }),
   providers: z.object({
     ollama: z.object({ enabled: z.boolean(), baseUrl: httpUrl }),
@@ -211,6 +218,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     autoQueue: true,
     priorities: [...DEFAULT_PRIORITIES]
   },
+  creative: { disabled: [], manual: {} },
   terminal: { defaultShell: 'powershell', fontSize: 13 },
   providers: {
     ollama: { enabled: true, baseUrl: 'http://localhost:11434' },
@@ -265,6 +273,14 @@ export class SettingsService {
     if (model) pins[role] = model
     else delete pins[role]
     const next = settingsSchema.parse({ ...this.cache, routing: { ...this.cache.routing, pins } })
+    this.kv.set(KEY, next)
+    this.cache = next
+    return this.get()
+  }
+
+  /** Aşama 10.8: yaratıcı ayarların tamamını değiştirir (deepMerge kayıttan anahtar silemez) */
+  setCreative(c: AppSettings['creative']): AppSettings {
+    const next = settingsSchema.parse({ ...this.cache, creative: c })
     this.kv.set(KEY, next)
     this.cache = next
     return this.get()

@@ -50,6 +50,13 @@ export type OrchestratorCategory =
   | 'documentation'
   | 'data_analysis'
   | 'computer_use'
+  // Aşama 10.8: yaratıcı görevler (Creative Capability Registry'ye yönlenir)
+  | 'image_editing'
+  | 'style_transfer'
+  | 'ad_creative'
+  | 'social_visual'
+  | 'brand_design'
+  | 'creative_analysis'
 
 export const ORCHESTRATOR_CATEGORIES: readonly OrchestratorCategory[] = [
   'complex_engineering',
@@ -68,7 +75,13 @@ export const ORCHESTRATOR_CATEGORIES: readonly OrchestratorCategory[] = [
   'music_generation',
   'documentation',
   'data_analysis',
-  'computer_use'
+  'computer_use',
+  'image_editing',
+  'style_transfer',
+  'ad_creative',
+  'social_visual',
+  'brand_design',
+  'creative_analysis'
 ]
 
 export const ORCHESTRATOR_CATEGORY_LABEL: Record<OrchestratorCategory, string> = {
@@ -88,7 +101,13 @@ export const ORCHESTRATOR_CATEGORY_LABEL: Record<OrchestratorCategory, string> =
   music_generation: 'Music Generation',
   documentation: 'Documentation',
   data_analysis: 'Data Analysis',
-  computer_use: 'Computer Use'
+  computer_use: 'Computer Use',
+  image_editing: 'Image Editing',
+  style_transfer: 'Style Transfer',
+  ad_creative: 'Ad Creative',
+  social_visual: 'Social Media Visual',
+  brand_design: 'Brand Design',
+  creative_analysis: 'Creative Analysis'
 }
 
 /** Yetenek kimlikleri. Desteklenmeyenler kayıtta `available: false` ve gerekçeyle bulunur. */
@@ -107,6 +126,14 @@ export type CapabilityId =
   | 'motion_design'
   | 'audio_generation'
   | 'music_generation'
+  // Aşama 10.8: yaratıcı yetenek kaydından (registry) beslenenler
+  | 'design_styling'
+  | 'image_editing'
+  | 'style_transfer'
+  | 'ad_creative'
+  | 'social_visual'
+  | 'brand_design'
+  | 'creative_analysis'
 
 export interface CapabilityStatus {
   id: CapabilityId

@@ -76,6 +76,7 @@ import type {
 import type { PinnableRole, RegistryEntry, RoutingDecision, RoutingDecisionRecord } from './routing-types'
 import type { EffectiveMode, FreeCatalogView, GuardEventView, ModeUsageReport, ModesSettings, OperatingMode } from './mode-types'
 import type { ResourceEvent, ResourceSettings, ResourceStatus, VramAdvice, VramEstimate } from './resource-types'
+import type { CreativeHealth, CreativeRouteDecision, CreativeStatus, CreativeTask } from './creative-types'
 
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string }
 
@@ -337,6 +338,15 @@ export interface InvokeMap {
   /** Bekleyen işi kuyruktan çıkarır; çalışan işi sahibinin iptal mekanizmasıyla durdurur */
   'resources:cancel': { in: { id: string }; out: boolean }
   'resources:advise': { in: { name: string }; out: VramAdvice & { estimate: VramEstimate | null } }
+  // ---------- Aşama 10.8: yaratıcı yetenek kaydı ----------
+  'creative:status': { in: { rescan?: boolean }; out: CreativeStatus }
+  /** deep: gerçek küçük bir çalıştırma (ör. 1 kare oluşturma) */
+  'creative:check': { in: { id: string; deep: boolean }; out: CreativeHealth }
+  'creative:setEnabled': { in: { id: string; enabled: boolean }; out: CreativeStatus }
+  /** Manual modda görev için kullanıcının seçtiği yetenek (null = seçimi kaldır) */
+  'creative:setManual': { in: { task: CreativeTask; id: string | null }; out: CreativeStatus }
+  'creative:route': { in: { task: CreativeTask; mode?: 'manual' | 'intelligent' | 'free' }; out: CreativeRouteDecision }
+  'creative:cancel': { in: { runId: string }; out: boolean }
   /** Önizleme videosu userData/video-preview altına yazılır; yol ve içerik döner */
   'video:create': { in: VideoRequest; out: { result: VideoResult; path: string; mp4Base64: string } }
   'video:cancel': { in: undefined; out: boolean }
@@ -366,6 +376,8 @@ export interface EventMap {
   'localAi:event': LocalAiEvent
   /** Kaynak yöneticisi: iş kuyruğu ve model durum değişiklikleri */
   'resources:event': ResourceEvent
+  /** Aşama 10.8: yaratıcı yetenek durumu değişti (çalıştırma, sağlık kontrolü, ayar) */
+  'creative:event': { type: 'changed' }
   /** Uygulama açıkken "CodePartner ile aç" ile bir klasör istendi */
   'app:openFolder': { projectId: string }
   /** Masaüstü bildirimine tıklandı: ilgili sohbet açılır */
@@ -526,12 +538,18 @@ export const INVOKE_CHANNELS = [
   'resources:unload',
   'resources:pin',
   'resources:cancel',
-  'resources:advise'
+  'resources:advise',
+  'creative:status',
+  'creative:check',
+  'creative:setEnabled',
+  'creative:setManual',
+  'creative:route',
+  'creative:cancel'
 ] as const satisfies readonly InvokeChannel[]
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]
 
-export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event', 'localAi:event', 'orchestrator:event', 'resources:event', 'app:openFolder', 'app:openSession'] as const satisfies readonly EventChannel[]
+export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event', 'localAi:event', 'orchestrator:event', 'resources:event', 'creative:event', 'app:openFolder', 'app:openSession'] as const satisfies readonly EventChannel[]
 
 /** Preload'un renderer'a açtığı API */
 export interface CodePartnerBridge {

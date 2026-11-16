@@ -24,7 +24,8 @@ export const PRIORITY_LABEL: Record<WorkloadPriority, string> = {
 }
 
 /** İş türü: llm/image GPU kullanır; tts (CPU torch) ve ffmpeg GPU kuyruğuna girmez */
-export type WorkloadKind = 'llm' | 'image' | 'tts' | 'ffmpeg'
+/** creative: Aşama 10.8 yaratıcı yetenek işi (ör. headless Chrome ile koddan kare/video oluşturma) */
+export type WorkloadKind = 'llm' | 'image' | 'tts' | 'ffmpeg' | 'creative'
 
 export interface ResourceSettings {
   /** Planlanan VRAM kullanımı toplam belleğin bu yüzdesini aşmaz (geri kalanı masaüstü/oyun payı) */

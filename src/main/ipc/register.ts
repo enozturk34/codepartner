@@ -34,9 +34,13 @@ import { computePerformance } from '../usage/performance'
 import { cacheAnalytics } from '../usage/cache-analytics'
 import { unifiedCost } from '../usage/unified'
 import { BENCHMARK_TASKS, BenchmarkRunner } from '../usage/benchmark'
+import type { CreativeRegistry } from '../creative/registry'
+import { CreativeError } from '../creative/adapter'
 import { CLAUDE_INSTALL_URL, SUBSCRIPTION_DISABLED_REASON, openOfficialLogin, subscriptionCompliance, type ClaudeCliStatus, type SignatureInfo } from '../providers/claude-agent'
 
 export interface MainContext {
+  /** Aşama 10.8: yaratıcı yetenek kaydı (testlerde olmayabilir) */
+  creative?: CreativeRegistry
   repos: Repos
   settings: SettingsService
   ptys: PtyManager
@@ -513,6 +517,42 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     return { ...eff, running: sessionId ? agent.runningMode(sessionId) : null, settings: s.modes }
   }
   router.handle('modes:get', S['modes:get'], ({ sessionId }) => modeView(sessionId))
+  // ---------- Aşama 10.8: yaratıcı yetenek kaydı ----------
+  const creative = (): CreativeRegistry => {
+    if (!ctx.creative) throw new CreativeError('Yaratıcı yetenek kaydı bu kurulumda yok', 'unavailable')
+    return ctx.creative
+  }
+  router.handle('creative:status', S['creative:status'], ({ rescan }) => {
+    if (rescan) creative().rescan()
+    return creative().status()
+  })
+  router.handle('creative:check', S['creative:check'], ({ id, deep }) => creative().check(id, deep))
+  router.handle('creative:setEnabled', S['creative:setEnabled'], ({ id, enabled }) => {
+    const reg = creative()
+    // Yalnızca entegre adaptörler açılıp kapatılabilir (entegre olmayan "etkinleştirilemez")
+    if (reg.capability(id).integration !== 'adapter') throw new CreativeError('Entegre edilmemiş yetenek etkinleştirilemez', 'unavailable')
+    const c = settings.get().creative
+    const cur = c.disabled.filter((x) => x !== id)
+    settings.setCreative({ ...c, disabled: enabled ? cur : [...cur, id] })
+    reg.rescan()
+    return reg.status()
+  })
+  router.handle('creative:setManual', S['creative:setManual'], ({ task, id }) => {
+    const reg = creative()
+    if (id) {
+      const c = reg.capability(id)
+      if (c.integration !== 'adapter') throw new CreativeError('Entegre edilmemiş yetenek seçilemez', 'unavailable')
+      if (!c.tasks.includes(task)) throw new CreativeError(`${c.name} bu görevi desteklemiyor`, 'invalid_input')
+    }
+    const manual = { ...settings.get().creative.manual }
+    if (id) manual[task] = id
+    else delete manual[task]
+    settings.setCreative({ ...settings.get().creative, manual })
+    return reg.status()
+  })
+  router.handle('creative:route', S['creative:route'], ({ task, mode }) => creative().route(task, mode ?? settings.get().modes.default))
+  router.handle('creative:cancel', S['creative:cancel'], ({ runId }) => creative().cancel(runId))
+
   router.handle('modes:set', S['modes:set'], ({ scope, id, mode, sessionId }) => {
     if (scope === 'global') settings.update({ modes: { default: mode! } })
     else if (scope === 'project') repos.modes.setProjectMode(id!, mode)

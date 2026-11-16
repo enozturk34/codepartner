@@ -4,6 +4,9 @@ import type { PtyManager } from '../terminal/pty-manager'
 import type { ProjectFiles } from './project-files'
 import type { UiaHost } from '../computer/uia-host'
 import type { BrowserManager } from '../computer/browser'
+import type { CreativeCapability, CreativeTask } from '@shared/creative-types'
+import type { CreativeRegistry } from '../creative/registry'
+import type { AdapterImageContext } from '../creative/adapter'
 
 export interface ToolContext {
   /** Proje kökünün gerçek yolu (realpath) */
@@ -46,6 +49,17 @@ export interface ToolContext {
   image?: ImageContext
   /** Anlatımlı video (Aşama 10.3) — yalnızca özellik açıkken dolu */
   video?: VideoContext
+  /** Yaratıcı yetenek kaydı (Aşama 10.8) */
+  creative?: CreativeToolContext
+}
+
+export interface CreativeToolContext {
+  mode: 'manual' | 'intelligent' | 'free'
+  registry: CreativeRegistry
+  /** Adaptörlerin kullanabileceği yerel servisler (Free Mode sarmalıyla) */
+  runCtx: { image?: AdapterImageContext; saveImage?(png: Buffer): string; vision?: 'yes' | 'no' | 'unknown' }
+  /** Backend kuralı: Free Mode maliyet denetimi ve Manual seçim koruması; hata fırlatırsa çalıştırılmaz */
+  assertAllowed(cap: CreativeCapability, task: CreativeTask | null): void
 }
 
 export interface VideoContext {
