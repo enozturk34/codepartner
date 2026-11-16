@@ -42,15 +42,25 @@ export interface DecideInput {
 }
 
 const REGISTRY_TTL_MS = 30_000
+/** Hesap politikası engelinin geçerlilik süresi (kullanıcı sağlayıcı ayarını değiştirebilir) */
+const ACCOUNT_BLOCK_TTL_MS = 60 * 60_000
+
+/** OpenRouter: hesabın gizlilik/veri politikası modelin uç noktalarını engelledi (HTTP 404, "guardrail restrictions and data policy") */
+export const ACCOUNT_POLICY_RE = /guardrail restrictions and data policy|data policy|training violation \(account settings\)/i
+const FREE_TRAINING_RE = /free model training/i
 
 export class ModelRouter {
   private cache: { at: number; list: RegistryEntry[] } | null = null
+  /** Hesap ayarı nedeniyle kullanılamayan modeller (oturum boyunca, TTL'li) */
+  private readonly accountBlocked = new Map<string, { reason: string; at: number }>()
+  /** Hesap ayarı sağlayıcının ücretsiz (eğitimde kullanan) modellerini engelliyor */
+  private readonly freeBlocked = new Map<string, { reason: string; at: number }>()
 
   constructor(private readonly d: RouterDeps) {}
 
   /** Model Yetenek Kaydı (30 sn önbellek; refresh ile sağlayıcılar yeniden yoklanır) */
   async registry(refresh = false): Promise<RegistryEntry[]> {
-    if (!refresh && this.cache && Date.now() - this.cache.at < REGISTRY_TTL_MS) return this.cache.list
+    if (!refresh && this.cache && Date.now() - this.cache.at < REGISTRY_TTL_MS) return this.applyAccountBlocks(this.cache.list)
     const s = this.d.settings()
     const [statuses, orCatalog, claude] = await Promise.all([
       this.d.statuses(refresh),
@@ -73,11 +83,43 @@ export class ModelRouter {
       overrides: s.routing.overrides
     })
     this.cache = { at: Date.now(), list }
-    return list
+    return this.applyAccountBlocks(list)
   }
 
   invalidate(): void {
     this.cache = null
+  }
+
+  /**
+   * Sağlayıcı, hesabın veri politikası nedeniyle modeli reddetti (ör. OpenRouter 404 "Free model training violation
+   * (account settings)"). Model bir süre seçilmez; ücretsiz-model eğitim engelinde aynı sağlayıcının tüm $0 modelleri
+   * de seçilmez (hepsi aynı hesap ayarına takılır). Döndürür: engel tanındı mı.
+   */
+  markAccountBlocked(ref: ModelRef, message: string): boolean {
+    if (!ACCOUNT_POLICY_RE.test(message)) return false
+    const at = Date.now()
+    const short = message.replace(/\s+/g, ' ').slice(0, 160)
+    this.accountBlocked.set(`${ref.providerId}/${ref.modelId}`, { reason: `Hesap ayarı bu modeli engelliyor (${short})`, at })
+    if (FREE_TRAINING_RE.test(message)) this.freeBlocked.set(ref.providerId, { reason: 'Sağlayıcı hesabınızın gizlilik ayarı ücretsiz (girdileri eğitimde kullanabilen) modelleri engelliyor', at })
+    return true
+  }
+
+  /** Hesap politikası engeli (yoksa null) */
+  accountBlockReason(ref: ModelRef, free = false): string | null {
+    const now = Date.now()
+    const m = this.accountBlocked.get(`${ref.providerId}/${ref.modelId}`)
+    if (m && now - m.at < ACCOUNT_BLOCK_TTL_MS) return m.reason
+    const f = free ? this.freeBlocked.get(ref.providerId) : undefined
+    if (f && now - f.at < ACCOUNT_BLOCK_TTL_MS) return f.reason
+    return null
+  }
+
+  private applyAccountBlocks(list: RegistryEntry[]): RegistryEntry[] {
+    if (!this.accountBlocked.size && !this.freeBlocked.size) return list
+    return list.map((e) => {
+      const r = e.available ? this.accountBlockReason(e.ref, e.free) : null
+      return r ? { ...e, available: false, availabilityReason: r } : e
+    })
   }
 
   /** Görev için karar (kayıt yazılmaz) */
@@ -109,7 +151,7 @@ export class ModelRouter {
     const d = selectModel({
       analysis,
       profile,
-      registry: registry ?? (await this.registry()),
+      registry: this.applyAccountBlocks(registry ?? (await this.registry())),
       perf,
       benchmark: this.d.repos.routing.benchmarkStats(),
       weights: s.routing.weights,

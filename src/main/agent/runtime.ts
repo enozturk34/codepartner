@@ -454,6 +454,8 @@ export class AgentRuntime {
       const msg = err instanceof Error ? err.message : String(err)
       // OpenRouter: hesabın veri politikası modeli engelliyorsa (10.5.1 R5) model bu oturumda Free Mode'da kullanılmaz
       if (free && /data policy|guardrail|training violation/i.test(msg)) this.guard.markUnavailable(ref, `Hesabın veri politikası bu modeli engelliyor (${msg.slice(0, 160)})`)
+      // Aşama 10.7: tüm modlarda yönlendirici hesabın engellediği modeli (ve ücretsiz-model eğitim engelinde $0 modelleri) bir süre seçmez
+      this.router.markAccountBlocked(ref, msg)
       throw err
     } finally {
       lease?.release(outcome)

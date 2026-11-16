@@ -164,7 +164,11 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
       const id = t.routing?.decisionId
       const row = id ? c.router.find(id) : null
       if (!row || !failed || !row.decision) return null
-      const fb = pickFallback(row.decision, failed, { tried: row.fallbacks.map((f) => f.from), isAvailable: c.fallbackAllowed })
+      // Aşama 10.7: hesap politikası engeli tanınır; engellenen modeller yedek olarak seçilmez
+      const accountBlocked = c.router.markAccountBlocked(failed, error)
+      const cands = row.decision.candidates
+      const isAvailable = (r: ModelRef): boolean => (!c.fallbackAllowed || c.fallbackAllowed(r)) && !c.router.accountBlockReason(r, cands.find((x) => sameRef(x.ref, r))?.estimatedCostUsd === 0)
+      const fb = pickFallback(row.decision, failed, { tried: row.fallbacks.map((f) => f.from), isAvailable, accountBlocked })
       const ev = { from: failed, to: fb.action === 'switch' ? fb.to.ref : null, reason: fb.reason, at: Date.now() }
       c.router.update(row.id, { fallback: ev, ...(fb.action === 'switch' ? { chosen: fb.to.ref, estimatedCostUsd: fb.to.estimatedCostUsd } : {}) })
       t.routing = { ...t.routing!, fallbacks: [...t.routing!.fallbacks, ev] }

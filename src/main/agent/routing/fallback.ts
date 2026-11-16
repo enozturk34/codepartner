@@ -19,7 +19,17 @@ export function isProviderFailure(message: string): boolean {
 
 export type FallbackResult = { action: 'switch'; to: CandidateScore; reason: string } | { action: 'stop'; reason: string; options: string[] }
 
-export function pickFallback(d: RoutingDecision, failed: ModelRef, opts: { tried: ModelRef[]; isAvailable?: (r: ModelRef) => boolean } = { tried: [] }): FallbackResult {
+export interface FallbackOptions {
+  tried: ModelRef[]
+  isAvailable?: (r: ModelRef) => boolean
+  /**
+   * Başarısız model sağlayıcı hesabının politikası nedeniyle engellendi (Aşama 10.7). Bu durumda ücretsizden ücretliye,
+   * YALNIZCA tanımlı bir bütçe varsa ve adayın bilinen tahmini maliyeti bu bütçeyi aşmıyorsa onaysız geçilir.
+   */
+  accountBlocked?: boolean
+}
+
+export function pickFallback(d: RoutingDecision, failed: ModelRef, opts: FallbackOptions = { tried: [] }): FallbackResult {
   if (d.source !== 'automatic') {
     return {
       action: 'stop',
@@ -31,6 +41,9 @@ export function pickFallback(d: RoutingDecision, failed: ModelRef, opts: { tried
   const prevCost = prev?.estimatedCostUsd ?? null
   const prevFree = prevCost === 0
   const options: string[] = []
+  // Hesap engelinde bütçe içi ücretli yedek: bütçe tanımlı ve maliyet bilinmeli
+  const budget = opts.accountBlocked && d.budget.limitUsd !== null ? d.budget.limitUsd : null
+  const withinBudget = (c: CandidateScore): boolean => budget !== null && c.estimatedCostUsd !== null && c.estimatedCostUsd <= budget
   for (const c of d.candidates) {
     if (sameRef(c.ref, failed) || opts.tried.some((t) => sameRef(t, c.ref))) continue
     if (c.excluded) continue
@@ -43,6 +56,13 @@ export function pickFallback(d: RoutingDecision, failed: ModelRef, opts: { tried
     if (prev?.locality === 'local' && c.locality !== 'local') {
       options.push(`${label} — bulutta; yerelden buluta yalnızca onayınızla geçilir`)
       continue
+    }
+    if (prevFree && c.estimatedCostUsd !== 0 && withinBudget(c)) {
+      return {
+        action: 'switch',
+        to: c,
+        reason: `Hesap ayarı ${failed.providerId}/${failed.modelId} modelini engelledi; bütçe içindeki ${c.label} kullanıldı (tahmini ~$${c.estimatedCostUsd!.toFixed(4)} ≤ $${budget!.toFixed(4)}).`
+      }
     }
     if (prevFree && c.estimatedCostUsd !== 0) {
       options.push(`${label} — ücretli; ücretsiz modelden ücretliye yalnızca onayınızla geçilir`)

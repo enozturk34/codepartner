@@ -442,3 +442,91 @@ describe('Seçim motoru — şartname senaryoları', () => {
     expect(select(analysis(BIG_TASK)).chosen?.modelId).toBe('acme/strong')
   })
 })
+
+// ============================================================================================
+// Aşama 10.7: OpenRouter hesap politikası engeli (10.5.1 R5 bulgusu) — engellenen model atlanır, bütçe içi yedek
+import { ModelRouter, ACCOUNT_POLICY_RE } from '../src/main/agent/routing/service'
+import { DEFAULT_SETTINGS } from '../src/main/settings'
+
+const POLICY_404 =
+  'Sağlayıcı hatası (HTTP 404): {"error":{"message":"0 endpoints out of 1 requested are available matching your guardrail restrictions and data policy. We removed them for the following reasons (an endpoint may have matched multiple reasons):\nFree model training violation (account settings): 1 endpoint"}}'
+
+describe('Hesap politikası engeli (Aşama 10.7)', () => {
+  const freeA = OR('acme/lfm:free', 0, 0, {}, { free: true })
+  const freeB = OR('acme/other:free', 0, 0, {}, { free: true })
+  const catalog = [freeA, freeB, OR('acme/nano', 0.1, 0.4), OR('acme/mid', 1, 5)]
+  const mkRouter = () =>
+    new ModelRouter({
+      repos: { routing: { benchmarkStats: () => [] } } as never,
+      settings: () => DEFAULT_SETTINGS,
+      statuses: async () => [status('openrouter', 'openrouter', 'cloud', [])],
+      openRouterCatalog: async () => catalog,
+      claude: async () => null,
+      media: () => ({ tts: { installed: false, enabled: false, engine: 'ema' }, image: { installed: false, enabled: false }, video: { available: false, enabled: false } }),
+      perf: () => emptyPerf
+    })
+  const ref = (modelId: string) => ({ providerId: 'openrouter', modelId })
+  const input = { text: 'README.md dosyasını oku ve projeyi tek cümleyle özetle.', historyTokens: 0, autoCloudProviders: ['openrouter'], budget: { limitUsd: 0.005, label: 'test' } }
+
+  it('politika dışı hata engel sayılmaz; politika 404\'ü tanınır', () => {
+    const r = mkRouter()
+    expect(ACCOUNT_POLICY_RE.test(POLICY_404)).toBe(true)
+    expect(r.markAccountBlocked(ref('acme/lfm:free'), 'HTTP 503 Service Unavailable')).toBe(false)
+    expect(r.accountBlockReason(ref('acme/lfm:free'), true)).toBeNull()
+    expect(r.markAccountBlocked(ref('acme/lfm:free'), POLICY_404)).toBe(true)
+  })
+
+  it('"Free model training" engeli: engellenen model ve aynı sağlayıcının tüm $0 modelleri kullanılamaz (gerekçeli); ücretliler etkilenmez', async () => {
+    const r = mkRouter()
+    const before = await r.decide(input)
+    expect(before.candidates.find((c) => c.ref.modelId === 'acme/other:free')!.excluded).toBeNull()
+    r.markAccountBlocked(ref('acme/lfm:free'), POLICY_404)
+    const regList = await r.registry()
+    const e = (id: string) => regList.find((x) => x.ref.modelId === id)!
+    expect(e('acme/lfm:free').available).toBe(false)
+    expect(e('acme/other:free').available).toBe(false)
+    expect(e('acme/other:free').availabilityReason).toMatch(/gizlilik ayarı ücretsiz/)
+    expect(e('acme/nano').available).toBe(true)
+    // Açık kayıtla çağrılan decide de engeli uygular
+    const after = await r.decide(input, await mkRouter().registry())
+    expect(after.chosen?.modelId).not.toMatch(/:free$/)
+    expect(after.candidates.find((c) => c.ref.modelId === 'acme/other:free')!.excluded).toMatch(/Kullanılamıyor: Sağlayıcı hesabınızın/)
+  })
+
+  it('pickFallback: ücretsiz model hesap engeline takılırsa YALNIZCA tanımlı bütçe içindeki bilinen maliyetli modele geçilir', () => {
+    const registry = reg({ cloud: [freeA, OR('acme/nano', 0.1, 0.4), OR('acme/mid', 1, 5)] })
+    const d = select(analysis('fonksiyon ekle'), { registry, budget: { limitUsd: 0.01, label: 'Görev bütçesi' } })
+    const failed = ref('acme/lfm:free')
+    expect(d.candidates.find((c) => c.ref.modelId === failed.modelId)).toMatchObject({ excluded: null, estimatedCostUsd: 0 })
+    const sw = pickFallback(d, failed, { tried: [], accountBlocked: true })
+    expect(sw.action).toBe('switch')
+    if (sw.action === 'switch') {
+      expect(sw.to.ref.modelId).not.toMatch(/:free$/)
+      expect(sw.to.estimatedCostUsd!).toBeLessThanOrEqual(0.01)
+      expect(sw.reason).toMatch(/Hesap ayarı .* engelledi; bütçe içindeki/)
+    }
+    // Engel değilse (genel sağlayıcı hatası) ücretsizden ücretliye onaysız geçilmez
+    expect(pickFallback(d, failed, { tried: [] }).action).toBe('stop')
+    // Bütçe tanımlı değilse geçilmez
+    const nb = select(analysis('fonksiyon ekle'), { registry })
+    expect(pickFallback(nb, failed, { tried: [], accountBlocked: true }).action).toBe('stop')
+    // Bütçeyi aşan aday seçilmez (bütçe sınırı kararın kendisinde düşük)
+    const low = { ...d, budget: { ...d.budget, limitUsd: 0.0000001 } }
+    expect(pickFallback(low, failed, { tried: [], accountBlocked: true }).action).toBe('stop')
+    // Sabitlenen model hiçbir durumda otomatik değiştirilmez
+    const pinned = select(analysis('fonksiyon ekle'), { registry, pin: ref('acme/lfm:free'), budget: { limitUsd: 0.01, label: 'x' } })
+    const st = pickFallback(pinned, pinned.chosen!, { tried: [], accountBlocked: true })
+    expect(st.action).toBe('stop')
+  })
+
+  it('pickFallback: maliyeti bilinmeyen aday hesap engelinde de seçilmez; isAvailable ile engelli adaylar elenir', () => {
+    const registry = reg({ cloud: [freeA, freeB, OR('acme/nano', 0.1, 0.4)] })
+    const d = select(analysis('fonksiyon ekle'), { registry, budget: { limitUsd: 0.01, label: 'x' } })
+    const unknown = { ...d, candidates: d.candidates.map((c) => (c.ref.modelId === 'acme/nano' ? { ...c, estimatedCostUsd: null } : c)) }
+    const failed = ref('acme/lfm:free')
+    const r1 = pickFallback(unknown, failed, { tried: [], accountBlocked: true, isAvailable: (r) => !/:free$/.test(r.modelId) })
+    expect(r1.action).toBe('stop')
+    const r2 = pickFallback(d, failed, { tried: [], accountBlocked: true, isAvailable: (r) => !/:free$/.test(r.modelId) })
+    expect(r2.action === 'switch' && r2.to.ref.modelId).toBe('acme/nano')
+  })
+})

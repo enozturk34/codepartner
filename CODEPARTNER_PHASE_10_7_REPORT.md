@@ -199,8 +199,46 @@ npx vitest run -c vitest.live.config.mts tests/live/resources.live.test.ts
 ```
 Bu komut gemma4:12b'yi gerçekten yükler. Ardından şunlar ölçülür: yükleme süresi, VRAM farkının bağımsız nvidia-smi ölçümüyle tutarlılığı, aktif görevde boşaltmanın reddi ve modelin bellekte kalması, keep-alive bitişi, boşaltmada VRAM'in geri verilmesi. ComfyUI tarafında gerçek görsel, aktif iş akışı izleme, iptal ve `/free` denenir.
 
+## 6A. Ek: OpenRouter hesap politikası engeli (10.5.1 R5 bulgusu) ve gerçek sağlayıcı testleri
+
+Bu aşamada kullanıcı OpenRouter anahtarını uygulamanın şifreli deposuna ekledi. Gerçek testler artık anahtarı oradan okuyor (`scripts/app-secret.cjs`, `d00838f`). Anahtar hiçbir yere yazılmıyor; OpenRouter `/key` doğrulaması HTTP 200 döndü.
+
+### Düzeltme: yönlendirici hesabın engellediği modeli atlar
+**Sorun:** Yönlendirici en ucuz seçenek olarak `:free` modelleri seçiyordu. Kullanıcının OpenRouter gizlilik ayarı ise bu modelleri engelliyor; OpenRouter HTTP 404 döndürüyor: "guardrail restrictions and data policy … Free model training violation (account settings)".
+
+**Yapılanlar:**
+- **`ModelRouter.markAccountBlocked`:**
+  - Engel tanınır; model 1 saat boyunca kullanılamaz sayılır.
+  - "Free model training" engelinde aynı sağlayıcının tüm $0 modelleri de bu süre boyunca kullanılamaz sayılır.
+  - Kayıt ve karar bu engeli gerekçesiyle gösterir.
+- **Engeli kaydeden yerler:** tek LLM geçiş noktası (`modelStream`, tüm modlarda) ve orchestrator yedeği (`routeFallback`).
+- **Kayıt önbelleği hatası:** Önbellekten dönen kayıt engeli uygulamıyordu; düzeltildi.
+- **Yedek kuralı (`pickFallback`, `accountBlocked`):** Engellenen ücretsiz modelden ücretli modele onaysız geçiş yalnızca şu koşullarda yapılır:
+  - Tanımlı bir bütçe olmalı.
+  - Adayın tahmini maliyeti bilinmeli ve bütçeyi aşmamalı.
+  - Sabitlenen ya da elle seçilen model yine otomatik değiştirilmez.
+  - Engel dışındaki sağlayıcı hatalarında ücretsizden ücretliye geçiş için yine onay gerekir.
+- **Testler:** `tests/model-router.test.ts`'e 4 yeni test eklendi. Birim/entegrasyon: **420/420**.
+
+### Gerçek sonuçlar (`npm run test:real -- router --max-usd 0.02`, `… free`)
+| Kontrol | Sonuç | Ayrıntı |
+|---|---|---|
+| R1 yetenek kaydı | **PASS (gerçek)** | gemma4:12b (tools/vision/reasoning sağlayıcıdan doğrulanmış) |
+| R2 gerçek katalog seçimi | **PASS (gerçek)** | 460 OpenRouter modeli, fiyatlar sağlayıcıdan |
+| R3a / R3b orchestrator + görev başına karar | **PASS (gerçek)** | Gerçek Gemma; 2 görev kararı, ajan bağlantısı, kullanım uyuşmazlığı 0. Önceki FAIL bir test düzeneği hatasıydı: 10.6'dan beri varsayılan Manual modda yönlendirme kapalı. Test Intelligent modu seçecek şekilde düzeltildi (`d00838f`) |
+| R4 sabit rol | NOT TESTED | Gerçek model planı sabitlenen role düşen bir görev üretmedi |
+| **R5a hesap engeli** | **PASS (gerçek)** | İlk seçim `liquid/lfm-3-1.7b:free` → OpenRouter 404 (hesap politikası). Engel kaydedildi; yeniden kararda bu model ve $0 modeller elendi; bütçe içindeki ücretli `inclusionai/ling-3.0-tiny` (tahmini $0.0002) seçildi |
+| R5 gerçek bulut yanıtı ve maliyet eşleşmesi | **FAIL (sağlayıcı)** | Seçilen model yanıt vermedi: test çağrısı "The operation was aborted due to timeout" ile kesildi. Doğrudan istekte de 90 sn içinde yanıt gelmedi. OpenRouter `/key` kullanımı $0 (ücret alınmadı). Test merkezi modeli sabitlediği için zaman aşımında başka modele geçilmedi. Gerçek bulut yanıtıyla karar kaydı ve maliyet eşleşmesi bu nedenle hâlâ doğrulanamadı |
+| Free F1–F3 | **PASS (gerçek)** | Ücretsiz katalog (ada güvenilmez), uç nokta fiyat doğrulaması, ücretli oturum modeli yerine doğrulanmış $0 model |
+| Free F4 | **PASS (gerçek)** | Gerçek Gemma ile Free Mode görevi: 1 çağrı, 301 token, $0 |
+| Free F5 gerçek ücretsiz sohbet | NOT TESTED | Test yazılmamış (yer tutucu). Hesap ayarı ücretsiz modelleri engellediği için yazılsa da şu an 404 alır |
+
+**Bilinen eksik:** Test düzeneğindeki `SpendGuard`, maliyeti bilinmeyen çağrıyı (zaman aşımı) $0 kaydetti. Gerçek harcamanın $0 olduğu OpenRouter `/key` ile ayrıca doğrulandı.
+
 ## 7. Commit'ler
 - `Aşama 10.7a` — backend (kaynak yöneticisi, zamanlayıcı, izleme, servis kancaları, IPC, ayarlar)
 - `Aşama 10.7b` — arayüz (Kaynaklar paneli, Ayarlar → Kaynak yönetimi, sohbet bildirimi)
 - `Aşama 10.7c` — testler, düzeltmeler (rozet test kimliği, uyarı rengi, erişilemeyen Ollama, tahmin dayanağı)
 - `Aşama 10.7 raporu` — bu rapor, README ve yol haritası
+- `d00838f` — gerçek testler anahtarı uygulamanın şifreli deposundan okur; router testi Intelligent modda; çalışmayan yerel servis hata gibi gösterilmez
+- `Yönlendirici: hesap politikası engeli` — §6A

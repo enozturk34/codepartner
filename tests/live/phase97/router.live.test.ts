@@ -4,6 +4,7 @@
 // Kurallar: anahtarlar yalnızca ortam değişkeninden okunur, hiçbir yere yazılmaz; her ücretli çağrıdan önce en kötü durum
 // maliyeti bütçeyle karşılaştırılır. Çalıştırılamayan maddeler NOT TESTED + gerekçe olarak raporlanır (sonuç uydurulmaz).
 // Sonuç: tests/live/phase97/results/router.json
+import { ACCOUNT_POLICY_RE } from '../../../src/main/agent/routing/service'
 import { describe, it, afterAll, expect } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, realpathSync } from 'node:fs'
 import os from 'node:os'
@@ -235,41 +236,74 @@ describe('Akıllı model yönlendirici — gerçek sağlayıcılar', () => {
       return
     }
     const guard = new SpendGuard(MAX_USD)
-    agent.router.invalidate()
-    const full = await agent.routingRegistry(true)
-    const cloud = full.filter((e) => e.ref.providerId === 'openrouter')
-    const d = await agent.router.decide(
-      { text: 'README.md dosyasını oku ve projeyi tek cümleyle özetle.', historyTokens: 0, autoCloudProviders: ['openrouter'], budget: { limitUsd: MAX_USD / 4, label: 'canlı test bütçesi' } },
-      cloud
-    )
-    if (!d.chosen) {
-      report.add({ id: 'R5', title: 'Gerçek OpenRouter çağrısı ile karar kaydı ve maliyet', verdict: 'FAIL', detail: `Bütçe içinde model seçilemedi: ${d.rationale.join(' | ')}` })
-      return
+    const TASK = 'README.md dosyasını oku ve projeyi tek cümleyle özetle.'
+    // Bir deneme: yönlendiricinin seçtiği modeli merkezi model olarak sabitleyip gerçek görev çalıştırır
+    const attempt = async (tag: string) => {
+      agent.router.invalidate()
+      const full = await agent.routingRegistry(true)
+      const cloud = full.filter((e) => e.ref.providerId === 'openrouter')
+      const d = await agent.router.decide({ text: TASK, historyTokens: 0, autoCloudProviders: ['openrouter'], budget: { limitUsd: MAX_USD / 4, label: 'canlı test bütçesi' } }, cloud)
+      if (!d.chosen) return { d, cloud, skipped: `Bütçe içinde model seçilemedi: ${d.rationale.join(' | ')}` } as const
+      const e = cloud.find((x) => x.ref.modelId === d.chosen!.modelId)!
+      // En kötü durum: 3 merkezi çağrı × (12k giriş + 2k çıkış)
+      const worst = e.pricePerMTok ? (3 * (12_000 * e.pricePerMTok.input + 2_000 * e.pricePerMTok.output)) / 1e6 : null
+      guard.reserve(worst, `R5${tag}`)
+      settings.update({ orchestrator: { centralModel: d.chosen, cloudAck: true, taskBudgetUsd: MAX_USD / 2 }, router: { preferLocal: false } })
+      const pid = project(`r5${tag}`)
+      const s = repos.sessions.create(pid, `canlı-r5${tag}`, 'openrouter', d.chosen.modelId)
+      await agent.send(s.id, TASK).done
+      settings.update({ orchestrator: { centralModel: null, cloudAck: false, taskBudgetUsd: null } })
+      const o = latest(s.id)
+      const main = agent.routingDecisions({ orchestrationId: o.id }).find((r) => !r.taskId)
+      const t = repos.usage.totalsByAgent([o.mainAgentId]).get(o.mainAgentId)
+      guard.add(t?.costUsd, worst ?? 0)
+      return { d, e, o, main, t, cloud } as const
     }
-    const e = cloud.find((x) => x.ref.modelId === d.chosen!.modelId)!
-    // En kötü durum: 3 merkezi çağrı × (12k giriş + 2k çıkış)
-    const worst = e.pricePerMTok ? (3 * (12_000 * e.pricePerMTok.input + 2_000 * e.pricePerMTok.output)) / 1e6 : null
+    let a1: Awaited<ReturnType<typeof attempt>>
     try {
-      guard.reserve(worst, 'R5')
+      a1 = await attempt('')
     } catch (err) {
       report.add({ id: 'R5', title: 'Gerçek OpenRouter çağrısı ile karar kaydı ve maliyet', verdict: 'BLOCKED', detail: (err as Error).message })
       return
     }
-    settings.update({ orchestrator: { centralModel: d.chosen, cloudAck: true, taskBudgetUsd: MAX_USD / 2 }, router: { preferLocal: false } })
-    const pid = project('r5')
-    const s = repos.sessions.create(pid, 'canlı-r5', 'openrouter', d.chosen.modelId)
-    await agent.send(s.id, 'README.md dosyasını oku ve projeyi tek cümleyle özetle.').done
-    settings.update({ orchestrator: { centralModel: null, cloudAck: false, taskBudgetUsd: null } })
-    const o = latest(s.id)
-    const main = agent.routingDecisions({ orchestrationId: o.id }).find((r) => !r.taskId)
-    const t = repos.usage.totalsByAgent([o.mainAgentId]).get(o.mainAgentId)
-    guard.add(t?.costUsd, worst ?? 0)
-    const ok = !!main && o.status === 'completed' && main.status === 'completed' && main.source === 'pinned' && main.chosen?.modelId === d.chosen.modelId && (main.actual?.calls ?? 0) > 0 && (main.actual?.input ?? 0) > 0 && Math.abs((main.actual?.costUsd ?? -1) - (t?.costUsd ?? -2)) < 1e-9 && (t?.costUsd ?? 0) <= MAX_USD
+    if ('skipped' in a1) {
+      report.add({ id: 'R5', title: 'Gerçek OpenRouter çağrısı ile karar kaydı ve maliyet', verdict: 'FAIL', detail: a1.skipped })
+      return
+    }
+    let final = a1
+    // Aşama 10.7: hesap politikası engeli → yönlendirici engeli kaydeder, yeniden karar engelli modeli (ve $0 modelleri) seçmez
+    if (ACCOUNT_POLICY_RE.test(a1.o.error ?? '')) {
+      const firstFree = !!a1.e.free
+      const reason = agent.router.accountBlockReason(a1.d.chosen!, firstFree)
+      let retry: Awaited<ReturnType<typeof attempt>> | null = null
+      let retryErr: string | null = null
+      try {
+        retry = await attempt('b')
+      } catch (err) {
+        retryErr = (err as Error).message
+      }
+      const d2 = retry?.d
+      const avoided = !!d2?.chosen && d2.chosen.modelId !== a1.d.chosen!.modelId && !(retry && 'cloud' in retry && retry.cloud.find((x) => x.ref.modelId === d2.chosen!.modelId)?.free && firstFree)
+      const blockedExcluded = d2?.candidates.find((c) => c.ref.modelId === a1.d.chosen!.modelId)?.excluded ?? null
+      report.add({
+        id: 'R5a',
+        title: 'Hesap politikası engeli tanınır; yeniden kararda engellenen model (ücretsiz-model engelinde $0 modeller) seçilmez',
+        verdict: reason && avoided && blockedExcluded ? 'PASS' : 'FAIL',
+        detail: `ilk seçim ${a1.d.chosen!.modelId} (ücretsiz=${firstFree}) → hata: ${(a1.o.error ?? '').slice(0, 160)}; kayıtlı engel: ${reason ?? 'YOK'}; yeniden seçim: ${d2?.chosen?.modelId ?? retryErr ?? ('skipped' in (retry ?? {}) ? (retry as { skipped: string }).skipped : '—')}; ilk modelin yeni karardaki durumu: ${blockedExcluded ?? 'elenmedi'}`
+      })
+      if (!retry || 'skipped' in retry) {
+        report.add({ id: 'R5', title: 'Gerçek OpenRouter çağrısı ile karar kaydı ve maliyet', verdict: retryErr ? 'BLOCKED' : 'FAIL', detail: retryErr ?? (retry as { skipped: string } | null)?.skipped ?? 'yeniden deneme yapılamadı' })
+        return
+      }
+      final = retry
+    }
+    const { d, o, main, t } = final
+    const ok = !!main && o.status === 'completed' && main.status === 'completed' && main.source === 'pinned' && main.chosen?.modelId === d.chosen!.modelId && (main.actual?.calls ?? 0) > 0 && (main.actual?.input ?? 0) > 0 && Math.abs((main.actual?.costUsd ?? -1) - (t?.costUsd ?? -2)) < 1e-9 && guard.spent <= MAX_USD
     report.add({
       id: 'R5',
       title: 'Gerçek OpenRouter: yönlendirici seçimi bütçe içinde, karar kaydı ve maliyet usage_records ile eşleşir',
       verdict: ok ? 'PASS' : 'FAIL',
-      detail: `hata=${(o.error ?? '—').slice(0, 300)}; seçilen ${d.chosen.modelId} (tahmini $${d.estimatedCostUsd?.toFixed(6)}; gerekçe: ${d.rationale.slice(0, 2).join(' / ')}); mod=${o.mode}, durum=${o.status}; karar kaynağı=${main?.source}, çağrı=${main?.actual?.calls}, gerçek maliyet $${(t?.costUsd ?? 0).toFixed(6)} (bilinmeyen maliyetli çağrı ${t?.unknownCostCalls ?? 0}); bütçe $${MAX_USD}`
+      detail: `${final === a1 ? '' : 'yeniden deneme: '}hata=${(o.error ?? '—').slice(0, 300)}; seçilen ${d.chosen!.modelId} (tahmini $${d.estimatedCostUsd?.toFixed(6)}; gerekçe: ${d.rationale.slice(0, 2).join(' / ')}); mod=${o.mode}, durum=${o.status}; karar kaynağı=${main?.source}, çağrı=${main?.actual?.calls}, gerçek maliyet $${(t?.costUsd ?? 0).toFixed(6)} (bilinmeyen maliyetli çağrı ${t?.unknownCostCalls ?? 0}); toplam harcama $${guard.spent.toFixed(6)} / bütçe $${MAX_USD}`
     })
   })
 })
