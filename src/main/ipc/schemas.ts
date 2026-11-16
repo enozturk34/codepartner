@@ -324,6 +324,12 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'claudeAgent:openLogin': none,
   'claudeAgent:setAuthMode': z.object({ mode: z.enum(['api_key', 'subscription']), attest: z.object({ commercialTerms: z.boolean(), ownAccount: z.boolean() }).strict().optional() }).strict(),
   'claudeAgent:setAttest': z.object({ commercialTerms: z.boolean(), ownAccount: z.boolean() }).strict(),
+  'catalog:translateDescriptions': z
+    .object({
+      model: z.object({ providerId: z.string().min(1).max(100), modelId: z.string().min(1).max(300) }).strict().nullable(),
+      items: z.array(z.object({ id: z.string().min(1).max(300), text: z.string().max(6000) }).strict()).max(250)
+    })
+    .strict(),
   'cache:analytics': z.object({ filters: usageFilters }),
   'localCache:stats': none,
   'localCache:clear': z.object({ which: z.enum(['context', 'response']) }),

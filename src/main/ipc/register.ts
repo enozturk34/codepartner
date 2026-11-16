@@ -37,6 +37,7 @@ import { BENCHMARK_TASKS, BenchmarkRunner } from '../usage/benchmark'
 import type { CreativeRegistry } from '../creative/registry'
 import { CreativeError } from '../creative/adapter'
 import { CLAUDE_INSTALL_URL, SUBSCRIPTION_DISABLED_REASON, openOfficialLogin, subscriptionCompliance, type ClaudeCliStatus, type SignatureInfo } from '../providers/claude-agent'
+import type { DescriptionTranslator } from '../providers/description-translator'
 
 export interface MainContext {
   /** Aşama 10.8: yaratıcı yetenek kaydı (testlerde olmayabilir) */
@@ -55,6 +56,8 @@ export interface MainContext {
   /** Claude Code ikili dosyasının Authenticode imzası (9.7, önbellekli) */
   claudeSignature: (path: string) => Promise<SignatureInfo>
   mcp: McpManager
+  /** OpenRouter katalog açıklamalarının yerel modelle Türkçe çevirisi (testlerde olmayabilir) */
+  translator?: DescriptionTranslator
   getWindow: () => BrowserWindow | null
   appInfo: () => AppInfo
 }
@@ -685,6 +688,14 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
       throw Object.assign(new Error('Claude Agent arka ucu proje içeriğini Anthropic API\'sine gönderir; açık onay gerekir.'), { code: 'CLOUD_ACK_REQUIRED' })
     }
     return settings.update({ claudeAgent: { backends, dataAck: usesClaude ? true : settings.get().claudeAgent.dataAck } })
+  })
+  // Katalog açıklamaları: önbellekteki çeviriler hemen; eksikler yalnızca yerleşik yerel sağlayıcıyla (Ollama / LM Studio) çevrilir
+  router.handle('catalog:translateDescriptions', S['catalog:translateDescriptions'], async ({ model, items }) => {
+    if (!ctx.translator) return { translations: {}, error: 'Çeviri kullanılamıyor.' }
+    if (model && model.providerId !== 'ollama' && model.providerId !== 'lmstudio') {
+      return { translations: ctx.translator.cached(items), error: 'Açıklamalar yalnızca yerel modelle (Ollama / LM Studio) çevrilir.' }
+    }
+    return ctx.translator.translate(model ?? null, items)
   })
   router.handle('claudeAgent:openLogin', S['claudeAgent:openLogin'], async () => {
     const st = await ctx.claudeCli(false)

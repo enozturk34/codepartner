@@ -10,6 +10,7 @@ import { PtyManager } from './terminal/pty-manager'
 import { AgentRuntime } from './agent/runtime'
 import { ModelCatalog } from './providers/catalog'
 import { ProviderRegistry } from './providers/registry'
+import { DescriptionTranslator } from './providers/description-translator'
 import { createDefaultRegistry } from './tools/registry'
 import { PermissionEngine } from './permissions/permission-engine'
 import { BackupStore } from './changes/revert'
@@ -314,6 +315,12 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
       claudeCli,
       claudeSignature,
       mcp,
+      translator: new DescriptionTranslator({
+        kv: repos.kv,
+        resolve: (id) => providers.resolve(id),
+        // GPU zamanlayıcısı: çeviri arka plan önceliğiyle sıraya girer, etkileşimli görevleri bekletmez
+        acquire: (ref, label, signal) => (resources ? resources.acquireLlm(ref, { priority: 'background', label, signal }) : Promise.resolve({ release: () => {} }))
+      }),
       getWindow: getMainWindow,
       appInfo: () => ({
         version: app.getVersion(),

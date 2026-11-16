@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
-import { Brain, Cloud, Eye, RefreshCw, Search, Wrench } from 'lucide-react'
-import type { ModelInfo } from '@shared/types'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Brain, Cloud, Eye, Languages, Loader2, RefreshCw, Search, Wrench } from 'lucide-react'
+import type { ModelInfo, ModelRef, ProviderStatus } from '@shared/types'
+import { call } from '../../lib/api'
 import { selectActiveSession, useApp } from '../../stores/app'
 import { formatPrice, useModels } from '../../stores/models'
 import { cn, formatTokens } from '../../lib/utils'
@@ -9,10 +10,33 @@ import { Dialog, Input } from '../ui/primitives'
 
 type Sort = 'name' | 'price' | 'context'
 const MAX_ROWS = 250
+const TR_PREF_KEY = 'cp.catalogTurkish'
+/** Üzerine gelinen modelle birlikte çevrilen sonraki açıklama sayısı (tek yerel model çağrısı) */
+const TR_LOOKAHEAD = 4
+
+/** Açıklama çevirisi için yerel model: Ollama (tercihen Gemma), yoksa LM Studio. Bulut modeli asla kullanılmaz. */
+export function pickTranslationModel(statuses: ProviderStatus[]): ModelRef | null {
+  for (const pid of ['ollama', 'lmstudio']) {
+    const s = statuses.find((x) => x.providerId === pid && x.enabled && x.connected)
+    if (!s || s.models.length === 0) continue
+    const m = s.models.find((x) => /gemma/i.test(x.id)) ?? s.models[0]!
+    return { providerId: pid, modelId: m.id }
+  }
+  return null
+}
+
+const readPref = (): boolean => {
+  try {
+    return localStorage.getItem(TR_PREF_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
 
 /** OpenRouter'ın dinamik kataloğunda arama/filtreleme yapılan model tarayıcısı */
 export function ModelBrowser() {
   const { browserOpen, setBrowserOpen, orCatalog, orLoading, loadCatalog } = useModels()
+  const statuses = useModels((s) => s.statuses)
   const requestModel = useApp((s) => s.requestModel)
   const session = useApp(selectActiveSession)
   const [q, setQ] = useState('')
@@ -20,6 +44,14 @@ export function ModelBrowser() {
   const [tools, setTools] = useState(false)
   const [vision, setVision] = useState(false)
   const [sort, setSort] = useState<Sort>('name')
+  // Türkçe açıklamalar: yerel modelle çevrilir, ana süreçte önbelleğe alınır
+  const [turkish, setTurkish] = useState(readPref)
+  const [tr, setTr] = useState<Record<string, string>>({})
+  const [trBusy, setTrBusy] = useState<Set<string>>(new Set())
+  const [trError, setTrError] = useState<string | null>(null)
+  const [hover, setHover] = useState<ModelInfo | null>(null)
+  const trModel = useMemo(() => pickTranslationModel(statuses), [statuses])
+  const queue = useRef<{ running: boolean; next: ModelInfo[] | null }>({ running: false, next: null })
 
   const filtered = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean)
@@ -35,6 +67,71 @@ export function ModelBrowser() {
       sort === 'price' ? priceOf(a) - priceOf(b) : sort === 'context' ? (b.capabilities.contextLength ?? 0) - (a.capabilities.contextLength ?? 0) : a.displayName.localeCompare(b.displayName)
     )
   }, [orCatalog, q, free, tools, vision, sort])
+
+  // Görünen satırların önbellekteki çevirileri (model çağrısı yapılmaz)
+  useEffect(() => {
+    if (!browserOpen || !turkish) return
+    const items = filtered
+      .slice(0, MAX_ROWS)
+      .filter((m) => m.description && !tr[m.id])
+      .map((m) => ({ id: m.id, text: m.description! }))
+    if (items.length === 0) return
+    const t = setTimeout(() => {
+      void call('catalog:translateDescriptions', { model: null, items })
+        .then((r) => setTr((p) => ({ ...p, ...r.translations })))
+        .catch(() => {})
+    }, 150)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [browserOpen, turkish, filtered])
+
+  // Tek seferde bir çeviri isteği; bekleyen en son istek sonra çalışır
+  const translate = async (batch: ModelInfo[]): Promise<void> => {
+    if (!trModel || batch.length === 0) return
+    if (queue.current.running) {
+      queue.current.next = batch
+      return
+    }
+    queue.current.running = true
+    setTrBusy(new Set(batch.map((m) => m.id)))
+    try {
+      const r = await call('catalog:translateDescriptions', { model: trModel, items: batch.map((m) => ({ id: m.id, text: m.description! })) })
+      setTr((p) => ({ ...p, ...r.translations }))
+      setTrError(r.error)
+    } catch (err) {
+      setTrError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setTrBusy(new Set())
+      queue.current.running = false
+      const next = queue.current.next
+      queue.current.next = null
+      if (next) void translate(next.filter((m) => !trRef.current[m.id]))
+    }
+  }
+  const trRef = useRef(tr)
+  trRef.current = tr
+
+  // Üzerine gelinen model (kısa bekleme sonrası) ve listede ardından gelen birkaç model birlikte çevrilir
+  useEffect(() => {
+    if (!hover || !turkish || !hover.description || tr[hover.id]) return
+    const t = setTimeout(() => {
+      const i = filtered.findIndex((m) => m.id === hover.id)
+      const after = filtered.slice(i + 1, i + 1 + 3 * TR_LOOKAHEAD).filter((m) => m.description && !trRef.current[m.id]).slice(0, TR_LOOKAHEAD)
+      void translate([hover, ...after])
+    }, 300)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hover, turkish])
+
+  const toggleTurkish = (): void => {
+    const v = !turkish
+    setTurkish(v)
+    try {
+      localStorage.setItem(TR_PREF_KEY, v ? '1' : '0')
+    } catch {
+      // tercih yalnızca bu oturumda kalır
+    }
+  }
 
   const chip = (active: boolean, onClick: () => void, children: React.ReactNode, testId?: string) => (
     <button
@@ -57,6 +154,7 @@ export function ModelBrowser() {
           {chip(free, () => setFree(!free), 'Ücretsiz', 'filter-free')}
           {chip(tools, () => setTools(!tools), <><Wrench className="size-3" /> Araç çağırma</>)}
           {chip(vision, () => setVision(!vision), <><Eye className="size-3" /> Görsel</>)}
+          {chip(turkish, toggleTurkish, <><Languages className="size-3" /> Türkçe açıklama</>, 'catalog-turkish')}
           <select
             value={sort}
             onChange={(e) => setSort(e.target.value as Sort)}
@@ -84,8 +182,9 @@ export function ModelBrowser() {
                 setBrowserOpen(false)
                 requestModel({ providerId: 'openrouter', modelId: m.id })
               }}
-              className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-hover"
-              title={m.description}
+              onMouseEnter={() => setHover(m)}
+              onFocus={() => setHover(m)}
+              className={cn('flex w-full items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-hover', hover?.id === m.id && 'bg-hover')}
             >
               <Cloud className="size-4 shrink-0 text-subtle" />
               <div className="min-w-0 flex-1">
@@ -104,8 +203,52 @@ export function ModelBrowser() {
             </button>
           ))}
         </div>
+        <ModelDescription
+          m={hover}
+          turkish={turkish}
+          text={hover ? tr[hover.id] : undefined}
+          busy={!!hover && trBusy.has(hover.id)}
+          noModel={!trModel}
+          error={trError}
+        />
       </div>
     </Dialog>
+  )
+}
+
+/** Katalog altındaki açıklama alanı: üzerine gelinen modelin açıklaması (Türkçe çeviri hazırsa Türkçe) */
+function ModelDescription({ m, turkish, text, busy, noModel, error }: { m: ModelInfo | null; turkish: boolean; text?: string; busy: boolean; noModel: boolean; error: string | null }) {
+  // Markdown bağlantıları [metin](adres) yalnızca metin olarak gösterilir
+  const plain = (s: string): string => s.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+  let body: ReactNode
+  let note: string | null = null
+  if (!m) body = <span className="text-subtle">Açıklamasını görmek için bir modelin üzerine gelin.</span>
+  else if (!m.description) body = <span className="text-subtle">Bu model için açıklama yok.</span>
+  else if (!turkish) body = plain(m.description)
+  else if (text) body = text
+  else {
+    body = <span className="text-muted">{plain(m.description)}</span>
+    note = noModel
+      ? 'Türkçe çeviri için Ollama (veya LM Studio) çalışıyor olmalı; şimdilik İngilizce gösteriliyor.'
+      : busy
+        ? 'Yerel modelle Türkçeye çevriliyor…'
+        : error
+          ? `Çevrilemedi: ${error}`
+          : null
+  }
+  return (
+    <div data-testid="catalog-description" className="h-[92px] shrink-0 overflow-y-auto border-t border-border bg-panel-2 px-5 py-2 text-[12px] leading-relaxed">
+      {m && <div className="mb-0.5 text-[12px] font-medium text-fg">{m.displayName}</div>}
+      {note && (
+        <div data-testid="catalog-description-note" className={cn('mb-0.5 text-[11px]', busy ? 'text-accent' : 'text-subtle')}>
+          {busy && <Loader2 className="mr-1 inline size-3 animate-spin" />}
+          {note}
+        </div>
+      )}
+      <div data-testid="catalog-description-text" className="text-fg/90">
+        {body}
+      </div>
+    </div>
   )
 }
 
