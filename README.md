@@ -110,7 +110,7 @@ Gerçek model doğrulama raporu: [CODEPARTNER_REAL_MODEL_VALIDATION.md](CODEPART
 | Yerel görsel üretimi: ComfyUI + Z-Image Turbo (Apache-2.0), uygulama içi doğrulamalı kurulum, ajan aracı `generate_image`, VRAM yetmezse yerel LLM'i boşaltma | ✅ (Aşama 10.2; gerçek GPU ile doğrulandı) |
 | Anlatımlı video: sahneler → yerel görsel + Türkçe ses + altyazı + kamera hareketi → MP4 (16:9/9:16/1:1), ajan aracı `create_video`, sahne düzenleyici | ✅ (Aşama 10.3; gerçek modeller ve FFmpeg ile doğrulandı) |
 | Türkçe ses (yerel TTS): EMA Lightning ve Ahenk Cep (duygu stilleri), sohbette "Sesli oku" ve otomatik okuma, ajan aracı `text_to_speech`, önizleme, uygulama içi kurulum | ✅ (Aşama 10.1; gerçek modellerle doğrulandı) |
-| Creative Studio ve yaratıcı yetenek kaydı (Aşama 10.8): keşif, bağımlılık/lisans/maliyet, sağlık kontrolü, mg-styles-15 ve Lemo-Opuscar ile koddan kare/MP4, Z-Image, kompozisyon analizi; yönlendirme (Manual/Intelligent/Free), kaynak kapısı, iptal | ✅ (gerçek kütüphanelerle kare/video/iptal; GPU yolu Unreal açıkken yazılım GL ile — ayrıntı raporda) |
+| Creative Studio ve yaratıcı yetenek kaydı (Aşama 10.8): keşif, bağımlılık/lisans/maliyet, sağlık kontrolü, mg-styles-15 ve Lemo-Opuscar ile koddan kare/MP4, Z-Image, kompozisyon analizi; yönlendirme (Manual/Intelligent/Free), kaynak kapısı, iptal | ✅ (gerçek: donanım GPU ile kare/video/iptal, Z-Image, gemma4:12b ile analiz ve uçtan uca tasarım — 11/11; ayrıntı raporda) |
 | Açık tema | ⬜ yalnızca koyu tema |
 
 ## Kabul testleri

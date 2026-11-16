@@ -56,12 +56,14 @@ export const creativeCatalog = defineTool({
       case 'route': {
         if (!a.task) throw new ToolError('route için task gerekli')
         const d = await reg.route(a.task, c.mode)
-        const help = d.chosen ? reg.inputHelp(d.chosen) : null
+        // Seçim varsa onun, yoksa (ör. Manual modda kullanıcı seçimi yok) uygun adayların girdi biçimi ve sayfa sözleşmesi
+        const ids = d.chosen ? [d.chosen] : d.candidates.filter((x) => x.eligible).map((x) => x.id).slice(0, 3)
+        const helps = ids.map((id) => [id, reg.inputHelp(id)] as const).filter((x): x is readonly [string, string] => !!x[1])
         return {
           output: [
             `${CREATIVE_TASK_LABEL[a.task]} → ${d.chosen ?? 'seçim yok'} (${d.note})`,
             ...d.candidates.map((x) => `- ${x.id}: ${x.eligible ? 'uygun' : 'uygun değil'}, puan ${x.score} — ${x.reasons.join('; ')}`),
-            help ? `\ncreative_run input biçimi (${d.chosen}):\n${help}` : ''
+            ...helps.map(([id, h]) => `\ncreative_run input biçimi (${id}):\n${h}`)
           ]
             .filter(Boolean)
             .join('\n')

@@ -6,7 +6,11 @@
 //        (Unreal/Blender açıkken). Verilmezse donanım GPU'su kullanılır.
 // C6: Gerçek oluşturma sırasında iptal: süreç ağacı sonlandırılır, hazırlık alanı silinir.
 // C7: Derin sağlık kontrolleri.
-// C8: Z-Image Turbo (ComfyUI, GPU) — yalnızca CP_LIVE_COMFY=1 ile; aksi halde NOT TESTED.
+// C4w: Donanım GPU yolu: Lemo oluşturucusunun kendi "WebGL yazılımda" uyarısı yakalanır (gerçek WebGL sayfasıyla).
+// C8: Z-Image Turbo (ComfyUI, GPU) creative_run yolundan — yalnızca CP_LIVE_COMFY=1 ile; aksi halde NOT TESTED.
+// C9: Gerçek vision modeli (gemma4:12b, Ollama, GPU) creative_run composition-analysis — yalnızca CP_LIVE_GPU=1.
+// C10: Gerçek modelle uçtan uca stilli tasarım (ajan sayfayı yazar + creative_run) — yalnızca CP_LIVE_GPU=1.
+// GPU testlerinden sonra Ollama modeli boşaltılır ve ComfyUI süreci kapatılır.
 // Sonuç: tests/live/last-creative.json, çıktılar tests/live/creative-out/
 import { describe, it, afterAll, beforeAll, expect } from 'vitest'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, copyFileSync } from 'node:fs'
@@ -17,6 +21,24 @@ import { lemoOpuscarAdapter, mgStylesAdapter } from '../../src/main/creative/ada
 import { discoveredCapabilities } from '../../src/main/creative/discovered'
 import { findFfmpeg } from '../../src/main/video/ffmpeg'
 import type { CreativeSettings } from '../../src/shared/creative-types'
+import { zImageAdapter, compositionAdapter } from '../../src/main/creative/adapters/local-media'
+import { setCreativeRegistry } from '../../src/main/creative/tools'
+import { ComfyService } from '../../src/main/image/comfy-service'
+import { readGpus } from '../../src/main/local-ai/gpu'
+import { openDatabase } from '../../src/main/persistence/db'
+import { createRepos } from '../../src/main/persistence/repositories'
+import { SettingsService } from '../../src/main/settings'
+import { SecretStore, type Cipher } from '../../src/main/security/secrets'
+import { ProviderRegistry } from '../../src/main/providers/registry'
+import { ModelCatalog } from '../../src/main/providers/catalog'
+import { AgentRuntime } from '../../src/main/agent/runtime'
+import { createDefaultRegistry } from '../../src/main/tools/registry'
+import { PermissionEngine } from '../../src/main/permissions/permission-engine'
+import { PtyManager } from '../../src/main/terminal/pty-manager'
+import { BackupStore } from '../../src/main/changes/revert'
+import { AttachmentStore } from '../../src/main/computer/attachments'
+import type { ChatStreamEvent } from '../../src/shared/types'
+import os from 'node:os'
 
 type Verdict = 'PASS' | 'FAIL' | 'NOT TESTED'
 const checks: Array<{ id: string; title: string; verdict: Verdict; detail: string }> = []
@@ -46,6 +68,12 @@ window.__ready=true;
 const LEMO_PAGE = MG_PAGE.replace("window.DEMO={width:1280,height:720,fps:12,duration:2};", 'window.DUR=2;')
   .replace('window.renderAt=async(t)=>{', 'window.render=(t)=>{')
   .replace('window.__ready=true;', 'document.fonts.ready.then(()=>{window.READY=true});')
+
+// Gerçek WebGL çizen Lemo sayfası: oluşturucu WebGL yazılıma düştüyse kendi "[note] WebGL runs on software rendering" uyarısını basar
+const LEMO_GL_PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}</style></head><body><canvas id="c" width="640" height="360"></canvas><script>
+const g=document.getElementById('c').getContext('webgl');window.DUR=1;
+window.render=(t)=>{g.clearColor(0.1,0.6+0.3*t,0.5,1);g.clear(g.COLOR_BUFFER_BIT)};window.READY=true;
+</script></body></html>`
 
 const LONG_PAGE = MG_PAGE.replace('duration:2', 'duration:40').replace('fps:12', 'fps:30')
 
@@ -130,6 +158,19 @@ describe('Yaratıcı yetenekler — gerçek kütüphaneler', () => {
     expect(ok).toBe(true)
   }, 180_000)
 
+  it('C4w WebGL oluşturma: donanım GPU mu yazılım mı (Lemo oluşturucusunun kendi denetimi)', async () => {
+    mkdirSync(path.join(PROJ, 'gl'), { recursive: true })
+    writeFileSync(path.join(PROJ, 'gl', 'index.html'), LEMO_GL_PAGE)
+    const lines: string[] = []
+    const r = await reg.execute('lemo-opuscar', { film: 'gl', mode: 'stills', times: [0.5], output: 'gl-kare', size: '640x360' }, { ...ctx(), progress: (l: string) => lines.push(l) }, { task: 'design_styling', sessionId: null })
+    const software = lines.some((l) => /software rendering/i.test(l))
+    const note = lines.find((l) => /software rendering/i.test(l)) ?? ''
+    const expectSoftware = process.env.CP_CREATIVE_SOFTWARE_GL === '1'
+    const ok = r.outputs.length === 1 && software === expectSoftware
+    add('C4w', 'WebGL yolu', ok ? 'PASS' : 'FAIL', `${software ? `yazılım GL (${note.slice(0, 120)})` : 'donanım GPU (oluşturucu yazılım uyarısı vermedi)'}; beklenen: ${expectSoftware ? 'yazılım' : 'donanım'}`)
+    expect(ok).toBe(true)
+  }, 180_000)
+
   it('C5 lemo-opuscar gerçek MP4 (sessiz) — video.mjs', async () => {
     const ff = await findFfmpeg()
     if (!ff) return add('C5', 'lemo-opuscar video', 'NOT TESTED', 'FFmpeg yok')
@@ -184,11 +225,117 @@ describe('Yaratıcı yetenekler — gerçek kütüphaneler', () => {
     expect(ok).toBe(true)
   }, 180_000)
 
-  it('C8 Z-Image Turbo (ComfyUI, GPU) — yalnızca CP_LIVE_COMFY=1', () => {
-    if (process.env.CP_LIVE_COMFY !== '1') {
-      add('C8', 'Z-Image üzerinden creative_run', 'NOT TESTED', 'GPU kullanır; CP_LIVE_COMFY=1 verilmedi (Unreal/Blender açıkken kullanıcı onayı gerekir). Aynı servis 10.2/10.7 gerçek testlerinde doğrulandı; adaptör yalnızca mevcut ImageContext\'i çağırır.')
-      return
+  it('C8 Z-Image Turbo creative_run yolundan (gerçek ComfyUI, GPU)', async () => {
+    if (process.env.CP_LIVE_COMFY !== '1') return add('C8', 'Z-Image üzerinden creative_run', 'NOT TESTED', 'GPU kullanır; CP_LIVE_COMFY=1 verilmedi')
+    const runtimeDir = process.env.CP_COMFY_RUNTIME ?? path.join(process.env.APPDATA ?? os.homedir(), 'CodePartner', 'runtimes', 'comfyui')
+    const svc = new ComfyService({ runtimeDir, idleMs: 60_000 })
+    if (!svc.installed()) return add('C8', 'Z-Image üzerinden creative_run', 'NOT TESTED', `ComfyUI kurulu değil (${runtimeDir})`)
+    try {
+      const zreg = new CreativeRegistry({ adapters: [zImageAdapter({ installed: () => svc.installed(), enabled: () => true, measuredMB: () => null })], settings })
+      const before = (await readGpus())[0]?.usedMB ?? null
+      const t0 = Date.now()
+      const image = { settings: { width: 1024, height: 1024, steps: 8 }, generate: (r: Parameters<ComfyService['generate']>[0], sig?: AbortSignal) => svc.generate(r, sig) }
+      const r = await zreg.execute('z-image', { prompt: 'Instagram post visual: a steaming cup of Turkish coffee on a teal ceramic plate, flat lay, soft morning light, minimal composition, negative space on the right for text', output: 'zimage/sosyal.png', width: 1024, height: 1024, seed: 2026 }, { ...ctx(), image }, { task: 'social_visual', sessionId: null })
+      const during = (await readGpus())[0]?.usedMB ?? null
+      const f = path.join(PROJ, r.outputs[0]!)
+      const sz = pngSize(f)
+      copyFileSync(f, path.join(OUT, 'zimage-sosyal.png'))
+      const ok = sz?.w === 1024 && sz?.h === 1024 && statSync(f).size > 100_000
+      add('C8', 'Z-Image üzerinden creative_run', ok ? 'PASS' : 'FAIL', `${sz?.w}×${sz?.h}, ${(statSync(f).size / 1024).toFixed(0)} KB, ${((Date.now() - t0) / 1000).toFixed(1)} sn (soğuk başlatma dahil); GPU belleği ${before} → ${during} MB; ${r.output}`)
+      expect(ok).toBe(true)
+    } finally {
+      svc.dispose()
     }
-    add('C8', 'Z-Image üzerinden creative_run', 'NOT TESTED', 'bu sürümde canlı ComfyUI yolu ayrıca bağlanmadı (tests/live/image.live.test.ts)')
+  }, 20 * 60_000)
+
+  describe.skipIf(process.env.CP_LIVE_GPU !== '1')('Gerçek model (gemma4:12b, Ollama)', () => {
+    const MODEL = 'gemma4:12b'
+    const cipher: Cipher = { isEncryptionAvailable: () => true, encryptString: (x) => Buffer.from(x), decryptString: (b) => b.toString() }
+    function agentEnv(name: string) {
+      const base = path.join(OUT, name)
+      mkdirSync(path.join(base, 'proj'), { recursive: true })
+      const root = path.join(base, 'proj')
+      const ptys = new PtyManager({ onData: () => {}, onExit: () => {} })
+      const db = openDatabase(':memory:').db
+      const repos = createRepos(db)
+      const st = new SettingsService(repos.kv)
+      st.update({ permissions: { defaultMode: 'auto' }, providers: { lmstudio: { enabled: false }, openrouter: { enabled: false } }, modes: { default: 'manual' } })
+      const providers = new ProviderRegistry(st, new SecretStore(db, cipher), repos.customProviders)
+      const cat = new ModelCatalog(st, providers, repos.customProviders, repos.kv)
+      const attachments = new AttachmentStore(path.join(base, 'attachments'))
+      const creative = new CreativeRegistry({ adapters: [mgStylesAdapter(), lemoOpuscarAdapter(), compositionAdapter()], settings: () => st.get().creative })
+      setCreativeRegistry(creative)
+      const events: ChatStreamEvent[] = []
+      const agent = new AgentRuntime({
+        repos,
+        settings: st,
+        catalog: cat,
+        registry: createDefaultRegistry(),
+        permissions: new PermissionEngine(),
+        ptys,
+        backups: new BackupStore(path.join(base, 'b')),
+        providers,
+        creative,
+        computer: { attachments, uia: undefined as never, browser: undefined as never, ownPids: () => new Set<number>() },
+        emit: (e) => events.push(e)
+      })
+      const p = repos.projects.upsert('p', root)
+      const sess = repos.sessions.create(p.id, 's', 'ollama', MODEL)
+      return { root, agent, repos, sessionId: sess.id, creative, ptys, events }
+    }
+    const answer = (e: ReturnType<typeof agentEnv>): string => [...e.repos.messages.list(e.sessionId)].reverse().find((m) => m.role === 'assistant' && m.content)?.content ?? ''
+    const tools = (e: ReturnType<typeof agentEnv>) => e.repos.toolCalls.listBySession(e.sessionId)
+
+    afterAll(async () => {
+      // GPU'yu temiz bırak: modeli boşalt
+      await fetch('http://127.0.0.1:11434/api/generate', { method: 'POST', body: JSON.stringify({ model: MODEL, keep_alive: 0 }) }).catch(() => null)
+    })
+
+    it('C9 gerçek vision modeliyle kompozisyon analizi (creative_run composition-analysis)', async () => {
+      const e = agentEnv('c9')
+      try {
+        const src = path.join(OUT, 'mg-t01.50.png')
+        copyFileSync(existsSync(src) ? src : path.join(PROJ, 'mg-kareler', 't01.50.png'), path.join(e.root, 'afis.png'))
+        const t0 = Date.now()
+        await e.agent.send(e.sessionId, 'Projedeki afis.png görselini incele: creative_run aracını capability "composition-analysis", task "composition_analysis", input {"image":"afis.png"} ile çağır. Sonra görselde gördüğün başlık metnini aynen yaz ve kompozisyonu 3 madde ile değerlendir.').done
+        const tc = tools(e).filter((t) => t.tool === 'creative_run')
+        const text = answer(e)
+        const sawText = /CodePartner|Stüdyo|Studyo/i.test(text)
+        const ok = tc.some((t) => t.status === 'done') && sawText
+        add('C9', 'Gerçek vision analizi (gemma4:12b)', ok ? 'PASS' : 'FAIL', `creative_run: ${tc.map((t) => t.status).join(', ') || 'çağrılmadı'}; görseldeki başlığı okudu: ${sawText}; ${((Date.now() - t0) / 1000).toFixed(0)} sn; yanıt: ${text.replace(/\s+/g, ' ').slice(0, 220)}`)
+        expect(ok).toBe(true)
+      } finally {
+        e.ptys.disposeAll()
+      }
+    }, 15 * 60_000)
+
+    it('C10 gerçek modelle uçtan uca stilli tasarım: ajan sayfayı yazar, creative_run ile kare üretir', async () => {
+      const e = agentEnv('c10')
+      try {
+        const t0 = Date.now()
+        await e.agent.send(
+          e.sessionId,
+          [
+            'mg-styles yeteneğiyle 1080x1080 bir sosyal medya görseli hazırla. Adımlar:',
+            '0) creative_catalog aracını action "route", task "social_visual" ile çağır ve mg-styles sayfa sözleşmesini oku.',
+            '1) create_file ile "post/index.html" dosyasını bu sözleşmeye UYARAK yaz (1080x1080, 2 sn). Dış dosya/yazı tipi kullanma, yalnızca satır içi CSS ve SVG/canvas.',
+            '2) Tasarım: koyu lacivert arka plan, flat vector tarzında geometrik şekiller, ortada büyük "Yaz İndirimi %30" başlığı ve altında "kukumav.net" yazısı.',
+            '3) creative_run aracını capability "mg-styles", task "social_visual", input {"film":"post","mode":"stills","times":[1.5],"output":"cikti","size":"1080x1080"} ile çağır.',
+            '4) Sonucu kısaca bildir.'
+          ].join('\n')
+        ).done
+        const tc = tools(e)
+        const run = tc.filter((t) => t.tool === 'creative_run')
+        const outDir = path.join(e.root, 'cikti')
+        const files = existsSync(outDir) ? readdirSync(outDir).filter((f) => f.endsWith('.png')) : []
+        const sz = files[0] ? pngSize(path.join(outDir, files[0])) : null
+        if (files[0]) copyFileSync(path.join(outDir, files[0]), path.join(OUT, 'c10-uctan-uca.png'))
+        const ok = run.some((t) => t.status === 'done') && sz?.w === 1080 && sz?.h === 1080
+        add('C10', 'Gerçek modelle uçtan uca stilli tasarım', ok ? 'PASS' : 'FAIL', `araçlar: ${tc.map((t) => `${t.tool}:${t.status}`).join(', ')}; kare: ${files.join(', ') || 'yok'} ${sz ? `${sz.w}×${sz.h}` : ''}; ${((Date.now() - t0) / 1000).toFixed(0)} sn; yanıt: ${answer(e).replace(/\s+/g, ' ').slice(0, 160)}`)
+        expect(ok).toBe(true)
+      } finally {
+        e.ptys.disposeAll()
+      }
+    }, 20 * 60_000)
   })
 })

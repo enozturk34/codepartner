@@ -3,11 +3,11 @@
 // olarak ÇALIŞIR (dosya yazar, hata verir, uzun sürer) ama gerçek tarayıcı/GPU kullanmaz. Gerçek kütüphanelerle
 // çalıştırma tests/live/creative.live.test.ts'tedir.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
-import { mgStylesAdapter, lemoOpuscarAdapter } from '../src/main/creative/adapters/code-film'
+import { mgStylesAdapter, lemoOpuscarAdapter, cleanStaleStaging, STALE_STAGING_MS } from '../src/main/creative/adapters/code-film'
 import { compositionAdapter, zImageAdapter } from '../src/main/creative/adapters/local-media'
 import { CreativeError, runProcess, type CreativeAdapter, type Discovery } from '../src/main/creative/adapter'
 import { CreativeRegistry } from '../src/main/creative/registry'
@@ -383,6 +383,24 @@ describe('3) Koddan film adaptörleri (sahte oluşturucu betikleriyle gerçek s�
     setTimeout(() => ac.abort(), 1500)
     await expect(p).rejects.toMatchObject({ code: 'cancelled' })
     expect(readdirSync(path.join(lib, 'films', '_codepartner'))).toEqual([])
+  })
+
+  it('uygulama oluşturma sırasında kapanırsa kalan eski hazırlık klasörü sonraki işte temizlenir; yeni ve yabancı klasörlere dokunulmaz', async () => {
+    const lib = fakeMg()
+    const area = path.join(lib, 'films', '_codepartner')
+    mkdirSync(path.join(area, 'cp-creative-mg-styles-eski'), { recursive: true })
+    mkdirSync(path.join(area, 'cp-creative-mg-styles-yeni'), { recursive: true })
+    mkdirSync(path.join(area, 'kullanicinin-klasoru'), { recursive: true })
+    const old = (Date.now() - STALE_STAGING_MS - 60_000) / 1000
+    utimesSync(path.join(area, 'cp-creative-mg-styles-eski'), old, old)
+    utimesSync(path.join(area, 'kullanicinin-klasoru'), old, old)
+    expect(cleanStaleStaging(area)).toEqual(['cp-creative-mg-styles-eski'])
+    utimesSync(path.join(area, 'cp-creative-mg-styles-yeni'), old, old)
+    const progress: string[] = []
+    const reg = new CreativeRegistry({ adapters: [mgStylesAdapter()], settings: settingsOf() })
+    await reg.execute('mg-styles', { film: 'film', mode: 'stills', times: [1], output: 'k' }, ctxOf(project(), undefined, progress), { task: null, sessionId: null })
+    expect(readdirSync(area)).toEqual(['kullanicinin-klasoru'])
+    expect(progress.some((l) => l.includes('eski hazırlık'))).toBe(true)
   })
 
   it('lemo-opuscar: film projede kalır (mutlak yol), kareler geçici klasörden projeye alınır', async () => {

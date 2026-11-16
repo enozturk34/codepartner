@@ -16,6 +16,35 @@ const SIZE = /^(\d{2,4})x(\d{2,4})$/
 /** CP_CREATIVE_SOFTWARE_GL=1: headless Chrome yazılım GL'si (SwiftShader) ile çalışır; GPU kullanılmaz (yavaş 3B) */
 const softwareGl = (): boolean => process.env.CP_CREATIVE_SOFTWARE_GL === '1'
 const MAX_FILM_BYTES = 300 * 1024 * 1024
+/** En uzun iş (video 30 dk) sınırının üstü: bundan eski hazırlık klasörü yarıda kalmış bir işe aittir */
+export const STALE_STAGING_MS = 45 * 60_000
+
+/**
+ * Uygulama bir oluşturma sürerken kapanırsa (finally çalışmaz) hazırlık klasörü kalır. Her yeni hazırlıktan önce
+ * yalnızca CodePartner'ın kendi önekiyle açtığı ve STALE_STAGING_MS'den eski klasörler silinir.
+ */
+export function cleanStaleStaging(area: string, now = Date.now()): string[] {
+  const removed: string[] = []
+  let names: string[] = []
+  try {
+    names = readdirSync(area)
+  } catch {
+    return removed
+  }
+  for (const n of names) {
+    if (!/^cp-creative-[\w-]+$/.test(n)) continue
+    const p = path.join(area, n)
+    try {
+      if (now - statSync(p).mtimeMs > STALE_STAGING_MS) {
+        rmSync(p, { recursive: true, force: true })
+        removed.push(n)
+      }
+    } catch {
+      /* başka süreç sildi */
+    }
+  }
+  return removed
+}
 
 export const filmInput = z
   .object({
@@ -145,6 +174,8 @@ class CodeFilmAdapter implements CreativeAdapter<typeof filmInput> {
         staged = path.join(area, path.basename(work))
         if (!isWithin(lib, staged)) throw new CreativeError('Hazırlık alanı kütüphane dışında', 'failed')
         mkdirSync(area, { recursive: true })
+        const stale = cleanStaleStaging(area)
+        if (stale.length) ctx.progress(`Yarıda kalmış ${stale.length} eski hazırlık klasörü temizlendi`)
         cpSync(filmAbs, staged, { recursive: true, filter: (src) => !/[\\/](node_modules|\.git|out)$/.test(src) })
         film = staged
       }
@@ -246,7 +277,7 @@ export function mgStylesAdapter(): CreativeAdapter {
       ]
     },
     contract:
-      'Sayfa sözleşmesi (mg-styles): index.html; window.DEMO = {width, height, fps, duration}; window.renderAt = async (t) => {…} (tüm hareket t\'nin saf fonksiyonu); hazır olunca window.__ready = true. ' +
+      'Sayfa sözleşmesi (mg-styles): index.html; window.DEMO = {width, height, fps, duration}; window.renderAt = async (t) => {…} (tüm hareket t\'nin saf fonksiyonu); hazır olunca window.__ready = true. Betik klasik <script>: üst düzeyde await KULLANMA (sayfa hatası olursa __ready hiç gelmez ve oluşturucu dakikalarca bekleyip başarısız olur). ' +
       'Kütüphane dosyalarına mutlak URL: /node_modules/…, /lib/…. Türkçe metin için Latin Extended içeren yazı tipini film klasörüne koy (assets/fonts/fonts.css kullanma: dosyaları yok). Stil kılavuzu: creative_catalog style.',
     command: ({ lib, film, still, times, w, h }) => {
       const rel = path.relative(lib, film).split(path.sep).join('/')
@@ -302,7 +333,7 @@ export function lemoOpuscarAdapter(): CreativeAdapter {
       ]
     },
     contract:
-      'Sayfa sözleşmesi (Lemo-Opuscar): index.html; window.DUR = saniye; window.render = (t) => {…} (deterministik); yazı tipleri/görseller yüklenince window.READY = true. ' +
+      'Sayfa sözleşmesi (Lemo-Opuscar): index.html; window.DUR = saniye; window.render = (t) => {…} (deterministik); yazı tipleri/görseller yüklenince window.READY = true. Klasik <script> içinde üst düzeyde await KULLANMA (sayfa hatası işi durdurur). ' +
       'Kütüphane dosyalarına mutlak URL: /core/lib.js, /node_modules/three/…. Film klasörü projede kalır (/@film/ altında sunulur). Ses karışımı bu entegrasyonda yok: video sessizdir. Stil kılavuzu: creative_catalog style.',
     command: ({ lib, film, still, times, outDir, outMp4, w, h }) => {
       const size = w && h ? ['--size', `${w}x${h}`] : []

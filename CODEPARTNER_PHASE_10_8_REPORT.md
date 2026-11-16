@@ -2,9 +2,9 @@
 
 Tarih: 2026-11-16 · Dal: `main` · Sürüm: 0.5.0 (sürüm numarası değişmedi)
 
-İşaretler: **PASS (gerçek)** bu bilgisayardaki gerçek kütüphane/servisle · **PASS (mock)** sahte dosya sistemi, sahte oluşturucu betiği ya da betiklenmiş modelle · **NOT TESTED** · **BLOCKED** (onay/kaynak bekliyor) · **FAIL**.
+İşaretler: **PASS (gerçek)** bu bilgisayardaki gerçek kütüphane/servisle · **PASS (mock)** sahte dosya sistemi, sahte oluşturucu betiği ya da betiklenmiş modelle · **NOT TESTED** · **FAIL**.
 
-**Önemli ortam notu:** Test sırasında **Unreal Editor ve Blender açıktı** (GPU'da ≈5.6 GB kullanımda). Kural gereği GPU kullanan gerçek testler kullanıcıya sorulmadan çalıştırılmadı. Koddan film oluşturucuları (headless Chrome) bu yüzden **yazılım GL'si (SwiftShader, `CP_CREATIVE_SOFTWARE_GL=1`)** ile gerçek olarak çalıştırıldı: GPU belleğine dokunmaz, 2B sayfalarda çıktı aynıdır. Donanım GPU yolu ve Z-Image/vision ile gerçek yaratıcı çalıştırma **BLOCKED** (onay bekliyor, §7).
+**Ortam notu:** İlk test turunda Unreal Editor ve Blender açıktı (GPU'da ≈5.6 GB); GPU kullanan testler onay beklendi ve oluşturucular yazılım GL'si (SwiftShader, `CP_CREATIVE_SOFTWARE_GL=1`) ile çalıştırıldı. Kullanıcı uygulamaları kapatıp onay verdikten sonra (Unreal/Blender süreçleri yok, VRAM 2.3 GB) **tüm gerçek testler donanım GPU'suyla, Z-Image (ComfyUI) ve gemma4:12b (Ollama) dahil** çalıştırıldı: son tur **11/11 PASS** (§4.2). Test sonrası GPU temiz: Ollama'da yüklü model yok, ComfyUI ve headless Chrome süreci yok, VRAM 1.8 GB.
 
 ## 1. İncelenen skill'ler ve envanter
 
@@ -80,7 +80,7 @@ Lemo-Opuscar'ın ses/müzik/miks katmanı (Kokoro TTS, edge-tts, sampler) entegr
 
 ## 4. Test sonuçları
 
-### 4.1 Birim / entegrasyon (mock) — `tests/creative.test.ts`, 30 test
+### 4.1 Birim / entegrasyon (mock) — `tests/creative.test.ts`, 31 test
 | # | Senaryo (şartname §9) | Sonuç |
 |---|---|---|
 | 1 | Skill keşfi: kütüphane, oluşturucu, bağımlılıklar, stiller, lisans (MIT/Apache/tanınmayan/yok); kütüphane yoksa "bağımlılık eksik" + neden; entegre olmayanlar nedenleriyle (ücretli TTS, dış `.env`) | PASS (mock) |
@@ -88,7 +88,7 @@ Lemo-Opuscar'ın ses/müzik/miks katmanı (Kokoro TTS, edge-tts, sampler) entegr
 | 3 | Hata yalıtımı: biri çökünce diğeri çalışır; istatistik/son hata kalıcı; geçersiz girdi hata sayılmaz | PASS (mock) |
 | 4 | Bağımlılık: video için FFmpeg zorunlu; Kokoro isteğe bağlı | PASS (mock) |
 | 5 | Gerçek skill çalıştırma (sahte oluşturucu betiği, gerçek süreç): mg hazırlık alanı + temizlik, lemo mutlak yol, üzerine yazmama, `index.html` yok, oluşturucu hatası (çıkış kodu + mesaj) | PASS (mock) |
-| 6 | İptal: gerçek alt süreç ağacı sonlandırılır, "iptal" kaydı, hata sayılmaz; kayıttan `cancel(runId)`; mg iptalinde hazırlık alanı silinir | PASS (mock) |
+| 6 | İptal: gerçek alt süreç ağacı sonlandırılır, "iptal" kaydı, hata sayılmaz; kayıttan `cancel(runId)`; mg iptalinde hazırlık alanı silinir; uygulama oluşturma sırasında kapanırsa kalan eski hazırlık klasörü sonraki işte temizlenir (yeni ve yabancı klasörlere dokunulmaz) | PASS (mock) |
 | 7 | GPU kaynak yönetimi: GPU adaptörü `gate` ile (ihtiyaç MB) geçer, sonuçla serbest bırakılır; Z-Image kendi ComfyUI kapısını kullanır (çift kapı yok), ölçülen VRAM kayda yansır | PASS (mock) |
 | 8 | İzin motoru: `exec` — Onay iste → onay, Otomatik → izin, ret kuralı → ret; proje dışı yol ve yanlış uzantı reddedilir; analiz = proje içi okuma | PASS (mock) |
 | 9 | Kompozisyon analizi: vision yoksa çalışmaz; varsa görsel ek + ölçütler | PASS (mock) |
@@ -97,26 +97,30 @@ Lemo-Opuscar'ın ses/müzik/miks katmanı (Kokoro TTS, edge-tts, sampler) entegr
 | 12 | Orchestrator: yaratıcı görevler doğru kategoriye; yetenek durumu kayıttan; "arka planı kaldır" → `image_editing` unsupported; Instagram görseli → `creative_*` araçları | PASS (mock) |
 | 13 | Gerçek AgentRuntime (betikli model): **Free**'de ücretli yetenek backend'de engellenir (adaptör çağrılmaz, ihlal kaydı), ücretsiz yerel çalışır; **Manual**'de seçilen dışındaki reddedilir; **Intelligent**'ta `route`; araçlar yalnızca ana ajan ve yaratıcı rolde | PASS (mock) |
 
-### 4.2 Gerçek kütüphaneler — `tests/live/creative.live.test.ts` (`CP_CREATIVE_SOFTWARE_GL=1`)
+### 4.2 Gerçek testler — `tests/live/creative.live.test.ts` (donanım GPU, `CP_LIVE_COMFY=1 CP_LIVE_GPU=1`)
+Son tur: **11/11 PASS** (`tests/live/last-creative.json`, çıktılar `tests/live/creative-out/`).
+
 | # | Kontrol | Sonuç | Ayrıntı |
 |---|---|---|---|
 | C1 | Gerçek keşif | **PASS (gerçek)** | mg-styles: available, MIT, 15 stil · lemo-opuscar: available, MIT, 66 stil, eksik yalnızca isteğe bağlı Kokoro · entegre olmayan: kukumavnet-video (paid/hybrid), apple-design, li-carousel |
-| C2 | mg-styles kareler | **PASS (gerçek)** | 2 PNG 1280×720, kareler farklı (hareket), 0.9 sn; hazırlık alanı boş; Türkçe karakterler doğru çizildi (görsel incelendi) |
-| C3 | mg-styles MP4 | **PASS (gerçek)** | 640×360, 2.00 sn (ffprobe), 84 KB, 1.5 sn üretim |
-| C4 | Lemo-Opuscar kareler | **PASS (gerçek)** | 2 JPG (geçerli JPEG), 0.6 sn |
-| C5 | Lemo-Opuscar MP4 (sessiz) | **PASS (gerçek)** | 640×360, 2.00 sn, 1.3 sn üretim |
-| C6 | Gerçek iptal (40 sn'lik video, 6. sn'de) | **PASS (gerçek)** | `cancelled`, 6.5 sn'de durdu; hazırlık alanı boş; çıktı yok; artık oluşturucu süreci 0 |
-| C7 | Derin sağlık kontrolü | **PASS (gerçek)** | mg-styles 1 kare 860 ms; lemo-opuscar 1 kare 539 ms |
-| C8 | Z-Image üzerinden `creative_run` | **BLOCKED** | GPU kullanır; Unreal/Blender açık — onay bekleniyor. Servisin kendisi 10.2/10.7'de gerçek GPU ile doğrulandı |
-| — | Donanım GPU yolu (headless Chrome WebGL) | **BLOCKED** | Aynı nedenle; yalnızca yazılım GL ile çalıştırıldı |
-| — | Kompozisyon analizi gerçek vision modeliyle (gemma4:12b) | **BLOCKED** | Ollama modeli GPU'ya yükler; onay bekleniyor |
-| — | Ajanın uçtan uca gerçek modelle stilli tasarım üretmesi | **NOT TESTED** | Gerçek LLM + GPU gerektirir |
+| C2 | mg-styles kareler | **PASS (gerçek)** | 2 PNG 1280×720, kareler farklı (hareket), 0.8 sn; hazırlık alanı boş; Türkçe karakterler doğru (görsel incelendi) |
+| C3 | mg-styles MP4 | **PASS (gerçek)** | 640×360, 2.00 sn (ffprobe), 80 KB, 1.0 sn üretim |
+| C4 | Lemo-Opuscar kareler | **PASS (gerçek)** | 2 geçerli JPEG, 0.7 sn |
+| C4w | WebGL donanım yolu | **PASS (gerçek)** | Gerçek WebGL çizen sayfada Lemo oluşturucusunun kendi "WebGL yazılımda" denetimi uyarı vermedi → donanım GPU. (Yazılım GL turunda aynı denetim beklendiği gibi yazılımı gösterdi.) |
+| C5 | Lemo-Opuscar MP4 (sessiz) | **PASS (gerçek)** | 640×360, 2.00 sn, 1.4 sn üretim |
+| C6 | Gerçek iptal (40 sn'lik video, 6. sn'de) | **PASS (gerçek)** | `cancelled`, 6.4 sn'de durdu; hazırlık alanı boş; çıktı yok; artık oluşturucu süreci 0 |
+| C7 | Derin sağlık kontrolü | **PASS (gerçek)** | mg-styles 1 kare 837 ms; lemo-opuscar 1 kare 642 ms |
+| C8 | Z-Image Turbo `creative_run` yolundan (sosyal medya görseli) | **PASS (gerçek)** | 1024×1024, 993 KB, soğuk başlatma dahil 33.4 sn; GPU belleği 2092 → 8551 MB; ComfyUI test sonunda kapatıldı. Not: model istemdeki "metin için boş alan"a kendiliğinden İngilizce "morning" yazısı ekledi (görsel incelendi) |
+| C9 | Gerçek vision modeliyle kompozisyon analizi (gemma4:12b, Manual mod, gerçek AgentRuntime) | **PASS (gerçek)** | Model `creative_run composition-analysis`'i çağırdı, görseldeki "CodePartner Stüdyo" başlığını doğru okudu ve ölçütlerle değerlendirdi; 14 sn |
+| C10 | Gerçek modelle uçtan uca stilli tasarım (gemma4:12b: `creative_catalog route` → `create_file post/index.html` → `creative_run mg-styles`) | **PASS (gerçek)** | 1080×1080 "Yaz İndirimi %30 / kukumav.net" karesi, 15 sn (görsel incelendi) |
+
+**C10 kararlılığı (dürüst kayıt):** Aynı test üç turda çalıştı. 1. tur PASS (22 sn). 2. tur **FAIL**: gemma4:12b sayfayı klasik `<script>` içinde üst düzey `await` ile yazdı → sayfa hatası, `__ready` hiç gelmedi, mg-styles oluşturucusu 300 sn bekleyip düştü; ajan yanıtında yalnızca dosyanın yazıldığını söyledi. Ayrıca bu turda prompt sözleşmeyi doğrudan veriyordu, ajan `route` çağırmadı. Düzeltmeler: (1) her iki kütüphanenin sayfa sözleşmesine "üst düzeyde await kullanma" uyarısı; (2) **Manual modda seçim yokken `creative_catalog route` girdi biçimini/sözleşmeyi hiç göstermiyordu** → artık uygun adayların sözleşmesini gösterir; (3) test, ürünün gerçek akışını (önce `route`) kullanacak şekilde değiştirildi. 3. tur PASS. Model çıktısı deterministik değildir; 12B yerel modelle uçtan uca başarı oranı 3 turda 2/3'tür.
 
 ### 4.3 Regresyon
 | Kontrol | Sonuç |
 |---|---|
 | `npm run typecheck` (node + web + e2e) | PASS |
-| Birim/entegrasyon (`npm run isolated -- npx vitest run`) | PASS: 37 dosya, **476/476** (önceki 446 + 30 yeni) |
+| Birim/entegrasyon (`npm run isolated -- npx vitest run`) | PASS: 37 dosya, **477/477** (önceki 446 + 31 yeni) |
 | E2E (`npm run isolated -- npm run test:e2e`, `CP_E2E_COMFY_RUNTIME=C:/yok/comfy`, `CP_CREATIVE_SOFTWARE_GL=1`) | PASS: **53/53** (önceki 52 + 1 yeni). Yeni adım gerçek ev dizinindeki skill'leri keşfeder: mg-styles ve lemo-opuscar **Aktif**, z-image **Bağımlılık eksik** (ComfyUI test için kapatıldı), 3 entegre olmayan; arayüzdeki her kartın durumu kayıtla aynı; mg-styles **gerçek deneme** (kütüphanenin oluşturucusu, 1 kare, 949 ms); kapat/aç; yönlendirme önizlemesi (görsel düzenleme → seçim yok; Free → yalnızca ücretsiz+yerel); Manual seçim kaydı/kaldırma; IPC retleri; Ajan Merkezi sekmesi. Gerçek ComfyUI görsel/video adımları GPU nedeniyle kapalı → NOT TESTED. Ekran görüntüleri `62-creative-studio.png`, `63-agents-creative.png` |
 
 Bulunan ve düzeltilen hatalar:
@@ -127,42 +131,51 @@ Bulunan ve düzeltilen hatalar:
 | Lemo-Opuscar açıklaması "68 stil" diyordu; kayıt `STYLE.md` içeren 66 stil buluyor | Açıklamalardan sabit sayı kaldırıldı; gerçek sayı rozet olarak gösterilir |
 | Geçersiz girdi (ör. çıktı zaten var) yetenek hatası sayılıyor ve yönlendirmede puan düşürüyordu | `invalid_input` hata sayılmaz |
 | Canlı iptal testinde artık süreç sayacı PowerShell sorgusunun kendisini sayıyordu | Sorgu kendi sürecini ve chrome/node dışını hariç tutar |
+| Donanım GPU turunda mg-styles hazırlık alanında 1 kalıntı bulundu: E2E sırasında uygulama, derin kontrol oluşturması sürerken kapanmıştı ve `finally` çalışmamıştı | Her hazırlıktan önce yalnızca CodePartner önekli ve 45 dk'dan (en uzun iş sınırı 30 dk) eski klasörler silinir; birim testi eklendi; sonraki gerçek turda temizlendi |
+| Manual modda görev için seçim yokken `creative_catalog route` girdi biçimini/sayfa sözleşmesini göstermiyordu | Uygun adayların (en fazla 3) girdi biçimi gösterilir |
+| Yerel model sayfayı üst düzey `await` ile yazınca oluşturucu 300 sn bekleyip düşüyordu | Sayfa sözleşmesine açık uyarı eklendi (C10) |
 
 Değişen mevcut testler (beklenti gevşetilmedi):
 - **E2E 10.4 adımı** "motion design kullanılamaz" varsayıyordu; o zaman kurulu araç yoktu. Artık motion design gerçek kütüphanelere bağlı olduğu için adım, arayüzdeki durumun **kayıttaki gerçek durumla aynı** olduğunu denetliyor (daha sıkı) ve "görsel düzenleme kullanılamaz" denetimi eklendi. Müzik/ses üretimi/video modeli için "kullanılamaz" denetimi aynen duruyor.
 - `tests/orchestrator.test.ts` değişmedi; kayıt olmayan kurulumda motion design gerekçesi "motion design için entegre araç yok" olarak kalır.
 
 ## 5. Maliyet ve kaynak kullanımı
-- Entegre yeteneklerin hepsi **yerel ve ücretsiz** ($0); kayıtlarda `costUsd: 0`. Ücretli tek skill (kukumavnet-video) entegre edilmedi.
-- Headless Chrome oluşturucusu için VRAM **tahmini** 600 MB (ölçülmedi; kayıtta "tahmin" olarak yazılı). Z-Image için kaynak yöneticisinin ölçtüğü değer kullanılır (10.7'de 8106 MB).
+- Entegre yeteneklerin hepsi **yerel ve ücretsiz** ($0); tüm gerçek testlerde maliyet $0, bulut çağrısı yok. Ücretli tek skill (kukumavnet-video) entegre edilmedi.
+- Headless Chrome oluşturucusu için VRAM kayıtta **tahmini** 600 MB (süreç başına VRAM WDDM'de okunamadığı için ölçülmedi).
+- Z-Image: GPU belleği 2092 → 8551 MB (≈6.5 GB artış, ComfyUI süreç payı dahil); soğuk başlatma + 1024² üretim 33–48 sn.
+- gemma4:12b (Ollama) analiz 13–20 sn, uçtan uca tasarım 15–22 sn (model yükleme dahil); test sonunda `keep_alive: 0` ile boşaltıldı.
 - Oluşturma işleri zamanlayıcıda `creative` türünde ve **eşzamanlı medya sınırına** tabi; Kaynaklar panelinde "Yaratıcı" olarak görünür.
-- Ölçülen süreler (yazılım GL, 2B sayfa): 2 kare 1280×720 ≈0.6–0.9 sn; 2 sn'lik 640×360 MP4 ≈1.3–1.5 sn.
+- Ölçülen süreler (donanım GPU, 2B sayfa): 2 kare 1280×720 ≈0.7–0.8 sn; 2 sn'lik 640×360 MP4 ≈1.0–1.4 sn. Yazılım GL ile değerler benzer (2B sayfalar).
 
 ## 6. Bilinen sorunlar ve sınırlamalar
-1. **Donanım GPU ile oluşturma doğrulanmadı** (Unreal/Blender açıktı). Yazılım GL 3B/shader ağırlıklı stillerde (ör. 3D render, HUD) çok yavaş olabilir; bu stiller için GPU yolu gerekir.
+1. **Yerel modelin sayfa kalitesi değişken:** gemma4:12b ile uçtan uca tasarım 3 turda 2/3 başarılı (§4.2). Sayfa hatasında mg-styles oluşturucusu `__ready` için 300 sn bekler; hata hızlı yakalanmıyor (kütüphane koduna dokunulmadı). 3B/shader ağırlıklı stiller (3D render, HUD) gerçek modelle denenmedi.
 2. **Lemo-Opuscar sesi yok:** video sessiz; kütüphanenin ses/müzik/miks katmanı (Kokoro, edge-tts, sampler) entegre edilmedi.
 3. **mg-styles yazı tipleri:** kütüphanenin `assets/fonts/fonts.css` dosyasındaki yazı tipleri diskte yok (SKILL.md de belirtiyor); sözleşme metni ajana film klasörüne kendi OFL yazı tipini koymasını söyler.
 4. **Chrome GPU VRAM'i tahmin:** süreç başına VRAM WDDM'de okunamadığı için ölçülmedi.
 5. **Kompozisyon analizi** oturum modeline bağlı: vision yoksa kullanılamaz; bulut modelde görsel buluta gider (izin motorunun `cloudData` onayı bu araçta henüz istenmiyor — proje görseli, ekran görüntüsü değil). İyileştirme önerisi §8.
+8. **Z-Image istem dışı metin ekleyebiliyor** (C8'de "morning"); görsel içi metin gerekiyorsa kod tabanlı stiller (mg-styles/Lemo) daha güvenilir.
 6. **Görev başına kalite puanları** adaptör tanımında sabit (ölçülmüş değil); Model Performansı gibi gerçek çalıştırmalardan öğrenme yok.
 7. **Görsel düzenleme / stil dönüştürme** desteklenmiyor (iş akışı/model yok).
 
-## 7. Onay bekleyen gerçek testler (BLOCKED)
-GPU'yu kullanan uygulamalar kapalıyken (ya da kullanıcı onayıyla):
+## 7. Gerçek testleri yeniden çalıştırmak
+GPU'yu kullanan uygulamalar (Unreal, Blender, oyunlar) kapalıyken:
 ```
 set CP_LIVE_COMFY=1
+set CP_LIVE_GPU=1
 npx vitest run -c vitest.live.config.mts tests/live/creative.live.test.ts
 ```
-`CP_CREATIVE_SOFTWARE_GL` verilmezse oluşturucular donanım GPU'sunu kullanır. Z-Image ve vision analizinin `creative_run` üzerinden gerçek çalıştırılması da bu adımda yapılmalı.
+GPU meşgulken yalnızca oluşturucu testleri için `set CP_CREATIVE_SOFTWARE_GL=1` (GPU'ya dokunmaz; C8–C10 bayraklar olmadan NOT TESTED olur). Test sonunda Ollama modeli boşaltılır ve ComfyUI süreci kapatılır.
 
 ## 8. Sonraki aşama önerileri
-1. ComfyUI img2img / inpaint iş akışı (kullanıcı onayıyla model indirme) → Image Editing ve Style Transfer kategorileri.
-2. Lemo-Opuscar ses katmanı yerine CodePartner Türkçe TTS + FFmpeg miks: koddan filmlere anlatım.
-3. Kompozisyon analizinde bulut model için `cloudData` onayı.
-4. Gerçek çalıştırmalardan kalite/süre öğrenimi (Model Performansı ile birleşik).
-5. kukumavnet-video için: anahtarın CodePartner şifreli deposundan verilmesi ve yerel TTS seçeneği eklenirse yeniden değerlendirme.
+1. Sayfa hatasını hızlı yakalama (oluşturucu `[page error]` verince beklemeden durdurma) ve ajana hatayı geri bildirip düzeltme döngüsü.
+2. ComfyUI img2img / inpaint iş akışı (kullanıcı onayıyla model indirme) → Image Editing ve Style Transfer kategorileri.
+3. Lemo-Opuscar ses katmanı yerine CodePartner Türkçe TTS + FFmpeg miks: koddan filmlere anlatım.
+4. Kompozisyon analizinde bulut model için `cloudData` onayı.
+5. Gerçek çalıştırmalardan kalite/süre öğrenimi (Model Performansı ile birleşik).
+6. kukumavnet-video için: anahtarın CodePartner şifreli deposundan verilmesi ve yerel TTS seçeneği eklenirse yeniden değerlendirme.
 
 ## 9. Commit'ler
 - `Aşama 10.8a` — kayıt, adaptörler, yönlendirici, araçlar, orchestrator/Free Mode/kaynak entegrasyonu, IPC, 30 birim/entegrasyon testi
 - `Aşama 10.8b` — Creative Studio görünümü, Ajan Merkezi sekmesi, E2E adımı, yazılım GL bayrağı, gerçek kütüphane testleri
 - `Aşama 10.8 raporu` — bu rapor, README ve yol haritası
+- `Aşama 10.8c` — onay sonrası donanım GPU / Z-Image / gemma4:12b gerçek testleri (C4w, C8–C10), kalıntı hazırlık klasörü temizliği, Manual modda route sözleşmesi, sayfa sözleşmesi uyarısı
