@@ -410,6 +410,29 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     expect(JSON.parse(claudeStdinMessage({ prompt: long })).message.content[0].text.length).toBe(40_000)
   }, 30_000)
 
+  it("1.0.5: Intelligent + Orchestrator, Claude Opus seçili, basit iş → CLI'a Haiku verilir (gerekçe olay olarak); Manual'da Opus kalır", async () => {
+    const e = setup({ mode: 'auto' })
+    const settings = (e.agent as unknown as { d: { settings: SettingsService } }).d.settings
+    settings.update({ modes: { default: 'intelligent' }, orchestrator: { enabled: true, planApproval: 'auto' } })
+    const pid = e.repos.sessions.get(e.sessionId).projectId!
+    const s = e.repos.sessions.create(pid, 'claude-intelligent', 'claude-agent', 'opus')
+    await e.agent.send(s.id, 'README dosyasını oku').done
+    const log = e.readLog()
+    expect(log.args[log.args.indexOf('--model') + 1]).toBe('haiku')
+    const main = e.repos.agents.list({ rootSessionId: s.id }).find((a) => a.role === 'main')!
+    // Ajan kaydı CLI'ın init olayında bildirdiği gerçek modeli gösterir (sahte CLI sabit ad bildirir)
+    expect(main.modelId).toBe('claude-sonnet-x')
+    const notes = e.repos.agentEvents.list(main.id).filter((x) => x.type === 'PlanNote').map((x) => JSON.stringify(x.data))
+    expect(notes.some((n) => /basit olduğu için Claude Haiku/.test(n))).toBe(true)
+    // Manual: kademe değişmez, seçilen Opus kullanılır
+    settings.update({ modes: { default: 'manual' } })
+    rmSync(e.log, { force: true })
+    const s2 = e.repos.sessions.create(pid, 'claude-manual', 'claude-agent', 'opus')
+    await e.agent.send(s2.id, 'README dosyasını oku').done
+    const log2 = e.readLog()
+    expect(log2.args[log2.args.indexOf('--model') + 1]).toBe('opus')
+  }, 30_000)
+
   it('bulut veri paylaşımı onayı yoksa çalıştırılmaz', async () => {
     const e = setup({ ack: false })
     await e.agent.send(e.sessionId, 'onaysız deneme').done

@@ -49,6 +49,7 @@ import { estimateCost } from '../providers/openrouter'
 import type { ProviderRegistry, ResolvedProvider } from '../providers/registry'
 import type { ChatMessageIn, ProviderChatEvent } from '../providers/openai-compatible'
 import { buildHistory, compactionCandidates, IMAGE_DESCRIBE_PROMPT, imageDescriptionsBlock } from './history'
+import { claudePlannerModel, claudeTierFor } from './routing/claude-tier'
 import { findRelevantFiles } from './retrieval'
 import { FileLockManager, type LockOwner } from './locks'
 import { NESTING_ROLES, PARALLEL_SAFE, ROLE_LABEL, ROLE_TOOLS, subagentPrompt } from './subagents'
@@ -2378,7 +2379,7 @@ export class AgentRuntime {
     if ((await this.checkBudget(run, h, central.locality, 'model_call')) === 'stop') {
       throw new AgentError('Bütçe sınırı aşıldığı için merkezi model çağrısı yapılmadı.', 'BUDGET_EXCEEDED')
     }
-    if (central.kind === 'claude') return this.claudeComplete(run, h, system, user)
+    if (central.kind === 'claude') return this.claudeComplete(run, h, system, user, run.mode === 'intelligent' ? claudePlannerModel(central.ref.modelId) : central.ref.modelId)
     const { repos, settings } = this.d
     const provider = this.d.providers.resolve(central.ref.providerId)
     const session = repos.sessions.get(run.sessionId)
@@ -2431,7 +2432,7 @@ export class AgentRuntime {
    * Claude Code CLI ile araçsız tek çağrı (9.7 sınırları korunur): yerleşik araçlar kapalı (`--tools ""`), MCP yapılandırması
    * BOŞ ve katı (`--strict-mcp-config`), proje ayarları okunmaz (`--setting-sources user`), kancalar kapalı, tek tur.
    */
-  private async claudeComplete(run: Run, h: AgentHandle, system: string, user: string): Promise<string> {
+  private async claudeComplete(run: Run, h: AgentHandle, system: string, user: string, modelOverride?: string): Promise<string> {
     const { repos, settings } = this.d
     const cfg = settings.get().claudeAgent
     if (run.mode === 'free') this.guard.assertClaude(this.guardCtx(run, h, null))
@@ -2442,7 +2443,8 @@ export class AgentRuntime {
     const cfgDir = mkdtempSync(path.join(os.tmpdir(), 'cp-claude-'))
     const mcpConfigPath = path.join(cfgDir, 'mcp.json')
     writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: {} }), { encoding: 'utf8', mode: 0o600 })
-    const args = buildClaudeArgs({ prompt: user, mcpConfigPath, auth, model: cfg.model || null, maxTurns: 1, appendSystemPrompt: system, maxBudgetUsd: null, version: st.version })
+    const cliModel = modelOverride && modelOverride !== 'default' ? modelOverride : cfg.model || null
+    const args = buildClaudeArgs({ prompt: user, mcpConfigPath, auth, model: cliModel, maxTurns: 1, appendSystemPrompt: system, maxBudgetUsd: null, version: st.version })
     const env = buildClaudeEnv(process.env, auth === 'api_key' ? key : null, claude.env?.() ?? {})
     const requestedAt = Date.now()
     const stdin = claudeUsesStdin({ prompt: user }) ? claudeStdinMessage({ prompt: user }) : undefined
@@ -2450,7 +2452,7 @@ export class AgentRuntime {
     let text = ''
     let sawPartial = false
     let result: Extract<ClaudeEvent, { type: 'result' }> | null = null
-    let model: string | null = cfg.model || null
+    let model: string | null = cliModel
     try {
       for await (const ev of proc.events) {
         if (ev.type === 'init') model = ev.model ?? model
@@ -2523,7 +2525,7 @@ export class AgentRuntime {
     const central = await this.resolveCentral(run.sessionId, run)
     if (central.kind === 'native') run.model = central.ref
     run.cloud = central.locality === 'cloud'
-    this.tracker.update(h.id, central.kind === 'claude' ? { providerId: 'anthropic', modelId: settings.get().claudeAgent.model || null, backend: 'claude-agent' } : { providerId: central.ref.providerId, modelId: central.ref.modelId })
+    this.tracker.update(h.id, central.kind === 'claude' ? { providerId: 'anthropic', modelId: central.ref.modelId !== 'default' ? central.ref.modelId : settings.get().claudeAgent.model || null, backend: 'claude-agent' } : { providerId: central.ref.providerId, modelId: central.ref.modelId })
     if (cfg.taskBudgetUsd !== null) {
       const limit = cfg.taskBudgetUsd
       run.hardLimit = {
@@ -2551,6 +2553,7 @@ export class AgentRuntime {
         emit: (type, data) => this.tracker.event(h.id, type as AgentEventType, data),
         // Aşama 10.6: Manual → görev başına yönlendirme yok (tüm görevler seçili modelle); Free → yalnızca doğrulanmış $0 adaylar
         routingOff: run.mode === 'manual',
+        intelligent: run.mode === 'intelligent',
         decide: run.mode === 'free' ? (i) => this.freeDecide(i, h.signal) : undefined,
         backendFor: (role) => this.backendFor(run, role),
         fallbackAllowed: run.mode === 'free' ? (ref) => this.guard.precheck(ref, undefined).ok || ref.providerId === 'openrouter' : undefined
@@ -2605,13 +2608,23 @@ export class AgentRuntime {
       toolEnabled: (t) => this.toolEnabled(t),
       candidates: () => this.modelCandidates(),
       complete: (system, user) => this.centralComplete(run, h, central, system, user),
-      runDirect: async () => {
+      runDirect: async (analysis) => {
         if (central.kind === 'claude') {
+          // 1.0.5: Intelligent → işin karmaşıklığına göre Claude kademesi (seçilen model üst sınır); diğer modlarda seçilen model
+          let model = central.ref.modelId
+          if (run.mode === 'intelligent') {
+            const tier = claudeTierFor(analysis.complexity, central.ref.modelId)
+            model = tier.model
+            this.tracker.update(h.id, { modelId: tier.model })
+            this.tracker.event(h.id, 'PlanNote', { orchestrationId: routingState.orchestrationId, note: tier.reason, claudeModel: tier.model, downshifted: tier.downshifted, complexity: analysis.complexity })
+            log.info(`Claude kademesi: ${tier.model} (${analysis.complexity}; seçilen ${central.ref.modelId})`)
+          }
           const lastUserMsg = [...this.d.repos.messages.list(run.sessionId)].reverse().find((m) => m.role === 'user')
           const { final } = await this.claudeLoop(run, h, { role: null, task, instruction: this.recentContext(run.sessionId), images: this.userImages(lastUserMsg) }, run.sessionId, {
             lockOwner: owner,
             parentToolCallId: null,
-            maxSteps: settings.get().claudeAgent.maxTurns
+            maxSteps: settings.get().claudeAgent.maxTurns,
+            model
           })
           return final
         }

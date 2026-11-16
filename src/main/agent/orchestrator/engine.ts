@@ -46,7 +46,8 @@ export interface OrchestratorHost {
   /** Merkezi modelle araçsız tek çağrı; kullanım 'orchestration' amacıyla ana ajana kaydedilir */
   complete(system: string, user: string): Promise<string>
   /** Merkezi model işi kendisi yapar (mevcut ajan döngüsü / Claude köprüsü) */
-  runDirect(): Promise<Message | null>
+  /** Doğrudan yürütme; analiz (karmaşıklık) Intelligent modda model kademesini belirler */
+  runDirect(analysis: TaskAnalysis): Promise<Message | null>
   /** Alt ajanı çalıştırır (runtime.runSubagentCore) */
   runAgent(
     a: { role: SubagentRole; task: string; instruction: string },
@@ -209,7 +210,7 @@ export class Orchestrator {
       rec.status = 'running'
       save()
       h.mainEvent('OrchestrationDirect', { orchestrationId: rec.id, reason: summary })
-      const final = await h.runDirect()
+      const final = await h.runDirect(rec.analysis ?? analysis)
       if (h.signal.aborted || (final?.meta as { cancelled?: boolean } | null)?.cancelled) return finish('cancelled', final, null)
       const maxed = (final?.meta as { finishReason?: string } | null)?.finishReason === 'max_steps'
       return finish(maxed ? 'failed' : 'completed', final, maxed ? 'Maksimum adım sınırına ulaşıldı' : null)

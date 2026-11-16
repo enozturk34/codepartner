@@ -70,6 +70,8 @@ export interface HookContext {
   emit: (type: string, data: Record<string, unknown>) => void
   /** Aşama 10.6 — Manual modda görev başına yönlendirme yapılmaz (tüm görevler kullanıcının seçtiği modelle) */
   routingOff?: boolean
+  /** 1.0.5: Intelligent mod (Claude merkezi modelde kademe açıklaması için) */
+  intelligent?: boolean
   /** Aşama 10.6 — Free Mode seçimi (yalnızca yerel/doğrulanmış $0 adaylar); yoksa yönlendiricinin kendi kararı */
   decide?: (i: DecideInput) => Promise<RoutingDecision>
   /** Aşama 10.6 — rolün etkin arka ucu (Manual/Free modda Claude Agent kullanılmaz) */
@@ -229,12 +231,17 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
         profile: 'orchestrator'
       })
       d.source = source
+      // Claude merkezi model: CLI varsayılanı değil, oturumda seçilen ad (ör. opus) gösterilir
+      const label = c.central.kind === 'claude' && c.central.ref.modelId !== 'default' ? `Claude ${c.central.ref.modelId}` : (d.chosenLabel ?? '')
       d.rationale[0] =
         source === 'pinned'
-          ? `Merkezi model sabitlenmiş (Ayarlar → Merkezi Orchestrator): ${d.chosenLabel ?? ''}`
+          ? `Merkezi model sabitlenmiş (Ayarlar → Merkezi Orchestrator): ${label}`
           : source === 'automatic'
-            ? `Merkezi model yönlendirici (otomatik mod) tarafından seçildi: ${d.chosenLabel ?? ''}`
-            : `Merkezi model oturumda seçili model: ${d.chosenLabel ?? ''}`
+            ? `Merkezi model yönlendirici (otomatik mod) tarafından seçildi: ${label}`
+            : `Merkezi model oturumda seçili model: ${label}`
+      if (c.central.kind === 'claude' && c.intelligent) {
+        d.rationale.push('Intelligent: plan en fazla Claude Sonnet ile çıkarılır; iş basitse Haiku, ortaysa Sonnet, karmaşıksa seçilen model kullanılır (seçilen model üst sınır).')
+      }
       return c.router.record({ requestId: c.requestId, sessionId: c.sessionId, orchestrationId: null, taskId: null, agentId: mainAgentId, decision: d, status: 'running' })
     },
 
