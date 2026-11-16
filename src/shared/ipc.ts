@@ -294,6 +294,8 @@ export interface InvokeMap {
   'claudeAgent:openLogin': { in: void; out: { opened: boolean } }
   /** Kimlik doğrulama yolu (9.7): abonelik yalnızca uygunluk kontrolü geçerse etkinleşir */
   'claudeAgent:setAuthMode': { in: { mode: 'api_key' | 'subscription'; attest?: { commercialTerms: boolean; ownAccount: boolean } }; out: AppSettings }
+  /** Abonelik beyanlarını kaydeder (modu değiştirmez) */
+  'claudeAgent:setAttest': { in: { commercialTerms: boolean; ownAccount: boolean }; out: AppSettings }
 
   // ---------- Prompt önbelleği (Aşama 9.3) ----------
   'cache:analytics': { in: { filters: UsageFilters }; out: CacheAnalytics }
@@ -512,6 +514,7 @@ export const INVOKE_CHANNELS = [
   'claudeAgent:setBackends',
   'claudeAgent:openLogin',
   'claudeAgent:setAuthMode',
+  'claudeAgent:setAttest',
   'cache:analytics',
   'localCache:stats',
   'localCache:clear',

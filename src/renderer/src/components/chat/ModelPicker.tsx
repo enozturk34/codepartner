@@ -2,7 +2,8 @@ import { Check, ChevronDown, Cloud, Cpu, Eye, RefreshCw, Settings2, Wrench, Brai
 import { useMemo, useState, type ReactNode } from 'react'
 import { CLAUDE_CODE_PROVIDER, type ClaudeAgentStatus, type ModelInfo, type ModelRef, type ProviderStatus } from '@shared/types'
 import { claudeChoices, claudeLabel } from '@shared/claude-models'
-import { call } from '../../lib/api'
+import { call, errorMessage } from '../../lib/api'
+import { toast } from '../../stores/toast'
 import { useModels, findModel, formatPrice } from '../../stores/models'
 import { useApp } from '../../stores/app'
 import { cn, formatBytes, formatTokens } from '../../lib/utils'
@@ -63,6 +64,55 @@ function Item({ selected, label, right, onSelect, testId, warn }: { selected: bo
       )}
       {right}
     </MenuItem>
+  )
+}
+
+/**
+ * Claude Code kimlik doğrulaması için tek tık geçiş: Abonelik (varsayılan, uygunsa) ↔ API anahtarı.
+ * Abonelik seçeneği yalnızca uygunluk kontrolleri (resmi CLI, Claude hesabıyla giriş, kayıtlı beyanlar) geçtiyse etkindir;
+ * son karar ana süreçte yeniden denetlenir.
+ */
+function ClaudeAuthToggle({ st, onChanged }: { st: ClaudeAgentStatus; onChanged(next: ClaudeAgentStatus): void }) {
+  const setSettings = useApp((s) => s.setSettings)
+  const [busy, setBusy] = useState(false)
+  const subOk = st.subscription.allowed
+  const pick = async (mode: 'api_key' | 'subscription'): Promise<void> => {
+    if (mode === st.authMode || busy) return
+    setBusy(true)
+    try {
+      setSettings(await call('claudeAgent:setAuthMode', { mode }))
+      onChanged(await call('claudeAgent:status', {}))
+      toast.success(mode === 'subscription' ? 'Claude modelleri aboneliğinizle çalışacak.' : 'Claude modelleri API anahtarınızla (ücretli) çalışacak.')
+    } catch (err) {
+      toast.error(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const opt = (mode: 'api_key' | 'subscription', text: string, disabled: boolean, title: string) => (
+    <button
+      type="button"
+      data-testid={`claude-auth-${mode}`}
+      data-active={st.authMode === mode}
+      disabled={disabled || busy}
+      title={title}
+      onClick={() => void pick(mode)}
+      className={cn(
+        'rounded px-2 py-0.5 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-45',
+        st.authMode === mode ? 'bg-accent text-accent-fg' : 'text-muted hover:text-fg'
+      )}
+    >
+      {text}
+    </button>
+  )
+  return (
+    <div data-testid="claude-auth-toggle" className="flex items-center gap-2 px-2 pb-1 text-[11px] text-subtle">
+      <span>Çalışma şekli:</span>
+      <div className="flex rounded-md border border-border bg-panel-2 p-0.5">
+        {opt('subscription', 'Abonelik', !subOk, subOk ? 'Claude aboneliğinizin kotasından düşer' : 'Abonelik henüz hazır değil: Ayarlar → Claude Agent')}
+        {opt('api_key', 'API', false, 'Kayıtlı Anthropic API anahtarınızla; token başına ücretli')}
+      </div>
+    </div>
   )
 }
 
@@ -164,8 +214,8 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
         <MenuSeparator />
         <Section
           title="Claude Code"
-          badge="Ücretli"
-          tone="paid"
+          badge={claude?.authMode === 'subscription' ? 'Abonelik' : 'Ücretli'}
+          tone={claude?.authMode === 'subscription' ? 'cloud' : 'paid'}
           testId="claude-code-section"
           note={
             !claude ? (
@@ -182,6 +232,7 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
             )
           }
         >
+          {claude?.cli.installed && <ClaudeAuthToggle st={claude} onChanged={setClaude} />}
           {claude?.cli.installed && (
             <>
               {choices.map((c) => (

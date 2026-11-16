@@ -715,8 +715,37 @@ try {
       return r.ok ? r.data.claudeAgent.authMode : null
     })
     assert.equal(mode, 'api_key')
+    // Engel varken: yapılacaklar kutusu görünür, "Abonelik modunu etkinleştir" kapalıdır
+    await page.getByTestId('claude-subscription-steps').waitFor()
+    assert.equal(await page.getByTestId('claude-enable-subscription').isDisabled(), true)
+    // Beyan kutuları işaretlendiği anda kaydedilir (ayrı Kaydet yok) ve sayfaya dönünce işaretli gelir
+    await page.getByTestId('claude-attest-commercial').check()
+    await page.getByTestId('claude-attest-own').check()
+    const attestSaved = async () =>
+      page.evaluate(async () => {
+        const r = await window.codepartner.invoke('settings:get')
+        return r.ok ? r.data.claudeAgent.subscriptionAttest : null
+      })
+    const t0 = Date.now()
+    while (!(await attestSaved())?.ownAccount && Date.now() - t0 < 5000) await page.waitForTimeout(100)
+    const saved = await attestSaved()
+    assert.equal(saved?.commercialTerms && saved?.ownAccount, true, 'beyanlar kaydedilmeli')
+    await page.getByRole('button', { name: 'Genel', exact: true }).click()
+    await page.getByRole('button', { name: 'Claude Agent', exact: true }).click()
+    await page.getByTestId('claude-attest-own').waitFor()
+    assert.equal(await page.getByTestId('claude-attest-commercial').isChecked(), true)
+    assert.equal(await page.getByTestId('claude-attest-own').isChecked(), true)
+    assert.match(await page.getByTestId('claude-active-auth').innerText(), /API anahtarınızla/)
     await page.screenshot({ path: path.join(shots, '26-claude-auth.png') })
     await page.getByRole('button', { name: 'Sohbete dön' }).click()
+    // Model seçicide tek tık geçiş: abonelik uygun değilken kapalı, API seçili
+    await page.getByTestId('model-picker').first().click()
+    await page.getByTestId('claude-auth-toggle').waitFor({ timeout: 10000 })
+    assert.equal(await page.getByTestId('claude-auth-subscription').isDisabled(), true)
+    assert.equal(await page.getByTestId('claude-auth-api_key').getAttribute('data-active'), 'true')
+    await page.keyboard.press('Escape')
+    // Testin bıraktığı beyanlar geri alınır
+    await page.evaluate(async () => window.codepartner.invoke('claudeAgent:setAttest', { commercialTerms: false, ownAccount: false }))
   })
 
   await step('Oturum dallandırma (0.2.1): mesajdan dal, uyarılı onay, kaynağın altında; sabitle, arşivle, arşivden çıkar, sil', async () => {

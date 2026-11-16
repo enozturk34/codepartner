@@ -1839,7 +1839,8 @@ export class AgentRuntime {
       // Abonelik: her görevde uygunluk yeniden denetlenir (giriş/ikili dosya değişmiş olabilir)
       const sig = claude.signature ? await claude.signature(st.path) : null
       const c = subscriptionCompliance({ cli: st, signature: sig, attest: cfg.subscriptionAttest })
-      if (!c.allowed) throw new AgentError(`Abonelik modu uygunluk kontrolünden geçmedi: ${c.checks.filter((x) => !x.pass).map((x) => x.label).join('; ')}`, 'SUBSCRIPTION_NOT_PERMITTED')
+      // Sessizce ücretli API'ye geçilmez: kullanıcı model seçicideki "API" düğmesiyle kendisi geçer
+      if (!c.allowed) throw new AgentError(`Abonelik modu uygunluk kontrolünden geçmedi: ${c.checks.filter((x) => !x.pass).map((x) => x.label).join('; ')}. API anahtarıyla çalıştırmak için model seçicinin Claude Code bölümünde "API"yi seçin.`, 'SUBSCRIPTION_NOT_PERMITTED')
     }
     return { claude, st: st as ClaudeCliStatus & { path: string }, auth, key }
   }

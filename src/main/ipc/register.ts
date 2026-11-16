@@ -662,6 +662,13 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     }
     return settings.update({ claudeAgent: { authMode: 'subscription' } })
   })
+  // Beyan kutuları işaretlendiği anda kaydedilir; abonelik modunda bir beyan kaldırılırsa API anahtarı moduna dönülür
+  router.handle('claudeAgent:setAttest', S['claudeAgent:setAttest'], ({ commercialTerms, ownAccount }) => {
+    const both = commercialTerms && ownAccount
+    return settings.update({
+      claudeAgent: { subscriptionAttest: { commercialTerms, ownAccount, at: Date.now() }, ...(both ? {} : { authMode: 'api_key' as const }) }
+    })
+  })
   router.handle('claudeAgent:setKey', S['claudeAgent:setKey'], ({ key }) => {
     if (!secrets.available) throw Object.assign(new Error('İşletim sistemi şifrelemesi kullanılamıyor; anahtar kaydedilmedi.'), { code: 'ENCRYPTION_UNAVAILABLE' })
     secrets.set(secretNameFor('anthropic'), key)
