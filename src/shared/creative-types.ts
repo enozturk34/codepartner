@@ -193,3 +193,8 @@ export interface CreativeStatus {
   /** Son tarama zamanı */
   scannedAt: number
 }
+
+/** Kategoride entegre yetenek yoksa arayüzde gösterilecek doğrulanmış neden (yetenek varmış gibi sunulmaz) */
+export const CREATIVE_CATEGORY_GAP: Partial<Record<CreativeCategory, string>> = {
+  image_editing: 'Kurulu görsel düzenleme iş akışı yok: ComfyUI kurulumunda yalnızca metinden görsel (Z-Image Turbo) iş akışı var; img2img/inpaint iş akışı ve modeli kurulu değil. Stil dönüştürme (görselden görsele) de bu nedenle desteklenmiyor.'
+}
