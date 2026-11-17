@@ -10,7 +10,8 @@ import { ActivityLine, PlanCard } from './AgentProgress'
 import { McpDialog, useMcpDialog } from './McpDialog'
 import { call } from '../../lib/api'
 import { BudgetApprovals } from '../agents/BudgetApprovals'
-import { ActiveOrchestration } from '../agents/OrchestrationPanel'
+import { ChatOrchestration } from '../agents/OrchestrationPanel'
+import { useOrchestrator } from '../../stores/orchestrator'
 import { Button } from '../ui/button'
 import { effectiveMode } from '../../lib/permissions'
 
@@ -84,12 +85,37 @@ export function ChatView() {
   const lastUserIdx = useMemo(() => list.map((m) => m.role === 'user').lastIndexOf(true), [list])
   const linked = useMemo(() => new Set(list.flatMap((m) => m.meta?.toolCalls?.map((c) => c.id) ?? [])), [list])
   const noModels = statuses.length > 0 && statuses.every((s) => s.models.length === 0)
+  // Orchestrator planları (alt ajanlı): her biri onu başlatan kullanıcı mesajının altında, sohbetin içinde gösterilir
+  const orchList = useOrchestrator((s) => (session ? s.bySession[session.id] : undefined))
+  const loadOrch = useOrchestrator((s) => s.load)
+  useEffect(() => {
+    if (session) void loadOrch(session.id)
+  }, [session?.id, loadOrch])
+  const orchByUser = useMemo(() => {
+    const m = new Map<string, typeof orchList>()
+    for (const o of (orchList ?? []).filter((x) => x.mode !== 'direct').sort((a, b) => a.createdAt - b.createdAt)) {
+      let host: string | null = null
+      for (const msg of list) if (msg.role === 'user' && msg.createdAt <= o.createdAt) host = msg.id
+      if (!host) continue
+      m.set(host, [...(m.get(host) ?? []), o])
+    }
+    return m
+  }, [orchList, list])
+  // Plan kartı büyüyünce (görevler, canlı adımlar) alta yapışık kalınır; onay bekleyen plan her zaman görünür kılınır
+  const orchKey = (orchList ?? []).map((o) => `${o.id}:${o.status}:${o.tasks.map((t) => t.status).join('')}`).join('|')
+  const awaiting = (orchList ?? []).some((o) => o.status === 'awaiting_approval')
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (el && (stickRef.current || awaiting)) {
+      el.scrollTop = el.scrollHeight
+      stickRef.current = true
+    }
+  }, [orchKey, awaiting])
 
   return (
     <div className="flex min-h-0 min-w-[380px] flex-1 flex-col">
       <McpDialog />
       {session && <BudgetApprovals sessionId={session.id} />}
-      {session && <ActiveOrchestration sessionId={session.id} />}
       <div
         ref={scrollRef}
         className="min-h-0 flex-1 overflow-y-auto"
@@ -105,13 +131,14 @@ export function ChatView() {
             {list.map((m, i) => {
               // Plan kartı görevi başlatan (son) kullanıcı mesajının hemen altında; sonraki adımlar onun altında akar
               if (m.role === 'user')
-                return i === lastUserIdx && plan ? (
+                return (
                   <Fragment key={m.id}>
                     <UserMessage m={m} />
-                    <PlanCard steps={plan} />
+                    {i === lastUserIdx && plan && <PlanCard steps={plan} />}
+                    {orchByUser.get(m.id)?.map((o) => (
+                      <ChatOrchestration key={o.id} o={o} />
+                    ))}
                   </Fragment>
-                ) : (
-                  <UserMessage key={m.id} m={m} />
                 )
               if (m.role === 'assistant') return <AssistantMessage key={m.id} m={m} tools={tools} />
               if (m.role === 'tool' && !(m.meta?.toolCallId && linked.has(m.meta.toolCallId))) return <OrphanToolMessage key={m.id} m={m} />

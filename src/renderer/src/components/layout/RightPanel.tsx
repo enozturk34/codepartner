@@ -7,12 +7,14 @@ import { useChat } from '../../stores/chat'
 import { useEditor } from '../../stores/editor'
 import { cn, relativeTime } from '../../lib/utils'
 import { Button } from '../ui/button'
+import { UsagePanel } from '../usage/UsagePanel'
 
 const TABS = [
   { id: 'plan', label: 'Plan' },
   { id: 'changes', label: 'Değişiklikler' },
   { id: 'tools', label: 'Araçlar' },
-  { id: 'checkpoints', label: 'Checkpoint' }
+  { id: 'checkpoints', label: 'Checkpoint' },
+  { id: 'usage', label: 'Kullanım' }
 ] as const
 
 export function RightPanel() {
@@ -30,6 +32,7 @@ export function RightPanel() {
         {TABS.map((t) => (
           <button
             key={t.id}
+            data-testid={`right-tab-${t.id}`}
             onClick={() => setRightTab(t.id)}
             className={cn('rounded-md px-2 py-1 text-[12px]', rightTab === t.id ? 'bg-elevated text-fg' : 'text-muted hover:text-fg')}
           >
@@ -59,6 +62,7 @@ export function RightPanel() {
         {session && rightTab === 'changes' && <ChangeList sessionId={session.id} changes={changes} busy={!!stream} />}
         {session && rightTab === 'tools' && <ToolList tools={toolList} />}
         {rightTab === 'checkpoints' && <CheckpointList busy={!!stream} />}
+        {session && rightTab === 'usage' && <UsagePanel sessionId={session.id} />}
       </div>
     </aside>
   )

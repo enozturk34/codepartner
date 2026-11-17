@@ -64,10 +64,11 @@ describe('CLI algılama, giriş durumu ve imza', () => {
     const exec: ExecFn = async (file, args) => {
       if (file === 'where.exe') return { stdout: `${process.execPath}\r\n`, stderr: '', code: 0 }
       if (args[0] === '--version') return { stdout: '2.1.291 (Claude Code)\n', stderr: '', code: 0 }
+      if (args[0] === '--help') return { stdout: '  --effort <level>   Effort level for the current session\n', stderr: '', code: 0 }
       return { stdout: JSON.stringify({ loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty', oauthAccessToken: 'GIZLI' }), stderr: '', code: 0 }
     }
     const st = await claudeCliStatus(exec)
-    expect(st).toEqual({ installed: true, path: process.execPath, version: '2.1.291', auth: { loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty' } })
+    expect(st).toEqual({ installed: true, path: process.execPath, version: '2.1.291', supportsEffort: true, auth: { loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty' } })
     expect(JSON.stringify(st)).not.toContain('GIZLI')
     const none: ExecFn = async () => ({ stdout: '', stderr: 'bulunamadı', code: 1 })
     if (process.platform === 'win32' && !existsSync(path.join(os.homedir(), '.local', 'bin', 'claude.exe'))) expect(await findClaudeCli(none)).toBeNull()
@@ -429,6 +430,38 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     expect(JSON.parse(claudeStdinMessage({ prompt: long })).message.content[0].text.length).toBe(40_000)
   }, 30_000)
 
+  it('1.0.7: efor — ana görev effort, CLI destekliyorsa --effort eklenir; default ise eklenmez; Kullanım paneli bağlam dökümü', async () => {
+    const e = setup({ mode: 'auto', cli: { supportsEffort: true } })
+    const settings = (e.agent as unknown as { d: { settings: SettingsService } }).d.settings
+    expect(settings.get().claudeAgent.effort).toBe('default')
+    expect(settings.get().claudeAgent.subagentEffort).toBe('medium')
+    settings.update({ modes: { default: 'manual' }, claudeAgent: { effort: 'high' } })
+    const pid = e.repos.sessions.get(e.sessionId).projectId!
+    const s = e.repos.sessions.create(pid, 'claude-effort', 'claude-agent', 'opus')
+    await e.agent.send(s.id, 'README dosyasını oku').done
+    const args = e.readLog().args
+    expect(args[args.indexOf('--effort') + 1]).toBe('high')
+    // Kullanım paneli: Claude CLI bağlam dökümü ve oturum toplamı (önbellek ayrı alanlarda)
+    const u = e.agent.sessionUsage(s.id)
+    expect(u.context?.backend).toBe('claude-agent')
+    expect(u.context?.parts.map((p) => p.id)).toEqual(['claude-prompt', 'claude-system'])
+    expect(u.context!.total).toBeGreaterThan(0)
+    expect(u.totals.calls).toBeGreaterThan(0)
+    expect(u.byModel.length).toBeGreaterThan(0)
+    expect(u.byRole.some((r) => r.role === 'main')).toBe(true)
+    // 'default' → bayrak yok
+    settings.update({ claudeAgent: { effort: 'default' } })
+    await e.agent.send(s.id, 'README dosyasını tekrar oku').done
+    expect(e.readLog().args).not.toContain('--effort')
+  }, 30_000)
+
+  it('1.0.7: CLI --effort desteklemiyorsa ya da değer geçersizse bayrak eklenmez', () => {
+    expect(buildClaudeArgs({ prompt: 'x', mcpConfigPath: 'm', auth: 'subscription', effort: 'high', supportsEffort: false })).not.toContain('--effort')
+    const a = buildClaudeArgs({ prompt: 'x', mcpConfigPath: 'm', auth: 'subscription', effort: 'max', supportsEffort: true })
+    expect(a[a.indexOf('--effort') + 1]).toBe('max')
+    expect(buildClaudeArgs({ prompt: 'x', mcpConfigPath: 'm', auth: 'subscription', effort: 'yüksek; rm', supportsEffort: true })).not.toContain('--effort')
+  })
+
   it("1.0.5: Intelligent + Orchestrator, Claude Opus seçili, basit iş → CLI'a Haiku verilir (gerekçe olay olarak); Manual'da Opus kalır", async () => {
     const e = setup({ mode: 'auto' })
     const settings = (e.agent as unknown as { d: { settings: SettingsService } }).d.settings
@@ -442,7 +475,7 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     // Ajan kaydı CLI'ın init olayında bildirdiği gerçek modeli gösterir (sahte CLI sabit ad bildirir)
     expect(main.modelId).toBe('claude-sonnet-x')
     const notes = e.repos.agentEvents.list(main.id).filter((x) => x.type === 'PlanNote').map((x) => JSON.stringify(x.data))
-    expect(notes.some((n) => /basit olduğu için Claude Haiku/.test(n))).toBe(true)
+    expect(notes.some((n) => /İş basit: Claude Haiku/.test(n))).toBe(true)
     // Otomatik yönlendirici açıkken de Claude oturumu yerel modele çevrilmez; kademe yine Haiku seçer
     settings.update({ router: { mode: 'auto' } })
     // Bağlı bir yerel model (Gemma) var: eski yönlendirici bunu önerir

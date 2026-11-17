@@ -1,6 +1,7 @@
 // 1.0.5: Intelligent modda Claude kademesi — seçilen model üst sınır; basit → Haiku, orta → Sonnet, karmaşık → seçilen.
 import { describe, it, expect } from 'vitest'
-import { claudeFamily, claudePlannerModel, claudeTierFor } from '../src/main/agent/routing/claude-tier'
+import { tokenParts } from '../src/shared/types'
+import { buildsSomething, claudeFamily, claudePlannerModel, claudeTierFor, qualitySensitive, wantsBetter } from '../src/main/agent/routing/claude-tier'
 
 describe('Claude model kademesi', () => {
   it('aile tanıma: takma ad ve tam ad; default/bilinmeyen → null', () => {
@@ -17,7 +18,7 @@ describe('Claude model kademesi', () => {
     expect(claudeTierFor('moderate', 'opus')).toMatchObject({ model: 'sonnet', downshifted: true })
     expect(claudeTierFor('complex', 'opus')).toMatchObject({ model: 'opus', downshifted: false })
     expect(claudeTierFor('complex', 'claude-opus-5-5').model).toBe('claude-opus-5-5')
-    expect(claudeTierFor('simple', 'opus').reason).toMatch(/basit olduğu için Claude Haiku[\s\S]*Opus üst sınır/)
+    expect(claudeTierFor('simple', 'opus').reason).toMatch(/İş basit: Claude Haiku[\s\S]*Opus üst sınır/)
   })
 
   it('üst sınır asla aşılmaz: Haiku seçiliyse her iş Haiku; Sonnet seçiliyse karmaşık iş Sonnet', () => {
@@ -39,5 +40,50 @@ describe('Claude model kademesi', () => {
     expect(claudePlannerModel('default')).toBe('sonnet')
     expect(claudePlannerModel('sonnet')).toBe('sonnet')
     expect(claudePlannerModel('haiku')).toBe('haiku')
+  })
+
+  // 1.0.7: kısa site isteği "basit" sayılsa bile Haiku'ya düşmez; memnuniyetsizlikte seçilen modele çıkılır
+  it('site/arayüz işi her zaman seçilen modelle (Opus 5.5 / Fable)', () => {
+    expect(claudeTierFor('simple', 'claude-opus-5-5', { userText: 'taksi sitesi yap' })).toMatchObject({ model: 'claude-opus-5-5', downshifted: false })
+    expect(claudeTierFor('simple', 'fable', { text: 'Ana sayfa arayüzünü tasarla' }).model).toBe('fable')
+    expect(claudeTierFor('moderate', 'opus', { text: 'x', role: 'design' }).model).toBe('opus')
+    expect(claudeTierFor('simple', 'opus', { userText: 'taksi sitesi yap' }).reason).toMatch(/kalitesi önemli/)
+  })
+
+  it('"beğenmedim, daha iyisini yap" → seçilen model', () => {
+    const r = claudeTierFor('simple', 'claude-opus-5-5', { text: 'Sayfayı güncelle', userText: 'Alt ajanların yaptığı işi beğenmedim düzgün bir şey yap' })
+    expect(r).toMatchObject({ model: 'claude-opus-5-5', downshifted: false })
+    expect(r.reason).toMatch(/beğenilmedi/)
+  })
+
+  it('kod/üretim işi en az Sonnet; yalnızca soru/özet Haiku', () => {
+    expect(claudeTierFor('simple', 'opus', { userText: 'şu fonksiyona null kontrolü ekle' }).model).toBe('sonnet')
+    expect(claudeTierFor('simple', 'opus', { text: 'x', role: 'code' }).model).toBe('sonnet')
+    expect(claudeTierFor('simple', 'opus', { userText: 'bu dosya ne işe yarıyor?' }).model).toBe('haiku')
+    // üst sınır yine aşılmaz
+    expect(claudeTierFor('simple', 'haiku', { userText: 'taksi sitesi yap' }).model).toBe('haiku')
+  })
+
+  it('araştırma/test/inceleme görevleri site isteğinde de ucuz kademede kalır', () => {
+    const u = 'taksi sitesi yap, beğenmedim daha iyisini yap'
+    expect(claudeTierFor('simple', 'opus', { text: 'Durak bilgilerini derle', userText: u, role: 'research' }).model).toBe('haiku')
+    expect(claudeTierFor('moderate', 'opus', { text: 'Siteyi incele', userText: u, role: 'review' }).model).toBe('sonnet')
+    expect(claudeTierFor('simple', 'opus', { text: 'Siteyi kodla', userText: u, role: 'code' }).model).toBe('opus')
+  })
+
+  it('sinyal tanıma', () => {
+    expect(qualitySensitive('Taksi Sitesi')).toBe(true)
+    expect(qualitySensitive('İSTANBUL için LANDING page')).toBe(true)
+    expect(qualitySensitive('bu dosya ne işe yarıyor')).toBe(false)
+    expect(buildsSomething('bir script yaz')).toBe(true)
+    expect(buildsSomething('açıkla')).toBe(false)
+    expect(wantsBetter('Dandik olmuş')).toBe(true)
+    expect(wantsBetter('teşekkürler, harika')).toBe(false)
+  })
+
+  it('1.0.7: token dökümü — giriş önbellek dahil kaydedilir; yeni giriş ayrılır', () => {
+    const base = { calls: 3, input: 1_000_000, output: 20_000, cached: 950_000, cacheWrite: 30_000, reasoning: 0, total: 1_020_000, costUsd: 0, unknownUsageCalls: 0, unknownCostCalls: 0, estimatedCostCalls: 0 }
+    expect(tokenParts(base)).toEqual({ fresh: 20_000, cacheRead: 950_000, cacheWrite: 30_000, output: 20_000 })
+    expect(tokenParts({ ...base, input: 10, cached: 50, cacheWrite: 0 }).fresh).toBe(0)
   })
 })

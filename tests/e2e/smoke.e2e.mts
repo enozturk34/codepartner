@@ -973,6 +973,19 @@ try {
     const main = page.locator('main')
     assert.equal(/claude auth login/.test(await main.innerText()), false, 'kullanıcıdan komut yazması istenmemeli')
     const txt = await auth.innerText()
+    // 1.0.7: efor seçimi (ana görev / alt ajanlar); alt ajan varsayılanı orta
+    assert.equal(await page.getByTestId('claude-subagent-effort').inputValue(), 'medium')
+    assert.equal(await page.getByTestId('claude-effort').inputValue(), 'default')
+    await page.getByTestId('claude-effort').selectOption('high')
+    await page.waitForFunction(async () => {
+      const r = await window.codepartner.invoke('settings:get')
+      return r.ok && r.data.claudeAgent.effort === 'high'
+    })
+    await page.getByTestId('claude-effort').selectOption('default')
+    await page.waitForFunction(async () => {
+      const r = await window.codepartner.invoke('settings:get')
+      return r.ok && r.data.claudeAgent.effort === 'default'
+    })
     const cliInstalled = (await page.getByTestId('claude-cli').innerText()).startsWith('Kurulu ·')
     if (!cliInstalled) return
     const btn = page.getByTestId('claude-login-btn')
@@ -1293,12 +1306,61 @@ try {
     await card.waitFor({ timeout: 30000 })
     assert.equal(await card.locator('[data-testid="plan-task"]').count(), 3)
     assert.equal(await card.locator('[data-testid="plan-task"][data-task="T3"]').getAttribute('data-status'), 'unsupported')
+    // 1.0.7: plan onayı sohbetin içinde, isteği yazan mesajın altında (üstte ayrı panel yok)
+    assert.match(await card.getByTestId('plan-approval').innerText(), /Bu planı uygulayayım mı\?/)
+    // Onay düğmeleri görünür alanda (sohbet alta kaydırılır; yazma kutusunun altında kalmaz)
+    await page.waitForFunction(() => {
+      const btn = document.querySelector('[data-testid="orchestration-card"][data-status="awaiting_approval"] [data-testid="plan-approve"]')
+      if (!btn) return false
+      let sc = btn.parentElement
+      while (sc && !/(auto|scroll)/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement
+      const r = btn.getBoundingClientRect()
+      const c = (sc ?? document.documentElement).getBoundingClientRect()
+      return r.bottom <= c.bottom + 1 && r.top >= c.top - 1
+    }, undefined, { timeout: 5000 })
+    assert.ok(
+      await card.evaluate((el) => {
+        const msg = [...document.querySelectorAll('p, div')].find((n) => n.children.length === 0 && (n.textContent ?? '').startsWith('ORCH-E2E: Ürün tanıtım'))
+        return !!msg && !!(msg.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+      }),
+      'plan kartı kullanıcının mesajından sonra gelmeli'
+    )
+    assert.equal(await card.getByTestId('routing-cell').count(), 0, 'sade görünümde yönlendirme tablosu yok')
+    // Etkinlik satırı yalnızca "Düşünüyor" demez: plan çalışırken görülen aşamalar kaydedilir
+    await page.evaluate(() => {
+      const w = window as unknown as { __phases: string[] }
+      w.__phases = []
+      const rec = (): void => {
+        for (const el of document.querySelectorAll('[data-testid="activity-line"]')) {
+          const p = el.getAttribute('data-phase') ?? ''
+          if (w.__phases.at(-1) !== p) w.__phases.push(p)
+        }
+      }
+      new MutationObserver(rec).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-phase'] })
+    })
     // Onay verilmeden hiçbir alt ajan isteği gitmez
     const subBefore = mock.requests.filter((r) => /chat\/completions$/.test(r.url) && /^Sen CodePartner'ın (araştırma|inceleme) ajanısın/.test(String((r.body as Body | null)?.messages?.[0]?.content ?? '')) && JSON.stringify(r.body).includes('ORCH-E2E')).length
     assert.equal(subBefore, 0)
     await page.screenshot({ path: path.join(shots, '37-orchestrator-plan.png') })
     await card.getByTestId('plan-approve').click()
     await page.getByText('ORCH-E2E sentez: araştırma ve inceleme tamamlandı').first().waitFor({ timeout: 60000 })
+    const phases = await page.evaluate(() => (window as unknown as { __phases: string[] }).__phases)
+    assert.ok(phases.some((p) => /^orch-(running|synthesizing)$/.test(p)), `aşama etiketi görülmeli: ${phases.join(',')}`)
+    // 1.0.7: plan kartında token dökümü (yeni / önbellek / çıkış) ve Kullanım paneli (bağlam dökümü, model/ajan bazında)
+    await page.locator('[data-testid="orchestration-card"]').filter({ hasText: 'ORCH-E2E' }).last().getByTestId('orch-usage-total').waitFor({ timeout: 10000 })
+    assert.match(await page.locator('[data-testid="orchestration-card"]').filter({ hasText: 'ORCH-E2E' }).last().getByTestId('orch-usage-total').innerText(), /yeni · .* önbellek · .* çıkış/)
+    await page.getByTestId('context-meter').click()
+    const usage = page.getByTestId('usage-panel')
+    await usage.waitFor({ timeout: 10000 })
+    await usage.getByTestId('context-part-messages').waitFor({ timeout: 10000 })
+    await usage.getByTestId('context-part-system').waitFor()
+    assert.match(await usage.getByTestId('context-used').innerText(), /kullanılmış|token/)
+    assert.ok((await usage.getByTestId('usage-model').count()) >= 1, 'model bazında kullanım listelenmeli')
+    assert.ok((await usage.getByTestId('usage-role').count()) >= 2, 'ana ajan ve alt ajanlar ayrı listelenmeli')
+    await usage.getByTestId('usage-fresh').waitFor()
+    await usage.getByTestId('usage-billing').waitFor()
+    await page.screenshot({ path: path.join(shots, '37b-usage-panel.png') })
+    await page.getByTestId('right-tab-plan').click()
     // Bağımlılık sırası: inceleme isteği araştırma raporunu içerir
     const reviewReq = mock.requests.find((r) => /^Sen CodePartner'ın inceleme ajanısın/.test(String((r.body as Body | null)?.messages?.[0]?.content ?? '')) && JSON.stringify(r.body).includes('ORCH-E2E'))
     assert.ok(reviewReq && JSON.stringify(reviewReq.body).includes('ORCH-E2E araştırma raporu'), 'bağımlı görev önceki raporu almalı')
@@ -1340,6 +1402,8 @@ try {
     await box.press('Enter')
     const card = page.locator('[data-testid="orchestration-card"][data-status="awaiting_approval"]').filter({ hasText: 'ROUTE-E2E' })
     await card.waitFor({ timeout: 30000 })
+    // 1.0.7: plan sohbetin içinde sade kart; model/yönlendirme ayrıntıları "Ayrıntılar" ile açılır
+    await card.getByTestId('plan-details-toggle').click()
     // Her görevde seçilen model + seçim kaynağı; merkezi model kararı ayrıca görünür
     assert.equal(await card.locator('[data-testid="routing-cell"]').count(), 2)
     await card.getByTestId('central-routing').waitFor()

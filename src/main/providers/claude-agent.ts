@@ -41,6 +41,8 @@ export interface ClaudeCliStatus {
   version: string | null
   /** `claude auth status` çıktısındaki genel bilgi (token değeri yoktur) */
   auth: { loggedIn: boolean; authMethod: string | null; apiProvider: string | null } | null
+  /** 1.0.7: CLI `--effort` bayrağını destekliyor mu (`--help` çıktısından) */
+  supportsEffort?: boolean
   error?: string
 }
 
@@ -82,6 +84,8 @@ export async function claudeCliStatus(exec: ExecFn = defaultExec, configured?: s
   if (!p) return { installed: false, path: null, version: null, auth: null }
   const v = await exec(p, ['--version'], { timeoutMs: 15000 }).catch((e: unknown) => ({ stdout: '', stderr: String(e), code: 1 }))
   const version = parseVersion(v.stdout)
+  const help = await exec(p, ['--help'], { timeoutMs: 15000 }).catch(() => null)
+  const supportsEffort = !!help && /--effort\b/.test(help.stdout)
   let auth: ClaudeCliStatus['auth'] = null
   // Ortamdaki ANTHROPIC_*/CLAUDE_* değişkenleri (ör. ANTHROPIC_API_KEY) CLI'ın bildirdiği giriş yöntemini değiştirir;
   // abonelik görevi bunları temizleyerek çalıştığı için kontrol de aynı temiz ortamla yapılır (kayıtlı resmi giriş okunur).
@@ -94,7 +98,7 @@ export async function claudeCliStatus(exec: ExecFn = defaultExec, configured?: s
       auth = null
     }
   }
-  return { installed: true, path: p, version, auth, ...(version ? {} : { error: 'Sürüm okunamadı' }) }
+  return { installed: true, path: p, version, auth, supportsEffort, ...(version ? {} : { error: 'Sürüm okunamadı' }) }
 }
 
 export type ClaudeLoginMode = 'claudeai' | 'console'
@@ -133,6 +137,9 @@ export interface ClaudeRunOptions {
   maxBudgetUsd?: number | null
   /** CLI sürümü (sürüme bağlı bayraklar için) */
   version?: string | null
+  /** 1.0.7: `--effort` (yalnızca CLI destekliyorsa ve 'default' değilse eklenir) */
+  effort?: string | null
+  supportsEffort?: boolean
   /** 1.0.4: kullanıcının eklediği resimler (stream-json girdisiyle image bloğu olarak gönderilir) */
   images?: ClaudeImage[]
 }
@@ -193,6 +200,7 @@ export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
   if (versionAtLeast(o.version ?? null, '2.1.259')) args.push('--permission-prompts', 'none')
   if (o.maxTurns) args.push('--max-turns', String(o.maxTurns))
   if (o.model) args.push('--model', o.model)
+  if (o.effort && o.effort !== 'default' && o.supportsEffort && /^(low|medium|high|xhigh|max)$/.test(o.effort)) args.push('--effort', o.effort)
   if (o.appendSystemPrompt) args.push('--append-system-prompt', o.appendSystemPrompt.slice(0, 8000))
   if (o.maxBudgetUsd && o.maxBudgetUsd > 0) args.push('--max-budget-usd', o.maxBudgetUsd.toFixed(4))
   return args

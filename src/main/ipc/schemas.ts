@@ -35,7 +35,7 @@ const partialSettings = z
     notifications: notificationsSchema.partial().strict(),
     skills: z.object({ enabled: z.boolean() }).partial().strict(),
     // Arka uç seçimi ve veri paylaşımı onayı yalnızca 'claudeAgent:setBackends' ile değişir
-    claudeAgent: claudeAgentSchema.pick({ model: true, maxTurns: true }).partial(),
+    claudeAgent: claudeAgentSchema.pick({ model: true, maxTurns: true, effort: true, subagentEffort: true }).partial(),
     caching: z.object({ mode: z.enum(['automatic', 'aggressive', 'disabled']), responseCache: z.boolean() }).partial(),
     router: routerSchema.partial(),
     orchestrator: orchestratorSchema.partial().strict(),
@@ -271,6 +271,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'agents:get': z.object({ id }),
   'agents:control': z.object({ id, action: z.enum(['pause', 'resume', 'cancel', 'retry']) }),
   'usage:summary': z.object({ filters: usageFilters }),
+  'usage:session': z.object({ sessionId: z.string().min(1).max(100) }),
   'usage:records': z.object({ filters: usageFilters, limit: z.number().int().min(1).max(5000).optional() }),
   'budgets:list': none,
   'budgets:save': z

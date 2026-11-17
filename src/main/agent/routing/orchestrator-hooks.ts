@@ -73,6 +73,8 @@ export interface HookContext {
   routingOff?: boolean
   /** 1.0.5: Intelligent mod (Claude merkezi modelde kademe açıklaması için) */
   intelligent?: boolean
+  /** 1.0.7: kullanıcının son mesajı (Claude kademesi: kalite/memnuniyetsizlik sinyali) */
+  userText?: string
   /** Aşama 10.6 — Free Mode seçimi (yalnızca yerel/doğrulanmış $0 adaylar); yoksa yönlendiricinin kendi kararı */
   decide?: (i: DecideInput) => Promise<RoutingDecision>
   /** Aşama 10.6 — rolün etkin arka ucu (Manual/Free modda Claude Agent kullanılmaz) */
@@ -129,7 +131,7 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
       d.rationale.unshift(`Rolün arka ucu Claude Agent (Ayarlar → Claude Agent); model CLI ayarından gelir (${s.claudeAgent.model || 'CLI varsayılanı'}).`)
     } else if (claudeTiered()) {
       // 1.0.6: merkezi model Claude ve Intelligent mod → görev, işine yeten en küçük Claude kademesiyle çalışır
-      const tier = claudeTierFor(taskComplexity(t, analysis.complexity, c.estimateComplexity(text)), c.central.ref.modelId)
+      const tier = claudeTierFor(taskComplexity(t, analysis.complexity, c.estimateComplexity(text)), c.central.ref.modelId, { text, userText: c.userText, role: t.role })
       d.chosen = { providerId: 'claude-agent', modelId: tier.model }
       d.chosenLabel = `Claude ${tier.family[0]!.toUpperCase()}${tier.family.slice(1)}`
       d.chosenProvider = 'Claude Code'
@@ -155,7 +157,7 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
       if (t.status === 'unsupported') continue
       if ((c.backendFor ? c.backendFor(t.role) : s.claudeAgent.backends[t.role]) === 'claude-agent') continue
       const text = `${t.title}\n${t.description}`
-      const tier = claudeTierFor(taskComplexity(t, analysis.complexity, c.estimateComplexity(text)), c.central.ref.modelId)
+      const tier = claudeTierFor(taskComplexity(t, analysis.complexity, c.estimateComplexity(text)), c.central.ref.modelId, { text, userText: c.userText, role: t.role })
       t.preferredModel = { providerId: 'claude-agent', modelId: tier.model }
     }
   }
@@ -276,7 +278,7 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
             ? `Merkezi model yönlendirici (otomatik mod) tarafından seçildi: ${label}`
             : `Merkezi model oturumda seçili model: ${label}`
       if (c.central.kind === 'claude' && c.intelligent) {
-        d.rationale.push('Intelligent: plan en fazla Claude Sonnet ile çıkarılır; iş basitse Haiku, ortaysa Sonnet, karmaşıksa seçilen model kullanılır (seçilen model üst sınır).')
+        d.rationale.push('Intelligent: plan en fazla Claude Sonnet ile çıkarılır; site/arayüz/tasarım işleri ve daha iyisi istenen işler seçilen modelle, kod işleri en az Sonnet ile, soru/özet gibi basit işler Haiku ile yapılır (seçilen model üst sınır).')
       }
       return c.router.record({ requestId: c.requestId, sessionId: c.sessionId, orchestrationId: null, taskId: null, agentId: mainAgentId, decision: d, status: 'running' })
     },

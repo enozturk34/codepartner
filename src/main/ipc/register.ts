@@ -558,6 +558,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('budgets:decide', S['budgets:decide'], ({ id, decision }) => ({ ok: agent.decideBudget(id, decision) }))
 
   // ---------- Merkezi AI Orchestrator (Aşama 10.4) ----------
+  router.handle('usage:session', S['usage:session'], ({ sessionId }) => agent.sessionUsage(sessionId))
   router.handle('orchestrator:list', S['orchestrator:list'], ({ sessionId }) => agent.orchestrations(sessionId))
   router.handle('orchestrator:get', S['orchestrator:get'], ({ id }) => agent.orchestration(id))
   router.handle('orchestrator:decide', S['orchestrator:decide'], ({ id, decision }) => ({ ok: agent.decidePlan(id, decision) }))

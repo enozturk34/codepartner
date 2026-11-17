@@ -1,7 +1,7 @@
 // Merkezi Orchestrator planı (Aşama 10.4): analiz, görev dağılımı, ajan/model, durumlar (yalnızca gerçek olaylardan),
 // plan onayı, alt ajanı durdurma ve sonuçları inceleme. Sahte ilerleme yüzdesi gösterilmez.
 import { Fragment, useEffect, useState } from 'react'
-import { Check, ChevronDown, ChevronRight, Network, Square, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Circle, Loader2, MinusCircle, Network, Square, X, XCircle } from 'lucide-react'
 import { ORCHESTRATOR_CATEGORY_LABEL, type AgentView, type OrchestrationView, type PlanTask } from '@shared/types'
 import { useOrchestrator } from '../../stores/orchestrator'
 import { useChat } from '../../stores/chat'
@@ -9,7 +9,9 @@ import { ToolCallCard } from '../chat/ToolCallCard'
 import { useAgents } from '../../stores/agents'
 import { useApp } from '../../stores/app'
 import { formatCost } from '../../stores/models'
-import { formatTokens } from '../../lib/utils'
+import { cn, formatTokens } from '../../lib/utils'
+import { useAgentLive, type LiveStep } from '../../stores/agent-live'
+import { TokenSummary } from '../usage/TokenSummary'
 import { call, errorMessage } from '../../lib/api'
 import { toast } from '../../stores/toast'
 import { Button } from '../ui/button'
@@ -42,7 +44,7 @@ const ROLE: Record<PlanTask['role'], string> = { research: 'Araştırma', code: 
 
 const money = (v: number | null | undefined): string => (v === null || v === undefined ? 'bilinmiyor' : formatCost(v))
 
-export function OrchestrationCard({ o, compact }: { o: OrchestrationView; compact?: boolean }) {
+export function OrchestrationCard({ o, compact, embedded }: { o: OrchestrationView; compact?: boolean; /** Sohbet kartının içinde: kendi çerçevesi, başlığı ve onay düğmeleri yok */ embedded?: boolean }) {
   const decide = useOrchestrator((s) => s.decide)
   const [open, setOpen] = useState<string | null>(null)
   const [centralOpen, setCentralOpen] = useState(false)
@@ -62,8 +64,8 @@ export function OrchestrationCard({ o, compact }: { o: OrchestrationView; compac
     }
   }
   return (
-    <div data-testid="orchestration-card" data-status={o.status} className="rounded-lg border border-border bg-panel-2 text-[12.5px]">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+    <div data-testid={embedded ? 'orchestration-detail' : 'orchestration-card'} data-status={o.status} className={embedded ? 'text-[12.5px]' : 'rounded-lg border border-border bg-panel-2 text-[12.5px]'}>
+      <div className={cn('flex flex-wrap items-center gap-2 border-b border-border px-3 py-2', embedded && 'hidden')}>
         <Network className="size-4 text-accent" />
         <b>Orchestrator</b>
         <Badge tone={st.tone}>
@@ -108,7 +110,7 @@ export function OrchestrationCard({ o, compact }: { o: OrchestrationView; compac
           {centralOpen && <RoutingDetails r={o.centralRouting} />}
         </div>
       )}
-      {o.summary && <p className="px-3 pb-2">{o.summary}</p>}
+      {o.summary && !embedded && <p className="px-3 pb-2">{o.summary}</p>}
       {o.tasks.length > 0 && (
         <div className="overflow-x-auto px-3 pb-2">
           <table className="w-full min-w-[560px] border-collapse">
@@ -193,12 +195,8 @@ export function OrchestrationCard({ o, compact }: { o: OrchestrationView; compac
         </div>
       )}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-3 py-2 text-muted">
-        <span title="Merkezi modelin planlama, sentez ve doğrudan yürütme çağrıları">
-          Merkezi: {formatTokens(o.usage.central.total)} tk · {formatCost(o.usage.central.costUsd)}
-        </span>
-        <span>
-          Alt ajanlar: {formatTokens(o.usage.subagents.total)} tk · {formatCost(o.usage.subagents.costUsd)}
-        </span>
+        <TokenSummary t={o.usage.central} label="Merkezi" testid="orch-usage-central" />
+        <TokenSummary t={o.usage.subagents} label="Alt ajanlar" testid="orch-usage-subagents" />
         <span data-testid="orchestration-total">
           Toplam: {formatCost(o.usage.total.costUsd)}
           {o.usage.total.unknownCostCalls > 0 && ` (+${o.usage.total.unknownCostCalls} fiyatı bilinmeyen çağrı)`}
@@ -206,7 +204,7 @@ export function OrchestrationCard({ o, compact }: { o: OrchestrationView; compac
         <span>Tahmini: {money(o.estimatedCostUsd)}</span>
         {o.budgetUsd !== null && <span>Görev bütçesi: {formatCost(o.budgetUsd)}</span>}
         {o.error && <span className="text-danger">{o.error}</span>}
-        {o.status === 'awaiting_approval' && (
+        {o.status === 'awaiting_approval' && !embedded && (
           <span className="ml-auto flex gap-2">
             <Button data-testid="plan-approve" size="sm" variant="primary" onClick={() => void decide(o.id, 'approve')}>
               <Check /> Planı onayla
@@ -221,26 +219,157 @@ export function OrchestrationCard({ o, compact }: { o: OrchestrationView; compac
   )
 }
 
-/**
- * Sohbet üstünde: oturumun etkin (veya onay bekleyen) orchestration kaydı. Orchestrator alt ajanlarının araç çağrıları
- * bir spawn_subagent kartına bağlı olmadığından, onay bekleyenler burada gösterilir (onay yine izin motorundan gelir).
- */
-export function ActiveOrchestration({ sessionId }: { sessionId: string }) {
-  const list = useOrchestrator((s) => s.bySession[sessionId])
-  const load = useOrchestrator((s) => s.load)
-  const tools = useChat((s) => s.tools[sessionId])
-  useEffect(() => {
-    void load(sessionId)
-  }, [sessionId, load])
-  const active = list?.find((o) => !['completed', 'failed', 'cancelled', 'rejected'].includes(o.status) && o.mode !== 'direct')
-  if (!active) return null
-  const pending = Object.values(tools ?? {}).filter((t) => t.status === 'pending_approval' && !t.parentToolCallId && t.agentRole)
+// ---------------- Sohbet içi plan kartı (1.0.7) ----------------
+// Orchestrator planı sohbetin içinde, onu başlatan mesajın altında sade bir kart olarak gösterilir: görev listesi,
+// canlı durum ve plan onayı burada. Model/yönlendirme ayrıntıları "Ayrıntılar" ile açılır (tam tablo).
+
+function TaskIcon({ status }: { status: PlanTask['status'] }) {
+  if (status === 'completed')
+    return (
+      <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-accent text-bg">
+        <Check className="size-3" strokeWidth={3} />
+      </span>
+    )
+  if (status === 'running') return <Loader2 className="size-4 shrink-0 animate-spin text-accent" />
+  if (status === 'failed') return <XCircle className="size-4 shrink-0 text-danger" />
+  if (status === 'skipped' || status === 'unsupported' || status === 'cancelled') return <MinusCircle className="size-4 shrink-0 text-subtle" />
+  return <Circle className="size-4 shrink-0 text-subtle" />
+}
+
+/** Çalışan alt ajanın canlı adımları (Claude'daki gibi: yapılanlar ✓, o an yapılan dönen simge) */
+function LiveSteps({ agentId, running }: { agentId: string; running: boolean }) {
+  const live = useAgentLive((s) => s.byId[agentId])
+  if (!live) return running ? <p className="ml-[26px] mt-0.5 text-[11.5px] text-subtle">Başlatılıyor…</p> : null
+  const steps: LiveStep[] = running ? live.steps : live.steps.slice(-3)
+  const action = live.agent.currentAction
+  const showAction = running && action && !steps.some((x) => x.status === 'running')
+  if (!steps.length && !showAction) return null
   return (
-    <div className="max-h-[45vh] space-y-2 overflow-y-auto border-b border-border px-4 py-2">
-      <OrchestrationCard o={active} compact />
-      {pending.map((t) => (
-        <ToolCallCard key={t.id} callRef={{ id: t.id, name: t.name, args: typeof t.args === 'string' ? t.args : JSON.stringify(t.args) }} view={t} />
+    <ul data-testid="task-live" data-agent={agentId} className="ml-[26px] mt-1 flex flex-col gap-0.5 border-l border-border pl-2.5 text-[11.5px]">
+      {steps.map((x) => (
+        <li key={x.id} data-testid="task-live-step" data-status={x.status} className="flex min-w-0 items-center gap-1.5">
+          {x.status === 'running' ? <Loader2 className="size-3 shrink-0 animate-spin text-accent" /> : x.status === 'error' ? <XCircle className="size-3 shrink-0 text-danger" /> : <Check className="size-3 shrink-0 text-subtle" />}
+          <span className={cn('min-w-0 truncate font-mono', x.status === 'running' ? 'text-fg' : 'text-subtle')}>{x.summary}</span>
+        </li>
       ))}
+      {showAction && (
+        <li data-testid="task-live-action" className="flex min-w-0 items-center gap-1.5 text-subtle">
+          <Loader2 className="size-3 shrink-0 animate-spin" />
+          <span className="cp-shimmer min-w-0 truncate">{action}</span>
+        </li>
+      )}
+    </ul>
+  )
+}
+
+const ACTIVE: ReadonlyArray<OrchestrationView['status']> = ['analyzing', 'planning', 'awaiting_approval', 'running', 'synthesizing']
+
+export const ORCH_ACTIVE = ACTIVE
+
+export function ChatOrchestration({ o }: { o: OrchestrationView }) {
+  const decide = useOrchestrator((s) => s.decide)
+  const tools = useChat((s) => s.tools[o.sessionId])
+  const [details, setDetails] = useState(false)
+  const [open, setOpen] = useState<string | null>(null)
+  const st = STATUS[o.status]
+  const done = o.tasks.filter((t) => t.status === 'completed').length
+  const active = ACTIVE.includes(o.status)
+  // Orchestrator alt ajanlarının onay bekleyen araç çağrıları (bir spawn_subagent kartına bağlı değiller) burada gösterilir
+  const pending = active ? Object.values(tools ?? {}).filter((t) => t.status === 'pending_approval' && !t.parentToolCallId && t.agentRole) : []
+  const stop = async (id: string): Promise<void> => {
+    try {
+      const r = await call('agents:control', { id, action: 'cancel' })
+      if (!r.ok) toast.error('Ajan zaten bitmiş.')
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  }
+  return (
+    <div data-testid="orchestration-card" data-status={o.status} className="cp-fade-in rounded-xl border border-border bg-panel px-4 py-3 text-[13px]">
+      <div className="mb-1.5 flex items-center gap-2">
+        <span className="text-[11.5px] font-medium uppercase tracking-wide text-subtle">Plan</span>
+        <span data-testid="orchestration-status" className={cn('text-[11.5px]', st.tone === 'warn' ? 'text-warning' : st.tone === 'danger' ? 'text-danger' : st.tone === 'ok' ? 'text-success' : 'text-subtle')}>
+          {active && o.status !== 'awaiting_approval' && <Loader2 className="mr-1 inline size-3 animate-spin" />}
+          {st.label}
+        </span>
+        {o.tasks.length > 0 && (
+          <span className="ml-auto flex items-center gap-2 text-[11.5px] text-subtle tabular-nums">
+            {done}/{o.tasks.length}
+            <span className="h-1 w-16 overflow-hidden rounded-full bg-panel-2">
+              <span className="block h-full rounded-full bg-accent transition-[width] duration-500 ease-out" style={{ width: `${(done / o.tasks.length) * 100}%` }} />
+            </span>
+          </span>
+        )}
+        <button data-testid="plan-details-toggle" className={cn('text-[11.5px] text-accent hover:underline', o.tasks.length === 0 && 'ml-auto')} onClick={() => setDetails(!details)}>
+          {details ? 'Sade görünüm' : 'Ayrıntılar'}
+        </button>
+      </div>
+      {o.summary && <p className="mb-2 text-muted">{o.summary}</p>}
+      {details ? (
+        <OrchestrationCard o={o} compact embedded />
+      ) : (
+        <ol className="flex flex-col gap-1.5">
+          {o.tasks.map((t) => {
+            const model = t.routing?.modelLabel ?? t.preferredModel?.modelId ?? null
+            return (
+              <li key={t.id} data-testid="plan-task" data-task={t.id} data-status={t.status} className="flex flex-col">
+                <div className="flex items-start gap-2.5">
+                  <span className="mt-0.5">
+                    <TaskIcon status={t.status} />
+                  </span>
+                  <button className="min-w-0 flex-1 text-left" onClick={() => setOpen(open === t.id ? null : t.id)}>
+                    <span className={cn(t.status === 'running' && 'cp-shimmer font-medium', (t.status === 'completed' || t.status === 'pending') && 'text-muted')}>{t.title}</span>
+                    <span className="ml-1.5 text-[11.5px] text-subtle">
+                      · {ROLE[t.role]}
+                      {model ? ` · ${model}` : ''}
+                    </span>
+                  </button>
+                  {t.status === 'running' && t.agentId && (
+                    <button data-testid="task-stop" className="shrink-0 text-[11.5px] text-subtle hover:text-danger" onClick={() => void stop(t.agentId!)} title="Yalnızca bu alt ajanı durdurur">
+                      <Square className="inline size-3" /> Durdur
+                    </button>
+                  )}
+                </div>
+                {t.agentId && (t.status === 'running' || open === t.id) && <LiveSteps agentId={t.agentId} running={t.status === 'running'} />}
+                {(t.status === 'failed' || t.status === 'skipped' || t.status === 'unsupported') && t.error && <span className="ml-[26px] text-[11.5px] text-subtle">{t.error}</span>}
+                {open === t.id && (
+                  <div className="ml-[26px] mt-1 space-y-1 text-[12px] text-muted">
+                    <p className="whitespace-pre-wrap text-fg">{t.description}</p>
+                    <p>Beklenen çıktı: {t.expectedOutput}</p>
+                    {t.result && <pre data-testid="task-result" className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-panel-2 p-2 text-[11.5px] text-fg">{t.result}</pre>}
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ol>
+      )}
+      {pending.length > 0 && (
+        <div className="mt-2 space-y-2">
+          {pending.map((t) => (
+            <ToolCallCard key={t.id} callRef={{ id: t.id, name: t.name, args: typeof t.args === 'string' ? t.args : JSON.stringify(t.args) }} view={t} />
+          ))}
+        </div>
+      )}
+      {o.status === 'awaiting_approval' && (
+        <div data-testid="plan-approval" className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-2.5">
+          <span className="text-[12.5px] text-muted">Bu planı uygulayayım mı?</span>
+          <span className="ml-auto flex gap-2">
+            <Button data-testid="plan-approve" size="sm" variant="primary" onClick={() => void decide(o.id, 'approve')}>
+              <Check /> Onayla
+            </Button>
+            <Button data-testid="plan-reject" size="sm" variant="ghost" onClick={() => void decide(o.id, 'reject')}>
+              <X /> Reddet
+            </Button>
+          </span>
+        </div>
+      )}
+      {(o.error || o.usage.total.calls > 0) && (
+        <div className="mt-2 flex flex-wrap gap-x-3 text-[11.5px] text-subtle">
+          {o.error && <span className="text-danger">{o.error}</span>}
+          {o.usage.total.calls > 0 && <TokenSummary t={o.usage.total} label="Kullanım" testid="orch-usage-total" />}
+        </div>
+      )}
     </div>
   )
 }

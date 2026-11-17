@@ -4,6 +4,10 @@ import { Check, ChevronRight, CornerDownLeft } from 'lucide-react'
 import type { PlanStep, ToolCallRef, ToolCallView } from '@shared/types'
 import { useChat } from '../../stores/chat'
 import { cn } from '../../lib/utils'
+import { useOrchestrator } from '../../stores/orchestrator'
+import { useAgentLive } from '../../stores/agent-live'
+import { ORCH_ACTIVE } from '../agents/OrchestrationPanel'
+import type { AgentView } from '@shared/types'
 
 // ---------------- Plan kartı ----------------
 
@@ -96,12 +100,45 @@ export function ActivityLine({ sessionId, startedAt }: { sessionId: string; star
   }, [tools])
   const since = running ? (starts.current.get(running.id) ?? startedAt) : startedAt
   const secs = useElapsed(since)
-  const label = !running ? 'Düşünüyor' : running.name === 'ask_user' ? 'Yanıtınızı bekliyor' : 'Çalıştırılıyor'
+  // Alt ajanlı plan çalışıyorsa satır o anki aşamayı söyler (yalnızca "Düşünüyor" yerine)
+  const orch = useOrchestrator((s) => s.bySession[sessionId]?.find((o) => o.mode !== 'direct' && ORCH_ACTIVE.includes(o.status)) ?? null)
+  // Ana ajanın canlı durumu (ör. "Model yanıtı bekleniyor") ve son yaptığı iş
+  const main = useAgentLive((s) => {
+    let best: AgentView | null = null
+    for (const v of Object.values(s.byId)) {
+      const a = v.agent
+      if (a.rootSessionId === sessionId && !a.parentAgentId && a.startedAt && a.startedAt >= startedAt - 5000 && (!best || a.createdAt > best.createdAt)) best = a
+    }
+    return best
+  })
+  let phase = 'thinking'
+  let label = 'Düşünüyor'
+  let detail: string | null = null
+  // Orchestrator alt ajanının aracı (agentRole) aşamanın önüne geçmez; aşama etiketinin ayrıntısı olur
+  if (running && !(orch && running.agentRole)) {
+    phase = running.name === 'ask_user' ? 'ask' : 'tool'
+    label = running.name === 'ask_user' ? 'Yanıtınızı bekliyor' : 'Çalıştırılıyor'
+    detail = running.name === 'ask_user' ? null : running.summary
+  } else if (orch) {
+    phase = `orch-${orch.status}`
+    const done = orch.tasks.filter((t) => t.status === 'completed').length
+    const active = orch.tasks.filter((t) => t.status === 'running')
+    if (orch.status === 'analyzing') label = 'İstek analiz ediliyor'
+    else if (orch.status === 'planning') label = 'Plan hazırlanıyor'
+    else if (orch.status === 'awaiting_approval') label = 'Plan onayınızı bekliyor'
+    else if (orch.status === 'synthesizing') label = 'Sonuçlar birleştiriliyor'
+    else {
+      label = `Alt ajanlar çalışıyor · ${done}/${orch.tasks.length}`
+      detail = active.map((t) => t.title).join(' · ') || null
+    }
+  } else if (main) {
+    detail = [main.modelId, main.currentAction ?? (main.lastAction ? `son: ${main.lastAction}` : null)].filter(Boolean).join(' · ') || null
+  }
   return (
-    <div data-testid="activity-line" className="cp-fade-in flex min-w-0 items-center gap-2.5 py-1 text-[13px] text-muted">
+    <div data-testid="activity-line" data-phase={phase} className="cp-fade-in flex min-w-0 items-center gap-2.5 py-1 text-[13px] text-muted">
       <Spinner />
       <span className="cp-shimmer shrink-0 font-medium">{label}</span>
-      {running && running.name !== 'ask_user' && <span className="min-w-0 truncate font-mono text-[12px] text-subtle">{running.summary}</span>}
+      {detail && <span data-testid="activity-detail" className={cn('min-w-0 truncate text-[12px] text-subtle', running && 'font-mono')}>{detail}</span>}
       <span className="shrink-0 text-[12px] text-subtle tabular-nums">{fmt(secs)}</span>
       {running && <ChevronRight className="size-3.5 shrink-0 text-subtle" />}
     </div>

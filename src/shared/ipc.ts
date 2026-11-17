@@ -39,6 +39,7 @@ import type {
   UsageFilters,
   UsageRecordView,
   UsageSummary,
+  SessionUsageView,
   AppInfo,
   AppSettings,
   ApprovalDecision,
@@ -247,6 +248,7 @@ export interface InvokeMap {
   'agents:get': { in: { id: string }; out: AgentDetail }
   'agents:control': { in: { id: string; action: 'pause' | 'resume' | 'cancel' | 'retry' }; out: { ok: boolean; requestId?: string } }
   'usage:summary': { in: { filters: UsageFilters }; out: UsageSummary }
+  'usage:session': { in: { sessionId: string }; out: SessionUsageView }
   'usage:records': { in: { filters: UsageFilters; limit?: number }; out: UsageRecordView[] }
   'budgets:list': { in: void; out: BudgetStatus[] }
   'budgets:save': {
@@ -512,6 +514,7 @@ export const INVOKE_CHANNELS = [
   'agents:get',
   'agents:control',
   'usage:summary',
+  'usage:session',
   'usage:records',
   'budgets:list',
   'budgets:save',

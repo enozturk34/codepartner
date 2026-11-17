@@ -2,6 +2,29 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
+## 1.0.7
+
+Tarih: 2026-11-17 · Önceki sürüm: 1.0.6 · Kurulum dosyası: `CodePartner-Setup-1.0.7.exe` · Veritabanı şeması değişmedi (13)
+
+### Plan onayı ve ilerleme sohbetin içinde
+- Orchestrator planı artık sohbetin üstünde büyük bir panel olarak değil, isteği yazan mesajın altında sade bir kart olarak gösterilir: görev listesi, ilerleme çubuğu ve "Bu planı uygulayayım mı?" sorusuyla **Onayla / Reddet**. Model ve yönlendirme tablosu **Ayrıntılar**'da.
+- Çalışan her alt ajanın altında yaptığı adımlar canlı listelenir (biten adım ✓, o an yapılan dönen simge, hata ✗); çalışan görev tek tuşla durdurulabilir.
+- Etkinlik satırı yalnızca "Düşünüyor" demez: "Plan hazırlanıyor", "Alt ajanlar çalışıyor · 2/5 · Siteyi kodla", "Sonuçlar birleştiriliyor" gibi o anki aşamayı ve ana ajanın modelini/işini gösterir.
+- Onay bekleyen plan her zaman görünür alana kaydırılır.
+
+### Intelligent modda model seçimi
+- Kısa bir istek ("taksi sitesi yap") artık Haiku'ya düşmez: site, arayüz, tasarım, oyun ve uygulama işleri seçilen modelle (ör. Opus 5.5, Fable) yapılır.
+- "Beğenmedim, daha iyisini yap" gibi istekler seçilen modele çıkar.
+- Kod işleri en az Sonnet ile; Haiku yalnızca soru, özet, arama gibi işlerde. Araştırma, test ve inceleme görevleri ucuz kademede kalır.
+
+### Claude efor seçimi
+- Ayarlar → Claude: **Efor (ana görev)** ve **Efor (alt ajanlar ve plan)** — Varsayılan / Düşük / Orta / Yüksek / Çok yüksek / En yüksek. Alt ajanların varsayılanı Orta (küçük işlerde gereksiz token harcamasını önler). CLI'a `--effort` olarak verilir; kurulu CLI desteklemiyorsa eklenmez ve uyarı gösterilir.
+- Planlayıcı küçük ve orta işlerde az görev çıkarır (araştırma, test, inceleme ve düzeltme ayrı ayrı bölünmez).
+
+### Kullanım paneli ve token dökümü
+- Üstteki "Bağlam" göstergesine tıklayınca sağ panelde **Kullanım**: son model çağrısına giden bağlamın dökümü (sistem istemi, araç tanımları, MCP, hafıza, ilgili dosyalar, mesajlar, boş alan), oturumun yeni giriş / önbellekten okunan / önbelleğe yazılan / çıkış tokenları, önbellek isabeti, ücret (abonelik, yerel veya tutar); model ve ajan bazında.
+- Plan kartlarında ve Ajan Merkezi'ndeki plan ayrıntısında token kullanımı "yeni · önbellek · çıkış · ücret" olarak ayrı gösterilir (önbellek okuması toplamı şişiriyordu).
+
 ## 1.0.6
 
 Tarih: 2026-11-17 · Önceki sürüm: 1.0.5 · Kurulum dosyası: `CodePartner-Setup-1.0.6.exe` · Veritabanı şeması değişmedi (13)

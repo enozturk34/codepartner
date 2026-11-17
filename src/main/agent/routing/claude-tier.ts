@@ -29,10 +29,56 @@ export interface ClaudeTierChoice {
   reason: string
 }
 
-/** İşin karmaşıklığına göre kademe: basit → Haiku, orta → Sonnet, karmaşık → seçilen model (üst sınır aşılmaz) */
-export function claudeTierFor(complexity: Complexity, selected: string | null | undefined): ClaudeTierChoice {
+// 1.0.7: kısa bir istek ("taksi sitesi yap") karmaşıklık tahmininde "basit" çıkıp Haiku'ya düşüyordu. Artık:
+// kalite gerektiren işler (site, arayüz, tasarım, oyun, uygulama…) ve "beğenmedim, daha iyisini yap" istekleri seçilen
+// modelle; kod/üretim işleri en az Sonnet ile; Haiku yalnızca soru, özet, arama gibi işlerde.
+// Türkçe (İ→i, I→ı) ve İngilizce (LANDING→landing) küçük harf birlikte denenir
+const lower = (s: string): string => `${s.toLocaleLowerCase('tr')}\n${s.toLowerCase()}`
+
+/** Görsel/ürün kalitesi sonucu belirleyen işler */
+export function qualitySensitive(text: string): boolean {
+  return /(web ?sitesi|websitesi|\bsite|website|landing|açılış sayfa|ana ?sayfa|arayüz|\bui\b|\bux\b|tasarım|tasarla|design|görsel|animasyon|oyun|\bgame|uygulama|\bapp\b|dashboard|frontend|ön ?yüz|logo|portfolyo|portfolio|e-?ticaret|mağaza|three\.?js|\b3d\b|tailwind|\bcss\b)/.test(lower(text))
+}
+
+/** Bir şey üreten/değiştiren iş (yalnızca soru/özet değil) */
+export function buildsSomething(text: string): boolean {
+  return /(\byap\b|yapar mısın|oluştur|geliştir|kodla|\byaz\b|yazar mısın|hazırla|\bkur\b|\bekle\b|düzelt|uygula|refactor|implement|build|create|make|write|\bfix\b|\badd\b)/.test(lower(text))
+}
+
+/** Kullanıcı önceki sonuçtan memnun değil / daha iyisini istiyor */
+export function wantsBetter(text: string): boolean {
+  return /(beğenmed|begenmed|beğenmiyorum|daha iyi|daha güzel|daha düzgün|düzgün bir|dandik|kötü|berbat|olmamış|olmadı|baştan yap|yeniden yap|tekrar yap|çirkin|amatör|profesyonel|kalitesiz|özensiz|not good|better|ugly|redo)/.test(lower(text))
+}
+
+export interface TierHints {
+  /** Görevin metni */
+  text?: string
+  /** Kullanıcının son mesajı (kalite ve memnuniyetsizlik sinyali) */
+  userText?: string
+  role?: string | null
+}
+
+/** İşin karmaşıklığına ve türüne göre kademe (seçilen model üst sınır, asla aşılmaz) */
+export function claudeTierFor(complexity: Complexity, selected: string | null | undefined, hints: TierHints = {}): ClaudeTierChoice {
   const cap = capOf(selected)
-  const want: ClaudeFamily = complexity === 'simple' ? 'haiku' : complexity === 'moderate' ? 'sonnet' : cap
+  const text = `${hints.text ?? ''}\n${hints.userText ?? ''}`
+  let want: ClaudeFamily = complexity === 'simple' ? 'haiku' : complexity === 'moderate' ? 'sonnet' : cap
+  let why = `İş ${COMPLEXITY_LABEL[complexity]}`
+  // Kalite sinyali yalnızca sonucu üreten işe uygulanır (doğrudan iş, kod, yaratıcı); araştırma/test/inceleme
+  // görevleri isteğin tamamı "site" olsa da ucuz kademede kalır (kota/ücret)
+  const producer = !hints.role || hints.role === 'code' || hints.role === 'creative' || hints.role === 'design'
+  if (!producer) {
+    // karmaşıklık kademesi aynen
+  } else if (hints.userText && wantsBetter(hints.userText)) {
+    want = cap
+    why = 'Önceki sonuç beğenilmedi, daha iyisi istendi'
+  } else if (qualitySensitive(text) || hints.role === 'design') {
+    want = cap
+    why = 'Sonucun kalitesi önemli (site/arayüz/tasarım)'
+  } else if (want === 'haiku' && (buildsSomething(text) || hints.role === 'code')) {
+    want = 'sonnet'
+    why = 'Kod/üretim işi (en az Sonnet)'
+  }
   const family = RANK[want] <= RANK[cap] ? want : cap
   const downshifted = family !== cap
   const model = downshifted ? family : selected && selected !== 'default' ? selected : family
@@ -40,9 +86,7 @@ export function claudeTierFor(complexity: Complexity, selected: string | null | 
     model,
     family,
     downshifted,
-    reason: downshifted
-      ? `İş ${COMPLEXITY_LABEL[complexity]} olduğu için Claude ${LABEL[family]} kullanıldı (seçilen ${LABEL[cap]} üst sınır; daha az kota/ücret).`
-      : `İş ${COMPLEXITY_LABEL[complexity]}: seçilen Claude ${LABEL[cap]} kullanıldı.`
+    reason: downshifted ? `${why}: Claude ${LABEL[family]} kullanıldı (seçilen ${LABEL[cap]} üst sınır; daha az kota/ücret).` : `${why}: seçilen Claude ${LABEL[cap]} kullanıldı.`
   }
 }
 

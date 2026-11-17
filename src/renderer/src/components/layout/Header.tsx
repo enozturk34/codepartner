@@ -159,10 +159,15 @@ function ContextMeter({ currentRef }: { currentRef: ModelRef | null }) {
   const hasCost = (messages ?? []).some((m) => m.meta?.costUsd !== undefined)
   return (
     <div className="flex shrink-0 items-center gap-2 whitespace-nowrap text-[11px] text-muted">
-      <span title={max ? `Tahmini bağlam kullanımı: ~${used} / ${max} token` : 'Tahmini bağlam kullanımı (modelin bağlam penceresi bilinmiyor)'}>
+      <button
+        data-testid="context-meter"
+        className="rounded px-0.5 hover:bg-hover hover:text-fg"
+        onClick={() => useEditor.getState().setRightTab('usage')}
+        title={`${max ? `Tahmini bağlam kullanımı: ~${used} / ${max} token` : 'Tahmini bağlam kullanımı (modelin bağlam penceresi bilinmiyor)'} — ayrıntılar, önbellek ve ücret için tıklayın`}
+      >
         Bağlam ~{formatTokens(used)}
         {max ? ` / ${formatTokens(max)}` : ''}
-      </span>
+      </button>
       {max && (
         <span className="h-1.5 w-16 overflow-hidden rounded-full bg-elevated">
           <span className={cn('block h-full rounded-full', pct > 85 ? 'bg-warning' : 'bg-accent')} style={{ width: `${pct}%` }} />

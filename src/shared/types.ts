@@ -362,6 +362,9 @@ export interface ComputerStatus {
   stopShortcut: string | null
 }
 
+export type ClaudeEffort = 'default' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export const CLAUDE_EFFORTS: readonly ClaudeEffort[] = ['default', 'low', 'medium', 'high', 'xhigh', 'max']
+
 /** Claude Agent arka ucu (Aşama 9.2) — resmi Claude Code CLI, yalnızca Anthropic API anahtarıyla */
 export interface ClaudeAgentSettings {
   /** Alt ajan rolü başına arka uç; varsayılan CodePartner'ın kendi döngüsü ('native') */
@@ -370,6 +373,10 @@ export interface ClaudeAgentSettings {
   model: string
   /** CLI `--max-turns` */
   maxTurns: number
+  /** 1.0.7: CLI `--effort` (düşünme eforu); 'default' → CLI/Claude Code ayarı. Ana ajan ve doğrudan iş */
+  effort: ClaudeEffort
+  /** 1.0.7: Orchestrator alt ajanları ve plan görevleri için efor (küçük işlerde token tasarrufu) */
+  subagentEffort: ClaudeEffort
   /** Proje içeriğinin Anthropic'e gönderileceği onaylandı mı (bulut veri paylaşımı) */
   dataAck: boolean
   /** Kimlik doğrulama: API anahtarı (varsayılan) veya uygunluk kontrolünden geçmiş abonelik (Aşama 9.7) */

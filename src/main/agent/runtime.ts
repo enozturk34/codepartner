@@ -12,6 +12,9 @@ import { composeUserContent, type ChatAttachmentStore } from '../attachments/cha
 import type {
   AgentEventType,
   AgentLiveEvent,
+  AgentRoleId,
+  ContextSnapshot,
+  SessionUsageView,
   AgentStatus,
   BudgetApprovalRequest,
   BudgetEvent,
@@ -94,6 +97,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import { saveClaudeRateLimit } from '../usage/accounts'
 import { estimateTextTokens } from '@shared/token-estimate'
+import { rowTotals } from '../persistence/agent-repos'
 import { Orchestrator, isContextError, type CentralModel, type OrchestrationRecord } from './orchestrator/engine'
 import { capabilityStatus } from './orchestrator/capabilities'
 import type { ModelCandidate } from './orchestrator/plan'
@@ -329,6 +333,8 @@ export class AgentRuntime {
   /** Alt ajan (spawn çağrısı) → yaptığı araç çağrıları */
   private readonly subCalls = new Map<string, Set<string>>()
   private readonly plans = new Map<string, PlanStep[]>()
+  /** 1.0.7: oturum başına ana ajanın son bağlam dökümü (Kullanım paneli) */
+  private readonly contexts = new Map<string, ContextSnapshot>()
   private readonly stream: StreamFn
   private readonly handles = new Map<string, AgentHandle>()
   private readonly budgetWaits = new Map<string, { request: BudgetApprovalRequest; resolve: (d: 'continue' | 'stop') => void }>()
@@ -1277,6 +1283,26 @@ export class AgentRuntime {
     }
     let system = await systemFor()
     const requestContext = protocol === 'none' ? null : contextForRequest(relevant)
+    if (main) {
+      // 1.0.7: Kullanım paneli için bağlam dökümü (tahmini token; araç tanımları JSON olarak gönderildiği gibi sayılır)
+      const mem = estimateTextTokens(memorySection(memory) ?? '')
+      const toolsOf = (mcp: boolean): number =>
+        protocol === 'native' ? estimateTextTokens(JSON.stringify(specs.filter((x) => x.function.name.startsWith('mcp__') === mcp))) : 0
+      this.recordContext(run.sessionId, {
+        providerId,
+        modelId,
+        backend: 'native',
+        window: model?.capabilities.contextLength ?? null,
+        parts: [
+          { id: 'system', label: 'Sistem istemi', tokens: Math.max(0, estimateTextTokens(system) - mem) },
+          { id: 'memory', label: 'Proje hafızası', tokens: mem },
+          { id: 'tools', label: 'Araç tanımları', tokens: toolsOf(false) },
+          { id: 'mcp', label: 'MCP araçları', tokens: toolsOf(true) },
+          { id: 'files', label: 'İlgili dosyalar', tokens: estimateTextTokens(requestContext ?? '') },
+          { id: 'messages', label: 'Mesajlar', tokens: repos.messages.list(sid).reduce((n, m) => n + estimateTextTokens(m.content), 0) }
+        ]
+      })
+    }
     const budget = Math.floor((model?.capabilities.contextLength ?? DEFAULT_CONTEXT) * 0.75)
     const imageOpts = {
       vision,
@@ -2057,11 +2083,30 @@ export class AgentRuntime {
       appendSystemPrompt: `CodePartner adlı uygulamanın ${label.toLocaleLowerCase('tr-TR')} olarak çalışıyorsun. Dosya, terminal ve Git işlemleri için YALNIZCA codepartner MCP araçlarını kullan (yollar proje köküne göre göreli). Yalnızca verilen görevi yap; bitince ana ajana yönelik kısa bir Türkçe rapor yaz (Özet, Bulgular/Yapılanlar, Kalan sorunlar).`,
       maxBudgetUsd: auth === 'api_key' && remaining.length ? Math.min(...remaining) : null,
       version: st.version,
+      // 1.0.7: ana ajan/doğrudan iş → effort; alt ajan ve plan görevleri → subagentEffort (varsayılan orta)
+      effort: a.role ? cfg.subagentEffort : cfg.effort,
+      supportsEffort: st.supportsEffort,
       images: a.images
     })
+    if (!a.role) {
+      // 1.0.7: Kullanım paneli — CodePartner'ın gönderdiği kısımlar; CLI'ın kendi sistem istemi/araçları bildirilmez
+      const sp = args.indexOf('--append-system-prompt')
+      this.recordContext(run.sessionId, {
+        providerId: 'claude-agent',
+        modelId: cfg.model || 'CLI varsayılanı',
+        backend: 'claude-agent',
+        window: null,
+        parts: [
+          { id: 'claude-prompt', label: 'Görev ve son konuşma', tokens: estimateTextTokens(prompt) },
+          { id: 'claude-system', label: 'Ek sistem istemi', tokens: sp >= 0 ? estimateTextTokens(args[sp + 1] ?? '') : 0 }
+        ],
+        note: "Claude Code'un kendi sistem istemi, araç tanımları ve tur içi bağlamı CLI tarafından yönetilir; gerçek miktar kullanımdaki önbellek okumasında görünür."
+      })
+    }
     const env = buildClaudeEnv(process.env, auth === 'api_key' ? key : null, claude.env?.() ?? {})
     const requestedAt = Date.now()
-    this.setStatus(h, 'planning', { currentAction: 'Claude Agent çalışıyor' }, 'PlanningStarted', { step: 1, model: cfg.model || 'CLI varsayılanı', backend: 'claude-agent', auth })
+    const effortUsed = st.supportsEffort && (a.role ? cfg.subagentEffort : cfg.effort) !== 'default' ? (a.role ? cfg.subagentEffort : cfg.effort) : null
+    this.setStatus(h, 'planning', { currentAction: `Claude Agent çalışıyor${effortUsed ? ` · efor ${effortUsed}` : ''}` }, 'PlanningStarted', { step: 1, model: cfg.model || 'CLI varsayılanı', backend: 'claude-agent', auth, effort: effortUsed })
     const stdin = claudeUsesStdin({ prompt, images: a.images }) ? claudeStdinMessage({ prompt, images: a.images }) : undefined
     const proc = startClaudeProcess({ command: claude.command?.command ?? st.path, prefixArgs: claude.command?.prefixArgs, args, cwd: root, env, signal: h.signal, stdin })
     let text = ''
@@ -2196,6 +2241,25 @@ export class AgentRuntime {
   }
 
   /** Oturumun orchestrator kayıtları (yeniden eskiye), gerçek kullanım toplamlarıyla */
+  private recordContext(sessionId: string, c: Omit<ContextSnapshot, 'at' | 'total'>): void {
+    this.contexts.set(sessionId, { ...c, at: Date.now(), total: c.parts.reduce((n, p) => n + p.tokens, 0) })
+  }
+
+  /** 1.0.7: oturumun kullanım dökümü (model ve rol bazında; önbellek ayrı) ve son bağlam görüntüsü */
+  sessionUsage(sessionId: string): SessionUsageView {
+    const u = this.d.repos.usage
+    const totals = u.totalsForSession(sessionId)
+    const byModel = u
+      .grouped({ sessionId }, 'u.provider_id, u.model_id')
+      .map((r) => ({ providerId: (r.provider_id as string | null) ?? null, modelId: (r.model_id as string | null) ?? null, totals: rowTotals(r) }))
+      .sort((a, b) => b.totals.total - a.totals.total)
+    const byRole = u
+      .grouped({ sessionId }, 'a.role')
+      .map((r) => ({ role: (r.role as AgentRoleId | null) ?? null, totals: rowTotals(r) }))
+      .sort((a, b) => b.totals.total - a.totals.total)
+    return { totals, byModel, byRole, context: this.contexts.get(sessionId) ?? null }
+  }
+
   orchestrations(sessionId: string, limit = 20): OrchestrationView[] {
     return this.d.repos.orchestrations.listBySession(sessionId, limit).map((o) => this.orchestrationView(o))
   }
@@ -2465,7 +2529,7 @@ export class AgentRuntime {
     const mcpConfigPath = path.join(cfgDir, 'mcp.json')
     writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: {} }), { encoding: 'utf8', mode: 0o600 })
     const cliModel = modelOverride && modelOverride !== 'default' ? modelOverride : cfg.model || null
-    const args = buildClaudeArgs({ prompt: user, mcpConfigPath, auth, model: cliModel, maxTurns: 1, appendSystemPrompt: system, maxBudgetUsd: null, version: st.version })
+    const args = buildClaudeArgs({ prompt: user, mcpConfigPath, auth, model: cliModel, maxTurns: 1, appendSystemPrompt: system, maxBudgetUsd: null, version: st.version, effort: settings.get().claudeAgent.subagentEffort, supportsEffort: st.supportsEffort })
     const env = buildClaudeEnv(process.env, auth === 'api_key' ? key : null, claude.env?.() ?? {})
     const requestedAt = Date.now()
     const stdin = claudeUsesStdin({ prompt: user }) ? claudeStdinMessage({ prompt: user }) : undefined
@@ -2577,6 +2641,7 @@ export class AgentRuntime {
         // Aşama 10.6: Manual → görev başına yönlendirme yok (tüm görevler seçili modelle); Free → yalnızca doğrulanmış $0 adaylar
         routingOff: run.mode === 'manual',
         intelligent: run.mode === 'intelligent',
+        userText: [...repos.messages.list(run.sessionId)].reverse().find((m) => m.role === 'user')?.content ?? task,
         decide: run.mode === 'free' ? (i) => this.freeDecide(i, h.signal) : undefined,
         backendFor: (role) => this.backendFor(run, role),
         fallbackAllowed: run.mode === 'free' ? (ref) => this.guard.precheck(ref, undefined).ok || ref.providerId === 'openrouter' : undefined
@@ -2635,14 +2700,14 @@ export class AgentRuntime {
         if (central.kind === 'claude') {
           // 1.0.5: Intelligent → işin karmaşıklığına göre Claude kademesi (seçilen model üst sınır); diğer modlarda seçilen model
           let model = central.ref.modelId
+          const lastUserMsg = [...this.d.repos.messages.list(run.sessionId)].reverse().find((m) => m.role === 'user')
           if (run.mode === 'intelligent') {
-            const tier = claudeTierFor(analysis.complexity, central.ref.modelId)
+            const tier = claudeTierFor(analysis.complexity, central.ref.modelId, { text: task, userText: lastUserMsg?.content })
             model = tier.model
             this.tracker.update(h.id, { modelId: tier.model })
             this.tracker.event(h.id, 'PlanNote', { orchestrationId: routingState.orchestrationId, note: tier.reason, claudeModel: tier.model, downshifted: tier.downshifted, complexity: analysis.complexity })
             log.info(`Claude kademesi: ${tier.model} (${analysis.complexity}; seçilen ${central.ref.modelId})`)
           }
-          const lastUserMsg = [...this.d.repos.messages.list(run.sessionId)].reverse().find((m) => m.role === 'user')
           const { final } = await this.claudeLoop(run, h, { role: null, task, instruction: this.recentContext(run.sessionId), images: this.userImages(lastUserMsg) }, run.sessionId, {
             lockOwner: owner,
             parentToolCallId: null,

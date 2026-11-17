@@ -2,7 +2,7 @@
 // Marka kuralı: CodePartner kendini "Claude Code" olarak sunmaz; arayüzde "Claude Agent" / "Powered by Claude" kullanılır.
 import { useEffect, useState, type ReactNode } from 'react'
 import { AlertTriangle, Check, ExternalLink, KeyRound, LogIn, RefreshCw } from 'lucide-react'
-import type { ClaudeAgentStatus, SubagentRole } from '@shared/types'
+import type { ClaudeAgentStatus, ClaudeEffort, SubagentRole } from '@shared/types'
 import { call, errorMessage } from '../../lib/api'
 import { cn } from '../../lib/utils'
 import { toast } from '../../stores/toast'
@@ -410,6 +410,15 @@ export function ClaudeAgentSection() {
         <Row label="Model" desc="CLI --model değeri (sonnet, opus, haiku, fable veya tam ad). Boş: CLI varsayılanı.">
           <Input defaultValue={cfg.model} className="h-8 w-40" onBlur={(e) => e.target.value !== cfg.model && void updateSettings({ claudeAgent: { model: e.target.value.trim() } })} />
         </Row>
+        <Row
+          label="Efor (ana görev)"
+          desc="Claude'un ne kadar düşüneceği (CLI --effort). Yüksek efor daha iyi sonuç ama daha çok token/kota harcar. Varsayılan: Claude Code'daki /effort ayarın ya da modelin varsayılanı."
+        >
+          <EffortSelect testid="claude-effort" value={cfg.effort} supported={st?.cli.supportsEffort} onChange={(v) => void updateSettings({ claudeAgent: { effort: v } })} />
+        </Row>
+        <Row label="Efor (alt ajanlar ve plan)" desc="Orchestrator alt ajanları, plan görevleri ve plan çıkarma için. Orta, küçük işlerde gereksiz token harcamasını önler.">
+          <EffortSelect testid="claude-subagent-effort" value={cfg.subagentEffort} supported={st?.cli.supportsEffort} onChange={(v) => void updateSettings({ claudeAgent: { subagentEffort: v } })} />
+        </Row>
         <Row label="En fazla tur" desc="CLI --max-turns">
           <Input type="number" defaultValue={cfg.maxTurns} className="h-8 w-20" onBlur={(e) => Number(e.target.value) !== cfg.maxTurns && void updateSettings({ claudeAgent: { maxTurns: Number(e.target.value) } })} />
         </Row>
@@ -426,5 +435,29 @@ export function ClaudeAgentSection() {
         }}
       />
     </>
+  )
+}
+
+const EFFORT_LABEL: Record<ClaudeEffort, string> = {
+  default: 'Varsayılan (Claude Code ayarı)',
+  low: 'Düşük',
+  medium: 'Orta',
+  high: 'Yüksek',
+  xhigh: 'Çok yüksek (xhigh)',
+  max: 'En yüksek (max)'
+}
+
+function EffortSelect({ value, onChange, supported, testid }: { value: ClaudeEffort; onChange: (v: ClaudeEffort) => void; supported?: boolean; testid: string }) {
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <select data-testid={testid} className="h-8 rounded-md border border-border bg-panel px-2 text-[12.5px]" value={value} onChange={(e) => onChange(e.target.value as ClaudeEffort)}>
+        {(Object.keys(EFFORT_LABEL) as ClaudeEffort[]).map((k) => (
+          <option key={k} value={k}>
+            {EFFORT_LABEL[k]}
+          </option>
+        ))}
+      </select>
+      {supported === false && <span className="text-[11px] text-warning">Kurulu Claude CLI efor seçimini desteklemiyor; güncelleyin.</span>}
+    </div>
   )
 }

@@ -11,7 +11,7 @@ interface EditorState {
   open: boolean
   doc: EditorDoc | null
   rightPanel: boolean
-  rightTab: 'plan' | 'changes' | 'tools' | 'checkpoints'
+  rightTab: 'plan' | 'changes' | 'tools' | 'checkpoints' | 'usage'
   openFile(path: string): Promise<void>
   openChange(changeId: string): Promise<void>
   setContent(content: string): void

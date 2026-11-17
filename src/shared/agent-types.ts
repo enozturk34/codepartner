@@ -85,6 +85,9 @@ export interface TokenTotals {
   unknownCostCalls: number
   /** Maliyeti tahmini olan çağrılar (eksik önbellek fiyatı, istemci tarafı tahmin vb.) */
   estimatedCostCalls: number
+  /** 1.0.7: abonelikle (ücretsiz, kotadan) yapılan çağrılar ve yerel model çağrıları */
+  subscriptionCalls?: number
+  localCalls?: number
 }
 
 export const EMPTY_TOTALS: TokenTotals = {
@@ -113,8 +116,15 @@ export function addTotals(a: TokenTotals, b: TokenTotals): TokenTotals {
     costUsd: a.costUsd + b.costUsd,
     unknownUsageCalls: a.unknownUsageCalls + b.unknownUsageCalls,
     unknownCostCalls: a.unknownCostCalls + b.unknownCostCalls,
-    estimatedCostCalls: a.estimatedCostCalls + b.estimatedCostCalls
+    estimatedCostCalls: a.estimatedCostCalls + b.estimatedCostCalls,
+    subscriptionCalls: (a.subscriptionCalls ?? 0) + (b.subscriptionCalls ?? 0),
+    localCalls: (a.localCalls ?? 0) + (b.localCalls ?? 0)
   }
+}
+
+/** 1.0.7: giriş tokenı önbellek dahil kaydedilir; yeni (önbelleksiz) giriş = giriş − önbellek okuma − önbellek yazma */
+export function tokenParts(t: TokenTotals): { fresh: number; cacheRead: number; cacheWrite: number; output: number } {
+  return { fresh: Math.max(0, t.input - t.cached - t.cacheWrite), cacheRead: t.cached, cacheWrite: t.cacheWrite, output: t.output }
 }
 
 export interface AgentView {
@@ -354,6 +364,8 @@ export interface ClaudeAgentStatus {
     version: string | null
     /** `claude auth status` genel bilgisi (token içermez) */
     auth: { loggedIn: boolean; authMethod: string | null; apiProvider: string | null } | null
+    /** 1.0.7: CLI `--effort` destekliyor mu */
+    supportsEffort?: boolean
     error?: string
   }
   installUrl: string
@@ -595,4 +607,28 @@ export interface UnifiedCostReport {
   pricingVersions: number
   cheapestModel: PerfHighlight | null
   bestByCategory: Array<{ category: TaskCategory; best: PerfHighlight | null }>
+}
+
+// ---------- 1.0.7: oturum bağlamı ve kullanım paneli ----------
+export type ContextPartId = 'system' | 'memory' | 'tools' | 'mcp' | 'files' | 'messages' | 'claude-prompt' | 'claude-system'
+
+/** Ana ajanın son model çağrısına giden bağlamın tahmini dökümü (token, karakter tabanlı tahmin) */
+export interface ContextSnapshot {
+  at: number
+  providerId: string
+  modelId: string
+  backend: AgentBackend
+  /** Modelin bağlam penceresi (bilinmiyorsa null) */
+  window: number | null
+  parts: Array<{ id: ContextPartId; label: string; tokens: number }>
+  total: number
+  /** Claude Code CLI: kendi sistem istemi ve araçları CodePartner'a bildirilmez */
+  note?: string
+}
+
+export interface SessionUsageView {
+  totals: TokenTotals
+  byModel: Array<{ providerId: string | null; modelId: string | null; totals: TokenTotals }>
+  byRole: Array<{ role: AgentRoleId | null; totals: TokenTotals }>
+  context: ContextSnapshot | null
 }

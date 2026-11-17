@@ -253,6 +253,8 @@ export function plannerPrompt(p: {
     '- Talep tek bir ajanın birkaç adımda yapabileceği kadar küçükse "mode": "direct" ve "tasks": [] yaz. Gereksiz ajan oluşturma.',
     '- Birden çok uzmanlık, bağımsız parçalar veya üretim + doğrulama gerekiyorsa "mode": "delegate" ve görev listesi yaz.',
     `- En fazla ${p.limits.maxTasks} görev ve ${p.limits.maxAgents} farklı ajan (agentKey).`,
+    // 1.0.7: her alt ajan bağlamı sıfırdan kurar (ör. Claude Code her turda bağlamı yeniden okur) → az görev = az token
+    '- GÖREV SAYISINI EN AZDA TUT: her alt ajan bağlamı sıfırdan kurar ve token harcar. Tek sayfalık site, küçük uygulama veya tek modül gibi orta işlerde en fazla 2-3 görev yeter (ör. kod + gerekirse test/inceleme). Araştırma, inceleme, test ve düzeltmeyi ayrı ayrı görevlere bölme; kod görevi kendi işini kontrol edebilir. Ayrı "düzeltme" görevi yalnızca büyük işlerde.',
     '- Görevler birbirinin işini TEKRARLAMAMALI; her görev net, kendi başına anlaşılır olmalı. Bir görevin çıktısı başka göreve lazımsa dependsOn kullan.',
     '- dependsOn yalnızca GERÇEKTEN gerekli olduğunda: kod görevini görsel/içerik üretimine bağlama (kod yer tutucu görsellerle yazılabilir, görseller sonra eklenir); bağımsız görevler paralel çalışsın.',
     '- Aynı ajanın önceki bağlamını kullanması gereken ardışık görevlerde aynı agentKey değerini ver (ajan yeniden kullanılır).',

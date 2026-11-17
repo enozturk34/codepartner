@@ -368,7 +368,9 @@ const TOTALS_SQL = `COUNT(*) AS calls, COALESCE(SUM(u.input_tokens),0) AS input,
   COALESCE(SUM(COALESCE(u.total_tokens, COALESCE(u.input_tokens,0) + COALESCE(u.output_tokens,0))),0) AS total, COALESCE(SUM(u.cost_usd),0) AS cost,
   SUM(CASE WHEN u.usage_source = 'unavailable' THEN 1 ELSE 0 END) AS unknown_usage,
   SUM(CASE WHEN u.cost_usd IS NULL THEN 1 ELSE 0 END) AS unknown_cost,
-  SUM(CASE WHEN u.cost_source = 'estimated' THEN 1 ELSE 0 END) AS estimated_cost`
+  SUM(CASE WHEN u.cost_source = 'estimated' THEN 1 ELSE 0 END) AS estimated_cost,
+  SUM(CASE WHEN u.cost_source = 'subscription' THEN 1 ELSE 0 END) AS subscription_calls,
+  SUM(CASE WHEN u.locality = 'local' THEN 1 ELSE 0 END) AS local_calls`
 
 export const rowTotals = (r: Row | undefined): TokenTotals =>
   r
@@ -383,7 +385,9 @@ export const rowTotals = (r: Row | undefined): TokenTotals =>
         costUsd: Number(r.cost ?? 0),
         unknownUsageCalls: Number(r.unknown_usage ?? 0),
         unknownCostCalls: Number(r.unknown_cost ?? 0),
-        estimatedCostCalls: Number(r.estimated_cost ?? 0)
+        estimatedCostCalls: Number(r.estimated_cost ?? 0),
+        subscriptionCalls: Number(r.subscription_calls ?? 0),
+        localCalls: Number(r.local_calls ?? 0)
       }
     : { ...EMPTY_TOTALS }
 

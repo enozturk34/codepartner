@@ -5,6 +5,7 @@ import { App } from './App'
 import { startChatEvents } from './stores/chat'
 import { startTerminalEvents } from './stores/terminal'
 import { startComputerEvents } from './stores/computer'
+import { startAgentLiveEvents } from './stores/agent-live'
 import { startAgentEvents } from './stores/agents'
 import { startOrchestratorEvents } from './stores/orchestrator'
 import { useSpeech } from './stores/speech'
@@ -38,6 +39,7 @@ startTerminalEvents()
 startComputerEvents()
 startAgentEvents()
 startOrchestratorEvents()
+startAgentLiveEvents()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
