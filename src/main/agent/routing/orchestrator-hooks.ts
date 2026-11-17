@@ -10,6 +10,7 @@ import type { OrchestrationRecord } from '../orchestrator/engine'
 import type { DecideInput, ModelRouter } from './service'
 import { pickFallback } from './fallback'
 import { sameRef } from './select'
+import { claudeTierFor } from './claude-tier'
 
 export const CLAUDE_AGENT_REF: ModelRef = { providerId: 'claude-agent', modelId: 'default' }
 
@@ -126,8 +127,37 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
     if (claudeBackend) {
       d.source = 'pinned'
       d.rationale.unshift(`Rolün arka ucu Claude Agent (Ayarlar → Claude Agent); model CLI ayarından gelir (${s.claudeAgent.model || 'CLI varsayılanı'}).`)
+    } else if (claudeTiered()) {
+      // 1.0.6: merkezi model Claude ve Intelligent mod → görev, işine yeten en küçük Claude kademesiyle çalışır
+      const tier = claudeTierFor(taskComplexity(t, analysis.complexity, c.estimateComplexity(text)), c.central.ref.modelId)
+      d.chosen = { providerId: 'claude-agent', modelId: tier.model }
+      d.chosenLabel = `Claude ${tier.family[0]!.toUpperCase()}${tier.family.slice(1)}`
+      d.chosenProvider = 'Claude Code'
+      d.chosenLocality = 'cloud'
+      d.engineLabel = 'Claude Code CLI'
+      // Abonelikte ücret yok; API anahtarında maliyet CLI'ın bildirdiğinden kaydedilir (önceden bilinmez)
+      d.estimatedCostUsd = null
+      d.source = 'automatic'
+      d.requiresApproval = false
+      d.approvalReason = null
+      d.rationale = [tier.reason, ...d.rationale.filter((r) => !/Elle seçilen|kayıtta yok/.test(r))]
     }
     return d
+  }
+
+  /** Merkezi model Claude ve mod Intelligent: görevler Claude kademeleriyle (Haiku/Sonnet/seçilen) çalışır */
+  const claudeTiered = (): boolean => c.central.kind === 'claude' && !!c.intelligent && !c.decide
+
+  /** Yönlendirme kapalıyken de Claude kademesi uygulanır (karar kaydı olmadan) */
+  const tierDirect = (tasks: PlanTask[], analysis: TaskAnalysis): void => {
+    const s = c.settings()
+    for (const t of tasks) {
+      if (t.status === 'unsupported') continue
+      if ((c.backendFor ? c.backendFor(t.role) : s.claudeAgent.backends[t.role]) === 'claude-agent') continue
+      const text = `${t.title}\n${t.description}`
+      const tier = claudeTierFor(taskComplexity(t, analysis.complexity, c.estimateComplexity(text)), c.central.ref.modelId)
+      t.preferredModel = { providerId: 'claude-agent', modelId: tier.model }
+    }
   }
 
   const apply = (t: PlanTask, d: RoutingDecision, decisionId: string, wasUnsupported: boolean, fallbacks: PlanTaskRouting['fallbacks'] = []): void => {
@@ -148,7 +178,11 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
   return {
     async routeTasks(orchestrationId: string, tasks: PlanTask[], analysis: TaskAnalysis): Promise<void> {
       // Free Mode (c.decide) yönlendirmeyi her zaman uygular: planlayıcının önerdiği model doğrulanmadan kullanılmaz
-      if (c.routingOff || (!c.settings().routing.enabled && !c.decide)) return
+      if (c.routingOff) return
+      if (!c.settings().routing.enabled && !c.decide) {
+        if (claudeTiered()) tierDirect(tasks, analysis)
+        return
+      }
       state.orchestrationId = orchestrationId
       state.analysis = analysis
       await c.router.registry(false)
@@ -166,6 +200,8 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
       const id = t.routing?.decisionId
       const row = id ? c.router.find(id) : null
       if (!row || !failed || !row.decision) return null
+      // 1.0.6: Claude Code görevi başka sağlayıcıya (ör. ücretli OpenRouter) kendiliğinden aktarılmaz
+      if (failed.providerId === 'claude-agent') return null
       // Aşama 10.7: hesap politikası engeli tanınır; engellenen modeller yedek olarak seçilmez
       const accountBlocked = c.router.markAccountBlocked(failed, error)
       const cands = row.decision.candidates

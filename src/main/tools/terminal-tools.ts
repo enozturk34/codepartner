@@ -2,12 +2,12 @@
 import { spawn, execFile } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { z } from 'zod'
-import type { ToolRisk } from '@shared/types'
+import type { TerminalInfo, ToolRisk } from '@shared/types'
 import { resolveWithinRoot } from '../security/paths'
 import { classifyCommand } from '../permissions/command-risk'
 import { getShell } from '../terminal/shells'
 import { childEnv, stripAnsi } from '../terminal/pty-manager'
-import { defineTool, ToolError, type ToolDefinition } from './types'
+import { defineTool, ToolError, type ToolContext, type ToolDefinition } from './types'
 
 const MAX_OUTPUT = 30_000
 const HEAD = 6_000
@@ -163,6 +163,18 @@ const runCommand = defineTool({
   }
 })
 
+/**
+ * Denetim run-1: ajan terminal araçları yalnızca ajanın aynı projede açtığı terminallere erişir. Kullanıcının kendi
+ * terminalleri (ev klasörü, başka projeler) ajan tarafından okunamaz, yazılamaz, kapatılamaz.
+ */
+function ownedTerminal(ctx: ToolContext, id: string): TerminalInfo {
+  const info = ctx.ptys.info(id)
+  if (!info || info.owner !== 'agent' || info.projectRoot !== ctx.projectRoot) {
+    throw new ToolError(info ? 'Bu terminal ajana ait değil; kullanıcının terminallerine ajan erişemez.' : `Terminal bulunamadı: ${id}`)
+  }
+  return info
+}
+
 const startTerminal = defineTool({
   name: 'start_terminal_session',
   description:
@@ -177,7 +189,7 @@ const startTerminal = defineTool({
   summarize: (a) => `Terminal aç${a.command ? `: ${a.command}` : ''}`,
   async execute(a, ctx) {
     const cwd = resolveCwd(ctx.projectRoot, a.cwd)
-    const info = ctx.ptys.create(a.shell, cwd, 120, 30, 'agent')
+    const info = ctx.ptys.create(a.shell, cwd, 120, 30, 'agent', ctx.projectRoot)
     if (a.command) ctx.ptys.write(info.id, `${a.command}\r`)
     ctx.recordCommand?.({ tool: 'start_terminal_session', command: a.command ?? `(${a.shell} oturumu)`, cwd, exitCode: null, timedOut: false, cancelled: false, output: null, startedAt: Date.now(), finishedAt: null })
     await new Promise((r) => setTimeout(r, 1500))
@@ -198,7 +210,7 @@ const readTerminal = defineTool({
   risk: () => ({ kind: 'read', scope: 'project' }),
   summarize: (a) => `Terminal çıktısını oku (${a.id.slice(0, 8)})`,
   async execute(a, ctx) {
-    if (!ctx.ptys.has(a.id)) throw new ToolError(`Terminal bulunamadı: ${a.id}`)
+    ownedTerminal(ctx, a.id)
     if (a.wait_ms) await new Promise((r) => setTimeout(r, a.wait_ms))
     const r = ctx.ptys.read(a.id, a.since)
     const state = r.exitCode === null ? 'çalışıyor' : `kapandı (çıkış kodu ${r.exitCode})`
@@ -214,8 +226,7 @@ const sendInput = defineTool({
   risk: (a, c) => execRisk(c.projectRoot, a.input),
   summarize: (a) => `Terminale gönder: ${a.input === '\u0003' ? 'Ctrl+C' : a.input.slice(0, 100)}`,
   async execute(a, ctx) {
-    const info = ctx.ptys.info(a.id)
-    if (!info) throw new ToolError(`Terminal bulunamadı: ${a.id}`)
+    const info = ownedTerminal(ctx, a.id)
     if (info.exitCode !== null) throw new ToolError('Terminal kapanmış')
     const before = ctx.ptys.read(a.id, 0).next
     ctx.ptys.write(a.id, a.input + (a.press_enter ? '\r' : ''))
@@ -231,12 +242,11 @@ const stopProcess = defineTool({
   description: 'Bir terminal oturumunu ve içinde çalışan süreç ağacını sonlandırır.',
   category: 'terminal',
   schema: z.object({ id: z.string().uuid() }),
-  // Ajanın/kullanıcının terminalini kapatmak proje içi, geri döndürülebilir bir işlem: yazma sınıfı
+  // Ajanın kendi terminalini kapatmak proje içi, geri döndürülebilir bir işlem: yazma sınıfı
   risk: () => ({ kind: 'write', scope: 'project' }),
   summarize: (a) => `Süreci durdur (${a.id.slice(0, 8)})`,
   async execute(a, ctx) {
-    const info = ctx.ptys.info(a.id)
-    if (!info) throw new ToolError(`Terminal bulunamadı: ${a.id}`)
+    const info = ownedTerminal(ctx, a.id)
     if (info.exitCode !== null) return { output: `Terminal zaten kapalı (çıkış kodu ${info.exitCode}).` }
     ctx.ptys.kill(a.id)
     const start = Date.now()
@@ -248,14 +258,14 @@ const stopProcess = defineTool({
 
 const listProcesses = defineTool({
   name: 'list_processes',
-  description: 'CodePartner tarafından yönetilen terminal oturumlarını listeler (kullanıcınınkiler ve ajanınkiler).',
+  description: 'Ajanın bu projede açtığı terminal oturumlarını listeler.',
   category: 'terminal',
   schema: z.object({}),
   risk: () => ({ kind: 'read', scope: 'project' }),
   summarize: () => 'Terminalleri listele',
   async execute(_a, ctx) {
-    const list = ctx.ptys.list()
-    if (!list.length) return { output: 'Açık terminal yok.' }
+    const list = ctx.ptys.list().filter((t) => t.owner === 'agent' && t.projectRoot === ctx.projectRoot)
+    if (!list.length) return { output: 'Ajanın açık terminali yok.' }
     return {
       output: list
         .map((t) => `${t.id}  ${t.owner === 'agent' ? 'ajan' : 'kullanıcı'}  ${t.shell}  pid=${t.pid}  ${t.exitCode === null ? 'çalışıyor' : `kapandı(${t.exitCode})`}  ${t.cwd}`)

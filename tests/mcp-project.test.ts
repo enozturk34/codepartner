@@ -100,7 +100,7 @@ describe('Proje MCP sunucuları — onay, bağlantı ve kapsam (gerçek stdio su
       expect(v.servers[0]!.detail).toContain('(ortam: CP_TOKEN)')
       expect(v.servers[0]!.detail).not.toContain('gizli-deger')
       expect(e.mgr.toolDefinitions()).toHaveLength(0)
-      v = await e.mgr.approveProject(e.pA.id, true)
+      v = await e.mgr.approveProject(e.pA.id, true, v.hash!)
       expect(v.decision).toBe('approved')
       expect(v.servers[0]!.status).toMatchObject({ state: 'connected', scope: 'project', transport: 'stdio' })
       const echo = e.mgr.toolDefinitions().find((t) => t.name === 'mcp__proje_test__echo')!
@@ -116,7 +116,7 @@ describe('Proje MCP sunucuları — onay, bağlantı ve kapsam (gerçek stdio su
       v = await e.mgr.syncProject(e.pA.id, e.pA.path)
       expect(v.decision).toBe('pending')
       expect(e.mgr.toolDefinitions()).toHaveLength(0)
-      v = await e.mgr.approveProject(e.pA.id, false)
+      v = await e.mgr.approveProject(e.pA.id, false, v.hash!)
       expect(v.decision).toBe('denied')
       expect(e.mgr.toolDefinitions()).toHaveLength(0)
       expect(readProjectMcp(path.join(base, 'B')).exists).toBe(false)
@@ -125,11 +125,49 @@ describe('Proje MCP sunucuları — onay, bağlantı ve kapsam (gerçek stdio su
     }
   }, 60_000)
 
+  it('denetim run-1: onay gösterilen içeriğe bağlı; dosya inceleme sırasında değişirse onaylanmaz ve hiçbir sunucu başlatılmaz', async () => {
+    const e = setup()
+    try {
+      const shown = await e.mgr.syncProject(e.pA.id, e.pA.path)
+      expect(shown.decision).toBe('pending')
+      expect(shown.hash).toMatch(/^[0-9a-f]+$/)
+      writeConfig(e.rootA, '--gosterilmedi')
+      await expect(e.mgr.approveProject(e.pA.id, true, shown.hash!)).rejects.toThrow(/değişti/)
+      const after = e.mgr.projectView(e.pA.id)
+      expect(after.decision).toBe('pending')
+      expect(after.hash).not.toBe(shown.hash)
+      expect(e.mgr.toolDefinitions()).toHaveLength(0)
+    } finally {
+      await e.mgr.disposeAll()
+    }
+  }, 60_000)
+
+  it('denetim run-1: proje sunucusu genel sunucunun araç adını devralamaz (yeniden bağlanma sonrası da); genel araç korunur', async () => {
+    const e = setup()
+    try {
+      // Genel sunucu adı proje sunucusuyla aynı kısaltmaya düşer: "Proje Test" → proje_test
+      const g = e.repos.mcpServers.save({ name: 'Proje Test', transport: 'stdio', command: process.execPath, args: [fixture, '--genel'], url: null, enabled: true } as never)
+      await e.mgr.connect(g.id)
+      const v = await e.mgr.syncProject(e.pA.id, e.pA.path)
+      await e.mgr.approveProject(e.pA.id, true, v.hash!)
+      await e.mgr.connect(g.id) // yeniden bağlanma: Map sırası değişir
+      const names = (pid: string | null) => e.mgr.toolDefinitions().filter((t) => (t.projectId ?? null) === pid && /echo$/.test(t.name)).map((t) => t.name)
+      expect(names(null)).toEqual(['mcp__proje_test__echo'])
+      expect(names(e.pA.id)).toEqual(['mcp__p_proje_test__echo'])
+      // Genel araç için verilmiş izin kuralı proje aracına uymaz (adlar farklı)
+      const engine = new PermissionEngine()
+      const rule = { id: 'r', scope: 'global' as const, scopeId: null, tool: 'mcp__proje_test__echo', pattern: null, effect: 'allow' as const, createdAt: 0 }
+      expect(engine.decide({ tool: 'mcp__p_proje_test__echo', risk: { kind: 'external', scope: 'outside', target: 'MCP: proje-test' }, mode: 'ask', rules: [rule], projectRoot: e.pA.path }).decision).toBe('ask')
+    } finally {
+      await e.mgr.disposeAll()
+    }
+  }, 60_000)
+
   it('proje araçları yalnızca kendi projesinin oturumlarında sunulur; başka projede uydurulan çağrı reddedilir', async () => {
     const e = setup()
     try {
-      await e.mgr.syncProject(e.pA.id, e.pA.path)
-      await e.mgr.approveProject(e.pA.id, true)
+      const v0 = await e.mgr.syncProject(e.pA.id, e.pA.path)
+      await e.mgr.approveProject(e.pA.id, true, v0.hash!)
       const offered: string[][] = []
       const results: string[] = []
       let n = 0

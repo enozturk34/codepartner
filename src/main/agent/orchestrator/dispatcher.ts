@@ -1,6 +1,8 @@
 // Agent Dispatcher (Aşama 10.4): plan görevlerini bağımlılık sırasına göre alt ajanlara dağıtır.
 // - Bir görev yalnızca tüm bağımlılıkları TAMAMLANDIYSA başlar; bağımlılığı başarısız/iptal/atlanmış/desteklenmeyen
 //   görevler "skipped" olur (iş tekrarlanmaz, yarım girdiyle çalışılmaz).
+// - 1.0.6: "yumuşak" bağımlılık — görsel/içerik (creative) ve araştırma görevlerinin başarısızlığı zinciri durdurmaz;
+//   bağımlı görev, eksik girdiyi bilerek (ör. yer tutucu görsellerle) çalışır. Kod görevinin başarısızlığı yine durdurur.
 // - Eşzamanlılık sınırı uygulanır; dosya yazan kod görevleri birbirleriyle aynı anda çalışmaz (dosya kilitleri ayrıca korunur);
 //   aynı ajan anahtarına (yeniden kullanılan ajan) atanmış görevler sıralı çalışır.
 // - Üst görevler (başka görevlerin parent'ı) gruplamadır, yürütülmez; durumu alt görevlerinden türetilir.
@@ -13,8 +15,9 @@ export interface TaskOutcome {
 }
 
 export interface DispatchHooks {
-  /** Görevi yürütür (alt ajan). `deps`: tamamlanmış doğrudan bağımlılıklar (grup bağımlılıkları alt görevlerine açılır) */
-  run(task: PlanTask, deps: PlanTask[]): Promise<TaskOutcome>
+  /** Görevi yürütür (alt ajan). `deps`: tamamlanmış doğrudan bağımlılıklar (grup bağımlılıkları alt görevlerine açılır);
+   *  `missing`: tamamlanamamış yumuşak bağımlılıklar (görev bunlar olmadan devam eder) */
+  run(task: PlanTask, deps: PlanTask[], missing: PlanTask[]): Promise<TaskOutcome>
   /** Görev durumları değişti (kalıcı kayıt + arayüz) */
   onChange(): void
   /** Yeni görev başlamadan önce: null → başla; metin → başlatma (ör. bütçe/ajan sınırı) ve görevi o gerekçeyle atla */
@@ -26,6 +29,10 @@ export interface DispatchHooks {
 const FAILED: readonly PlanTaskStatus[] = ['failed', 'cancelled', 'skipped', 'unsupported']
 const PRIORITY = { high: 0, medium: 1, low: 2 } as const
 const WRITERS = new Set(['code'])
+/** Başarısızlığı bağımlı görevleri durdurmayan roller */
+const SOFT = new Set(['creative', 'research'])
+const blocks = (d: PlanTask): boolean => FAILED.includes(d.status) && !SOFT.has(d.role)
+const settled = (d: PlanTask): boolean => d.status === 'completed' || (FAILED.includes(d.status) && SOFT.has(d.role))
 
 /** Grup görevin alt görevleri (iç içe gruplar düzleştirilir) */
 function leaves(tasks: PlanTask[], id: string, seen = new Set<string>()): PlanTask[] {
@@ -63,7 +70,7 @@ export async function dispatch(tasks: PlanTask[], h: DispatchHooks): Promise<voi
       changed = false
       for (const t of tasks) {
         if (t.status !== 'pending' || isGroupTask(tasks, t.id)) continue
-        const bad = depLeaves(t).find((d) => FAILED.includes(d.status))
+        const bad = depLeaves(t).find(blocks)
         if (bad) {
           t.status = 'skipped'
           t.error = `Bağımlı görev tamamlanamadı: ${bad.id} (${bad.status})`
@@ -77,7 +84,7 @@ export async function dispatch(tasks: PlanTask[], h: DispatchHooks): Promise<voi
 
   const ready = (): PlanTask[] =>
     tasks
-      .filter((t) => t.status === 'pending' && !isGroupTask(tasks, t.id) && depLeaves(t).every((d) => d.status === 'completed'))
+      .filter((t) => t.status === 'pending' && !isGroupTask(tasks, t.id) && depLeaves(t).every(settled))
       .sort((a, b) => PRIORITY[a.priority] - PRIORITY[b.priority] || order.get(a.id)! - order.get(b.id)!)
 
   let wake: (() => void) | null = null
@@ -123,7 +130,12 @@ export async function dispatch(tasks: PlanTask[], h: DispatchHooks): Promise<voi
         h.onChange()
         let out: TaskOutcome
         try {
-          out = await h.run(t, depLeaves(t))
+          const ds = depLeaves(t)
+          out = await h.run(
+            t,
+            ds.filter((d) => d.status === 'completed'),
+            ds.filter((d) => d.status !== 'completed')
+          )
         } catch (err) {
           out = { status: h.signal.aborted ? 'cancelled' : 'failed', result: null, error: err instanceof Error ? err.message : String(err) }
         }

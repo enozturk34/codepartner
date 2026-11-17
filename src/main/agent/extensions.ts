@@ -6,6 +6,7 @@
 //          use_skill ile yükler (bağlam tasarrufu). Ek dosyalar yalnızca skill klasörünün içinden okunur.
 // Komut  = <klasör>/<ad>.md (isteğe bağlı önbilgi: description, argument-hint). /ad argümanlar → $ARGUMENTS, $1..$9.
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { isSensitivePath } from '../security/paths'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -154,6 +155,8 @@ export function readSkillFile(skill: SkillInfo, rel?: string): { content: string
   const real = existsSync(target) ? realpathSync.native(target) : target
   const inside = path.relative(base, real)
   if (inside.startsWith('..') || path.isAbsolute(inside)) throw new Error('Yalnızca skill klasörü içindeki dosyalar okunabilir')
+  // Denetim run-1: read_file ile aynı hassas dosya politikası (.env, anahtarlar, kimlik bilgileri)
+  if (rel && isSensitivePath(inside)) throw new Error('Hassas dosya skill üzerinden okunamaz')
   const content = readSmall(real)
   if (content === null) throw new Error(`Dosya okunamadı ya da çok büyük (en fazla ${MAX_FILE / 1024} KB): ${rel ?? 'SKILL.md'}`)
   const files: string[] = []
@@ -163,7 +166,7 @@ export function readSkillFile(skill: SkillInfo, rel?: string): { content: string
       const p = path.join(d, e)
       try {
         if (statSync(p).isDirectory()) walk(p, depth + 1)
-        else files.push(path.relative(base, p).replace(/\\/g, '/'))
+        else if (!isSensitivePath(path.relative(base, p))) files.push(path.relative(base, p).replace(/\\/g, '/'))
       } catch {
         /* atla */
       }

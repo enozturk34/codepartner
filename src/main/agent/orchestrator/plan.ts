@@ -254,6 +254,7 @@ export function plannerPrompt(p: {
     '- Birden çok uzmanlık, bağımsız parçalar veya üretim + doğrulama gerekiyorsa "mode": "delegate" ve görev listesi yaz.',
     `- En fazla ${p.limits.maxTasks} görev ve ${p.limits.maxAgents} farklı ajan (agentKey).`,
     '- Görevler birbirinin işini TEKRARLAMAMALI; her görev net, kendi başına anlaşılır olmalı. Bir görevin çıktısı başka göreve lazımsa dependsOn kullan.',
+    '- dependsOn yalnızca GERÇEKTEN gerekli olduğunda: kod görevini görsel/içerik üretimine bağlama (kod yer tutucu görsellerle yazılabilir, görseller sonra eklenir); bağımsız görevler paralel çalışsın.',
     '- Aynı ajanın önceki bağlamını kullanması gereken ardışık görevlerde aynı agentKey değerini ver (ajan yeniden kullanılır).',
     '- Kod yazan görevler (agent: code) aynı dosyalara dokunmamalı; gerekiyorsa sırayla bağla.',
     '',

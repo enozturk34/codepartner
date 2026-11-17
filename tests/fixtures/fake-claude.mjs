@@ -40,6 +40,15 @@ const log = (extra = {}) => {
   )
 }
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
+// 1.0.6: FAKE_CLAUDE_PLAN — planlayıcı çağrısında (sistem isteminde "mode" şeması) bu JSON planı döndürülür;
+// FAKE_CLAUDE_CALLS — her çağrı (model, planlayıcı mı, istem başı) bu dosyaya satır satır eklenir
+const sysPrompt = args.includes('--append-system-prompt') ? args[args.indexOf('--append-system-prompt') + 1] : ''
+const promptArg = args.includes('-p') ? args[args.indexOf('-p') + 1] : ''
+const planOut = process.env.FAKE_CLAUDE_PLAN && /"mode"/.test(sysPrompt) ? process.env.FAKE_CLAUDE_PLAN : null
+if (process.env.FAKE_CLAUDE_CALLS) {
+  const { appendFileSync } = await import('node:fs')
+  appendFileSync(process.env.FAKE_CLAUDE_CALLS, JSON.stringify({ model: args.includes('--model') ? args[args.indexOf('--model') + 1] : null, planner: !!planOut, prompt: (promptArg || stdinText || '').slice(0, 300) }) + '\n')
+}
 
 let client = null
 let tools = []
@@ -85,7 +94,7 @@ if (mode === 'hang') {
     type: 'result',
     subtype: mode === 'error' ? 'error_during_execution' : 'success',
     is_error: mode === 'error',
-    result: mode === 'error' ? 'Kimlik doğrulama başarısız' : (process.env.FAKE_CLAUDE_RESULT ?? 'Özet: README bir demo projesi.'),
+    result: mode === 'error' ? 'Kimlik doğrulama başarısız' : (planOut ?? process.env.FAKE_CLAUDE_RESULT ?? 'Özet: README bir demo projesi.'),
     session_id: 'sess-1',
     total_cost_usd: 0.0123,
     num_turns: 2,

@@ -907,6 +907,97 @@ try {
     await view.waitFor({ state: 'detached' })
   })
 
+  await step("Kurulum (1.0.6): bileşenler algılanır; Ollama erişilemezse eksik görünür, uyarı şeridi ve rozet çıkar, 'Daha sonra' kalıcıdır (indirme yapılmaz)", async () => {
+    const ollamaUrl = await page.evaluate(async () => {
+      const r = await window.codepartner.invoke('settings:get')
+      return r.ok ? r.data.providers.ollama.baseUrl : ''
+    })
+    // Kapalı bir porta yönlendir: Ollama "çalışmıyor" → eksik; model listesi de okunamaz
+    await page.evaluate(async () => {
+      await window.codepartner.invoke('settings:update', { providers: { ollama: { baseUrl: 'http://127.0.0.1:9' } }, setup: { promptDismissedAt: null } })
+    })
+    await page.getByTestId('nav-setup').click()
+    const view = page.getByTestId('setup-view')
+    await view.waitFor({ timeout: 10000 })
+    await page.getByTestId('setup-hardware').waitFor({ timeout: 30000 })
+    for (const id of ['ollama', 'model', 'ffmpeg', 'stt', 'claude', 'tts', 'image']) await page.getByTestId(`setup-item-${id}`).waitFor()
+    await page.locator('[data-testid="setup-state-ollama"][data-state="missing"]').waitFor({ timeout: 30000 })
+    await page.locator('[data-testid="setup-state-model"][data-state="missing"]').waitFor()
+    // Önerilen ve eksik olanlar varsayılan olarak seçili; kurulu olanların kutusu kapalı
+    assert.equal(await page.getByTestId('setup-pick-ollama').isChecked(), true)
+    assert.equal(await page.getByTestId('setup-pick-model').isChecked(), true)
+    for (const id of ['ffmpeg', 'stt', 'claude', 'tts', 'image']) {
+      const st = await page.getByTestId(`setup-state-${id}`).getAttribute('data-state')
+      assert.ok(['installed', 'missing', 'unsupported', 'needs-login'].includes(st ?? ''), `${id}: ${st}`)
+      assert.equal(await page.getByTestId(`setup-pick-${id}`).isDisabled(), st !== 'missing', `${id} kutusu`)
+    }
+    // Seçim değiştirilebilir; "Seçilenleri kur" etkin (tıklanmaz — gerçek indirme yapılmaz)
+    await page.getByTestId('setup-pick-model').click()
+    assert.equal(await page.getByTestId('setup-pick-model').isChecked(), false)
+    await page.getByTestId('setup-pick-model').click()
+    assert.equal(await page.getByTestId('setup-install').isEnabled(), true)
+    assert.match(await view.innerText(), /Toplam indirme ≈/)
+    assert.ok(Number(await page.getByTestId('nav-setup-badge').innerText()) >= 2)
+    await page.screenshot({ path: path.join(shots, '24d-setup-view.png') })
+    // Sohbete dönünce uyarı şeridi; "Kur" Kurulum ekranını açar
+    await page.getByTestId('nav-setup').click()
+    await view.waitFor({ state: 'detached' })
+    const banner = page.getByTestId('setup-banner')
+    await banner.waitFor({ timeout: 10000 })
+    assert.match(await banner.innerText(), /Ollama/)
+    await page.getByTestId('setup-banner-open').click()
+    await view.waitFor()
+    await page.getByTestId('nav-setup').click()
+    await banner.waitFor()
+    await page.getByTestId('setup-banner-dismiss').click()
+    await banner.waitFor({ state: 'detached' })
+    const dismissed = await page.evaluate(async () => {
+      const r = await window.codepartner.invoke('settings:get')
+      return r.ok ? r.data.setup.promptDismissedAt : null
+    })
+    assert.ok(typeof dismissed === 'number' && dismissed > 0)
+    // Eski hâline getir
+    await page.evaluate(async (url) => {
+      await window.codepartner.invoke('settings:update', { providers: { ollama: { baseUrl: url } } })
+    }, ollamaUrl)
+  })
+
+  await step('Claude girişi (1.0.6): komut yazdırılmaz; "Claude ile giriş yap" penceresi var olan girişi algılar (oturuma dokunulmaz)', async () => {
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('navigation').getByRole('button', { name: 'Claude Agent', exact: true }).click()
+    const auth = page.getByTestId('claude-auth')
+    await page.waitForFunction(() => {
+      const t = document.querySelector('[data-testid="claude-auth"]')?.textContent ?? '—'
+      return t !== '—'
+    }, undefined, { timeout: 30000 })
+    const main = page.locator('main')
+    assert.equal(/claude auth login/.test(await main.innerText()), false, 'kullanıcıdan komut yazması istenmemeli')
+    const txt = await auth.innerText()
+    const cliInstalled = (await page.getByTestId('claude-cli').innerText()).startsWith('Kurulu ·')
+    if (!cliInstalled) return
+    const btn = page.getByTestId('claude-login-btn')
+    await btn.waitFor()
+    if (/Claude hesabı \(abonelik\)/.test(txt)) {
+      // Zaten abonelikle girilmiş: pencere yeni bir giriş başlatmadan "Bağlandı" der
+      assert.match(await btn.innerText(), /Hesap değiştir/)
+      await page.getByTestId('claude-logout-btn').waitFor()
+      await btn.click()
+      const dlg = page.getByTestId('claude-login-dialog')
+      await page.locator('[data-testid="claude-login-dialog"][data-phase="done"]').waitFor({ timeout: 30000 })
+      assert.match(await dlg.innerText(), /Bağlandı/)
+      await page.screenshot({ path: path.join(shots, '24e-claude-login.png') })
+      await page.getByTestId('claude-login-close').click()
+      await dlg.waitFor({ state: 'detached' })
+    } else {
+      // Girilmemiş: gerçek bir giriş penceresi açmamak için tıklanmaz; düğmenin varlığı doğrulanır
+      assert.match(await btn.innerText(), /Claude ile giriş yap|Hesap değiştir/)
+      console.log(`    (Claude girişi: ${txt} — giriş penceresi açılmadı)`)
+    }
+    // Sonraki adımlar Ayarlar'ın Genel bölümle açılmasını bekler
+    await page.getByRole('navigation').getByRole('button', { name: 'Genel', exact: true }).click()
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
+  })
+
   await step('Güvenlik (9.7): değişiklik günlüğü SHA-256 ve ajan kimliğiyle, komut günlüğü çalışma dizini ve çıkış koduyla; abonelik modu uygunluk kontrolsüz açılmaz', async () => {
     await page.getByTestId('nav-agents').click()
     await page.getByTestId('agents-tab-agents').click()
@@ -1608,6 +1699,8 @@ try {
     await page.getByText(/ASK-E2E tamamlandı \(Kullanıcı seçti: Hızlı çözüm\)/).waitFor({ timeout: 20000 })
     await page.locator('[data-testid="question-card"][data-status="answered"]').last().getByTestId('question-answer').filter({ hasText: 'Hızlı çözüm' }).waitFor()
     assert.deepEqual(await plan.locator('li').evaluateAll((els) => els.map((e) => e.getAttribute('data-status'))), ['done', 'done', 'done'])
+    // Satır görev bitince eşzamansız kalkar: anlık sayım yerine kaybolması beklenir (yarış önlenir)
+    await page.getByTestId('activity-line').first().waitFor({ state: 'detached', timeout: 10000 }).catch(() => {})
     assert.equal(await page.getByTestId('activity-line').count(), 0)
     // Yanıt beklemeyen soruya yanıt reddedilir
     const late = await page.evaluate(() => window.codepartner.invoke('agent:answer', { toolCallId: 'yok_1', answer: 'x' }))

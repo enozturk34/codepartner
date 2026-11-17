@@ -6,7 +6,7 @@
 // Anahtar: sağlayıcı + model + mesajlar + araç tanımları + sıcaklık + proje anlık görüntüsü (Git HEAD + çalışma
 // ağacı durumu veya dosya boyut/mtime özeti). Biri farklıysa eşleşmez.
 import { createHash } from 'node:crypto'
-import { execFile } from 'node:child_process'
+import { git as hardenedGit } from '../tools/git-tools'
 import { stat } from 'node:fs/promises'
 import type { Db } from '../persistence/db'
 import type { ProviderChatEvent } from '../providers/openai-compatible'
@@ -23,10 +23,9 @@ export function responseCacheEligible(p: { enabled: boolean; temperature: number
   return p.protocol === 'none'
 }
 
+// Denetim run-1: depo içeriği komut çalıştıramasın diye git-tools'un sertleştirilmiş git() çağrısı kullanılır
 function git(cwd: string, args: string[]): Promise<string | null> {
-  return new Promise((resolve) => {
-    execFile('git', args, { cwd, timeout: 5000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => resolve(err ? null : String(stdout)))
-  })
+  return hardenedGit(cwd, args, AbortSignal.timeout(5000)).then((r) => (r.code === 0 ? r.stdout : null), () => null)
 }
 
 /** Proje anlık görüntüsü: Git deposunda HEAD + `git status --porcelain` özeti; değilse dosya boyut/mtime özeti */

@@ -11,6 +11,7 @@ import { installTtsRuntime } from '../voice/tts-install'
 import type { ComfyService } from '../image/comfy-service'
 import { installComfyRuntime, modelsInstalled, ZIMAGE_FILES } from '../image/comfy-install'
 import { minimalEnv } from '../local-ai/env'
+import { ensureBasePython } from '../setup/helpers'
 import { createVideo, type VideoDeps } from '../video/video-service'
 import { findFfmpeg } from '../video/ffmpeg'
 import { readdir } from 'node:fs/promises'
@@ -29,6 +30,8 @@ export interface LocalAiContext {
   resources?: ResourceManager
   /** Önizleme dosyalarının klasörü (userData altında) */
   previewDir: string
+  /** 1.0.6: uygulamanın kendi ortamları (uv ile Python burada kurulur — bilgisayarda Python yoksa) */
+  runtimesDir?: string
   emit(ev: LocalAiEvent): void
 }
 
@@ -120,7 +123,10 @@ export function registerLocalAiIpc(router: IpcRouter, ctx: LocalAiContext): void
     const ac = new AbortController()
     installing = ac
     tts.dispose()
-    void installTtsRuntime(tts.runtimeDir, tts.env(), (line) => ctx.emit({ type: 'voice-install', line }), ac.signal)
+    const onLog = (line: string): void => ctx.emit({ type: 'voice-install', line })
+    const rt = ctx.runtimesDir
+    const base = rt ? () => ensureBasePython({ runtimes: rt, downloads: path.join(rt, '.downloads') }, { env: tts.env(), signal: ac.signal, onLog }) : undefined
+    void installTtsRuntime(tts.runtimeDir, tts.env(), onLog, ac.signal, base)
       .then(() => ctx.emit({ type: 'voice-install-done', ok: true }))
       .catch((err: unknown) => ctx.emit({ type: 'voice-install-done', ok: false, error: err instanceof Error ? err.message : String(err) }))
       .finally(() => {
@@ -175,7 +181,10 @@ export function registerLocalAiIpc(router: IpcRouter, ctx: LocalAiContext): void
           ctx.emit({ type: 'image-download', name, done, total })
         }
       },
-      ac.signal
+      ac.signal,
+      ctx.runtimesDir
+        ? { basePython: () => ensureBasePython({ runtimes: ctx.runtimesDir!, downloads: path.join(ctx.runtimesDir!, '.downloads') }, { env: minimalEnv(), signal: ac.signal, onLog: (line) => ctx.emit({ type: 'image-install', line }) }) }
+        : {}
     )
       .then(() => ctx.emit({ type: 'image-install-done', ok: true }))
       .catch((err: unknown) => ctx.emit({ type: 'image-install-done', ok: false, error: err instanceof Error ? err.message : String(err) }))

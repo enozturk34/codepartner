@@ -78,10 +78,12 @@ export async function installTtsRuntime(
   runtimeDir: string,
   env: Record<string, string>,
   onLog: (line: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  /** 1.0.6: Kurulum merkezi Python'u sağlar (yoksa uv ile kurar) */
+  basePython?: () => Promise<{ file: string; args: string[]; version: string }>
 ): Promise<void> {
-  const base = await findBasePython(env)
-  if (!base) throw new Error('Python 3.11–3.13 bulunamadı. python.org adresinden Python 3.12 kurup yeniden deneyin.')
+  const base = basePython ? await basePython() : await findBasePython(env)
+  if (!base) throw new Error('Python 3.11–3.13 bulunamadı. Kurulum ekranından "Türkçe ses"i kurun ya da python.org adresinden Python 3.12 kurup yeniden deneyin.')
   onLog(`Python ${base.version} kullanılacak`)
   mkdirSync(runtimeDir, { recursive: true })
   for (const step of installPlan(base, runtimeDir)) {

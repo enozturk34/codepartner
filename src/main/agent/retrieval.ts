@@ -31,14 +31,15 @@ export function keywords(text: string): string[] {
 export async function findRelevantFiles(
   files: ProjectFiles,
   query: string,
-  opts: { limit?: number; timeMs?: number; maxFiles?: number; cache?: TermSource; projectId?: string } = {}
+  opts: { limit?: number; timeMs?: number; maxFiles?: number; cache?: TermSource; projectId?: string; isDenied?: (abs: string) => boolean } = {}
 ): Promise<RelevantFile[]> {
   const source = opts.cache && opts.projectId ? opts.cache : directTerms
   const words = keywords(query)
   if (!words.length) return []
   const limit = opts.limit ?? 8
   const deadline = Date.now() + (opts.timeMs ?? 1500)
-  const { entries } = await files.walk(files.root, { limit: opts.maxFiles ?? 4000 })
+  // Denetim run-1: yasaklı dizin/yollar okunmaz, dizinlenmez, modele bildirilmez
+  const { entries } = await files.walk(files.root, { limit: opts.maxFiles ?? 4000, skip: opts.isDenied })
   const scores = new Map<string, { score: number; why: Set<string> }>()
   const bump = (p: string, n: number, why: string): void => {
     const cur = scores.get(p) ?? { score: 0, why: new Set<string>() }

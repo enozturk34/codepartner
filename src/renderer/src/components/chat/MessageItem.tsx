@@ -45,6 +45,13 @@ const mdComponents: Components = {
       {children}
     </a>
   ),
+  // Denetim run-1: model yanıtındaki resimler uzak/yerel ağ adresinden (//host, \\host, http) otomatik yüklenmez;
+  // yalnızca data:/blob: gösterilir, diğerleri tıklanabilir metin olarak kalır
+  img: ({ src, alt }) => {
+    const s = typeof src === 'string' ? src : ''
+    if (/^(data:image\/|blob:)/i.test(s)) return <img src={s} alt={alt ?? ''} />
+    return <span className="text-subtle">[resim: {alt || s}]</span>
+  },
   pre: ({ children }) => <>{children}</>,
   code: ({ className, children }) => {
     const text = String(children ?? '')

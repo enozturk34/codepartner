@@ -4,6 +4,9 @@
 
 import type { ChatAttachmentDraft } from './types'
 import type {
+  SetupComponentId,
+  SetupEvent,
+  SetupStatus,
   LocalAiEvent,
   ImageRequest,
   ImageResult,
@@ -224,7 +227,7 @@ export interface InvokeMap {
   /** Projenin .mcp.json sunucuları (yeniden okunur) */
   'mcp:project': { in: { projectId: string }; out: ProjectMcpView }
   /** Proje sunucularını onayla / reddet (onaysız hiçbir komut çalıştırılmaz) */
-  'mcp:approveProject': { in: { projectId: string; approve: boolean }; out: ProjectMcpView }
+  'mcp:approveProject': { in: { projectId: string; approve: boolean; hash: string }; out: ProjectMcpView }
   'mcp:reconnectProject': { in: { projectId: string; name: string }; out: ProjectMcpView }
 
   'checkpoints:list': { in: { projectId: string }; out: Checkpoint[] }
@@ -301,7 +304,8 @@ export interface InvokeMap {
   /** Herhangi bir rol 'claude-agent' olursa bulut veri paylaşımı onayı (`ack`) gerekir */
   'claudeAgent:setBackends': { in: { backends: ClaudeAgentSettings['backends']; ack?: boolean }; out: AppSettings }
   /** Resmi giriş akışını (`claude auth login --console`) ayrı konsolda açar */
-  'claudeAgent:openLogin': { in: void; out: { opened: boolean } }
+  'claudeAgent:openLogin': { in: { mode?: 'claudeai' | 'console' } | void; out: { opened: boolean } }
+  'claudeAgent:logout': { in: void; out: { ok: boolean } }
   /** Kimlik doğrulama yolu (9.7): abonelik yalnızca uygunluk kontrolü geçerse etkinleşir */
   'claudeAgent:setAuthMode': { in: { mode: 'api_key' | 'subscription'; attest?: { commercialTerms: boolean; ownAccount: boolean } }; out: AppSettings }
   /** Abonelik beyanlarını kaydeder (modu değiştirmez) */
@@ -339,6 +343,10 @@ export interface InvokeMap {
   'localAi:unload': { in: { name: string }; out: void }
   /** Geri alınamaz: confirmName model adıyla birebir aynı olmalı */
   'localAi:delete': { in: { name: string; confirmName: string }; out: void }
+  // ---------- 1.0.6: Kurulum merkezi ----------
+  'setup:status': { in: { refresh?: boolean }; out: SetupStatus }
+  'setup:install': { in: { ids: SetupComponentId[] }; out: { started: boolean; queue: SetupComponentId[] } }
+  'setup:cancel': { in: undefined; out: boolean }
   'voice:status': { in: { health?: boolean }; out: VoiceStatus }
   'voice:install': { in: undefined; out: { started: boolean } }
   /** Sohbette sesli okuma: tek bir konuşma parçası (renderer parçalara böler) */
@@ -393,6 +401,7 @@ export interface EventMap {
   'orchestrator:event': OrchestratorEvent
   /** Model indirme ilerlemesi, ses kurulumu günlüğü */
   'localAi:event': LocalAiEvent
+  'setup:event': SetupEvent
   /** Kaynak yöneticisi: iş kuyruğu ve model durum değişiklikleri */
   'resources:event': ResourceEvent
   /** Aşama 10.8: yaratıcı yetenek durumu değişti (çalıştırma, sağlık kontrolü, ayar) */
@@ -535,6 +544,7 @@ export const INVOKE_CHANNELS = [
   'claudeAgent:clearKey',
   'claudeAgent:setBackends',
   'claudeAgent:openLogin',
+  'claudeAgent:logout',
   'claudeAgent:setAuthMode',
   'claudeAgent:setAttest',
   'claudeAgent:setDataAck',
@@ -551,6 +561,9 @@ export const INVOKE_CHANNELS = [
   'localAi:load',
   'localAi:unload',
   'localAi:delete',
+  'setup:status',
+  'setup:install',
+  'setup:cancel',
   'voice:status',
   'voice:install',
   'voice:read',
@@ -576,7 +589,7 @@ export const INVOKE_CHANNELS = [
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]
 
-export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event', 'localAi:event', 'orchestrator:event', 'resources:event', 'creative:event', 'app:openFolder', 'app:openSession'] as const satisfies readonly EventChannel[]
+export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event', 'localAi:event', 'setup:event', 'orchestrator:event', 'resources:event', 'creative:event', 'app:openFolder', 'app:openSession'] as const satisfies readonly EventChannel[]
 
 /** Preload'un renderer'a açtığı API */
 export interface CodePartnerBridge {

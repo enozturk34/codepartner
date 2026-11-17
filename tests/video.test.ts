@@ -210,10 +210,10 @@ describe('create_video aracı', () => {
     video: v
   })
 
-  it('uzun süre sınırı, proje içi mp4+srt yazma riski', () => {
+  it('uzun süre sınırı, proje içi mp4+srt yazma riski; girdi resimleri de risk yollarında (denetim run-1)', () => {
     expect(tool.timeoutSec).toBe(1800)
     const a = tool.schema.parse({ path: 'video/t.mp4', scenes: [{ image: 'assets/a.png', narration: 'x' }] })
-    expect(tool.risk(a, { projectRoot: root, allowedDirs: [] })).toEqual({ kind: 'write', scope: 'project', paths: [path.join(root, 'video', 't.mp4'), path.join(root, 'video', 't.srt')] })
+    expect(tool.risk(a, { projectRoot: root, allowedDirs: [] })).toEqual({ kind: 'write', scope: 'project', paths: [path.join(root, 'video', 't.mp4'), path.join(root, 'video', 't.srt'), path.join(root, 'assets', 'a.png')] })
   })
 
   it('var olan görseli mutlak yola çevirir, ayardaki biçimi kullanır, iki değişikliği kaydeder', async () => {

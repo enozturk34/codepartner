@@ -155,13 +155,16 @@ export async function installComfyRuntime(
   env: Record<string, string>,
   onLog: (line: string) => void,
   onDownload: (name: string, done: number, total: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  /** 1.0.6: Kurulum merkezi Python'u sağlar (yoksa uv ile kurar) ve git yoksa ComfyUI'yi zip olarak indirir */
+  opts: { basePython?: () => Promise<{ file: string; args: string[]; version: string }>; ensureApp?: (appDir: string) => Promise<void> } = {}
 ): Promise<void> {
   const p = comfyPaths(runtimeDir)
   mkdirSync(runtimeDir, { recursive: true })
+  if (!existsSync(path.join(p.app, 'main.py')) && opts.ensureApp) await opts.ensureApp(p.app)
   if (!existsSync(p.python)) {
-    const base = await findBasePython(env)
-    if (!base) throw new Error('Python 3.11–3.13 bulunamadı. python.org adresinden Python 3.12 kurup yeniden deneyin.')
+    const base = opts.basePython ? await opts.basePython() : await findBasePython(env)
+    if (!base) throw new Error('Python 3.11–3.13 bulunamadı. Kurulum ekranından "Görsel üretimi"ni kurun ya da python.org adresinden Python 3.12 kurup yeniden deneyin.')
     onLog(`Python ${base.version} kullanılacak`)
     for (const step of comfyInstallPlan(base, runtimeDir, existsSync(path.join(p.app, 'main.py')))) {
       onLog(`▶ ${step.title}`)

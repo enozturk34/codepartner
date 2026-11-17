@@ -67,7 +67,7 @@ export class ProjectFiles {
   }
 
   /** Derinlik öncelikli, sıralı tarama. `limit` aşılırsa durur. */
-  async walk(startAbs: string, opts: { maxDepth?: number; limit?: number; signal?: AbortSignal } = {}): Promise<{ entries: WalkEntry[]; truncated: boolean }> {
+  async walk(startAbs: string, opts: { maxDepth?: number; limit?: number; signal?: AbortSignal; skip?: (abs: string) => boolean } = {}): Promise<{ entries: WalkEntry[]; truncated: boolean }> {
     const maxDepth = opts.maxDepth ?? Infinity
     const limit = opts.limit ?? 5000
     const entries: WalkEntry[] = []
@@ -90,6 +90,8 @@ export class ProjectFiles {
         if (it.isSymbolicLink()) continue
         const isDir = it.isDirectory()
         if (this.isIgnored(rel, isDir)) continue
+        // Denetim run-1: yasaklı dizin/yol ne listelenir ne içine inilir
+        if (opts.skip?.(abs)) continue
         if (entries.length >= limit) {
           truncated = true
           return

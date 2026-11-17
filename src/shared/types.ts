@@ -107,6 +107,8 @@ export interface ProjectMcpView {
   error: string | null
   /** Kullanıcı kararı: onaylanmadan hiçbir proje sunucusu başlatılmaz */
   decision: 'approved' | 'denied' | 'pending' | null
+  /** Gösterilen .mcp.json içeriğinin özeti: onay isteği bunu geri gönderir (denetim run-1) */
+  hash?: string | null
   servers: Array<{ name: string; transport: 'stdio' | 'http' | 'sse'; detail: string; status: McpServerStatus | null }>
 }
 
@@ -434,6 +436,8 @@ export interface CommandView {
 
 export interface AppSettings {
   ui: { fontSize: number }
+  /** 1.0.6: ilk açılıştaki "eksik bileşenler" uyarısı kapatıldıysa zamanı */
+  setup: { promptDismissedAt: number | null }
   notifications: NotificationSettings
   skills: SkillsSettings
   router: RouterSettings
@@ -628,6 +632,8 @@ export interface TerminalInfo {
   pid: number
   exitCode: number | null
   owner: 'user' | 'agent'
+  /** Ajan terminalinin ait olduğu proje kökü (denetim run-1: ajan araçları yalnızca kendi projesinin ajan terminallerine erişir) */
+  projectRoot?: string | null
 }
 
 // ---------- Uygulama ----------
@@ -641,3 +647,37 @@ export interface AppInfo {
   encryptionAvailable: boolean
   isDev: boolean
 }
+
+// ---------- 1.0.6: Kurulum merkezi (yerel bileşenleri indirip kurar) ----------
+export type SetupComponentId = 'ollama' | 'model' | 'ffmpeg' | 'stt' | 'tts' | 'image' | 'claude'
+/** installed: hazır · missing: kurulabilir · unsupported: bu bilgisayarda çalışmaz · needs-login: kurulu, giriş gerekli */
+export type SetupState = 'installed' | 'missing' | 'unsupported' | 'needs-login'
+export interface SetupComponent {
+  id: SetupComponentId
+  title: string
+  /** Ne işe yaradığı (kullanıcıya) */
+  purpose: string
+  state: SetupState
+  /** Sürüm, yol ya da neden kurulamadığı */
+  detail: string | null
+  /** Yaklaşık indirme boyutu (GB) */
+  downloadGB: number
+  /** Önerilen kurulum setinde mi (tam kapasite için) */
+  recommended: boolean
+  dependsOn: SetupComponentId[]
+  license: string | null
+}
+export interface SetupStatus {
+  components: SetupComponent[]
+  running: { id: SetupComponentId | null; queue: SetupComponentId[] } | null
+  freeDiskGB: number | null
+  hardware: { gpu: string | null; vramGB: number | null; ramGB: number }
+  /** Donanıma göre önerilen yerel model (Ollama) */
+  model: string
+}
+export type SetupEvent =
+  | { type: 'start'; queue: SetupComponentId[] }
+  | { type: 'log'; id: SetupComponentId; line: string }
+  | { type: 'progress'; id: SetupComponentId; label: string; done: number; total: number }
+  | { type: 'item-done'; id: SetupComponentId; ok: boolean; error?: string }
+  | { type: 'finished'; ok: boolean; cancelled: boolean }

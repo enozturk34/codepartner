@@ -31,6 +31,7 @@ const usageFilters = z
 const partialSettings = z
   .object({
     ui: z.object({ fontSize: z.number() }).partial(),
+    setup: z.object({ promptDismissedAt: z.number().int().nullable() }).partial().strict(),
     notifications: notificationsSchema.partial().strict(),
     skills: z.object({ enabled: z.boolean() }).partial().strict(),
     // Arka uç seçimi ve veri paylaşımı onayı yalnızca 'claudeAgent:setBackends' ile değişir
@@ -239,7 +240,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'commands:list': z.object({ projectId: id.optional() }),
   'commands:expand': z.object({ projectId: id.optional(), name: z.string().min(1).max(64), args: z.string().max(8000) }),
   'mcp:project': z.object({ projectId: id }),
-  'mcp:approveProject': z.object({ projectId: id, approve: z.boolean() }),
+  'mcp:approveProject': z.object({ projectId: id, approve: z.boolean(), hash: z.string().regex(/^[0-9a-f]{8,64}$/) }),
   'mcp:reconnectProject': z.object({ projectId: id, name: z.string().regex(/^[\w.-]{1,64}$/) }),
   'computer:setEnabled': z.object({ enabled: z.boolean(), acknowledged: z.boolean().optional() }),
   'computer:status': none,
@@ -333,7 +334,8 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'claudeAgent:setKey': z.object({ key: apiKeySchema.refine((k) => k.startsWith('sk-ant-'), 'Anthropic API anahtarı "sk-ant-" ile başlar') }),
   'claudeAgent:clearKey': none,
   'claudeAgent:setBackends': z.object({ backends: claudeAgentSchema.shape.backends, ack: z.boolean().optional() }).strict(),
-  'claudeAgent:openLogin': none,
+  'claudeAgent:openLogin': z.object({ mode: z.enum(['claudeai', 'console']).optional() }).optional(),
+  'claudeAgent:logout': none,
   'claudeAgent:setAuthMode': z.object({ mode: z.enum(['api_key', 'subscription']), attest: z.object({ commercialTerms: z.boolean(), ownAccount: z.boolean() }).strict().optional() }).strict(),
   'claudeAgent:setAttest': z.object({ commercialTerms: z.boolean(), ownAccount: z.boolean() }).strict(),
   'claudeAgent:setDataAck': z.object({ enabled: z.boolean(), ack: z.boolean().optional() }).strict(),
@@ -366,6 +368,9 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'localAi:load': z.object({ name: ollamaModel }),
   'localAi:unload': z.object({ name: ollamaModel }),
   'localAi:delete': z.object({ name: ollamaModel, confirmName: z.string().max(300) }).refine((v) => v.name === v.confirmName, 'Onay için model adını birebir yazın'),
+  'setup:status': z.object({ refresh: z.boolean().optional() }),
+  'setup:install': z.object({ ids: z.array(z.enum(['ollama', 'model', 'ffmpeg', 'stt', 'tts', 'image', 'claude'])).min(1).max(7) }),
+  'setup:cancel': none,
   'voice:status': z.object({ health: z.boolean().optional() }),
   'voice:install': none,
   'voice:read': z.object({ text: z.string().trim().min(1).max(2000) }),

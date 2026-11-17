@@ -25,6 +25,7 @@ import {
   claudeCliStatus,
   findClaudeCli,
   openOfficialLogin,
+  claudeLogout,
   parseClaudeLine,
   readSignature,
   subscriptionCompliance,
@@ -108,16 +109,34 @@ describe('CLI algılama, giriş durumu ve imza', () => {
     expect(sig.subject).toMatch(/Anthropic, PBC/)
   })
 
-  it('resmi giriş akışı ayrı konsolda `claude auth login --console` ile açılır (CodePartner çıktıyı okumaz)', () => {
+  it('resmi giriş akışı ayrı pencerede açılır: varsayılan abonelik (--claudeai), istenirse Console; çıktı okunmaz, ortam temizlenir', () => {
     const calls: Array<{ cmd: string; args: string[]; opts: Record<string, unknown> }> = []
     const spawner = ((cmd: string, args: string[], opts: Record<string, unknown>) => {
       calls.push({ cmd, args, opts })
       return { unref: () => {} }
     }) as unknown as typeof import('node:child_process').spawn
-    openOfficialLogin('C:\\x\\claude.exe', spawner)
+    const old = process.env.ANTHROPIC_API_KEY
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-ORTAMDAN'
+    try {
+      openOfficialLogin('claude.exe', undefined, spawner)
+      openOfficialLogin('claude.exe', 'console', spawner)
+    } finally {
+      if (old === undefined) delete process.env.ANTHROPIC_API_KEY
+      else process.env.ANTHROPIC_API_KEY = old
+    }
     expect(calls[0]!.cmd).toBe('cmd.exe')
-    expect(calls[0]!.args.slice(-3)).toEqual(['auth', 'login', '--console'])
+    expect(calls[0]!.args.slice(-3)).toEqual(['auth', 'login', '--claudeai'])
+    expect(calls[1]!.args.slice(-3)).toEqual(['auth', 'login', '--console'])
     expect(calls[0]!.opts.stdio).toBe('ignore')
+    expect((calls[0]!.opts.env as Record<string, string>).ANTHROPIC_API_KEY).toBeUndefined()
+  })
+
+  it('çıkış: `claude auth logout` temiz ortamla çalışır', async () => {
+    const seen: Array<{ args: string[]; env?: NodeJS.ProcessEnv }> = []
+    const ok = await claudeLogout('claude.exe', async (_f, args, o) => (seen.push({ args, env: o.env }), { stdout: '', stderr: '', code: 0 }))
+    expect(ok).toBe(true)
+    expect(seen[0]!.args).toEqual(['auth', 'logout'])
+    expect(Object.keys(seen[0]!.env ?? {}).some((k) => /^ANTHROPIC_/.test(k))).toBe(false)
   })
 })
 
@@ -424,6 +443,20 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     expect(main.modelId).toBe('claude-sonnet-x')
     const notes = e.repos.agentEvents.list(main.id).filter((x) => x.type === 'PlanNote').map((x) => JSON.stringify(x.data))
     expect(notes.some((n) => /basit olduğu için Claude Haiku/.test(n))).toBe(true)
+    // Otomatik yönlendirici açıkken de Claude oturumu yerel modele çevrilmez; kademe yine Haiku seçer
+    settings.update({ router: { mode: 'auto' } })
+    // Bağlı bir yerel model (Gemma) var: eski yönlendirici bunu önerir
+    const gemma = { providerId: 'ollama', id: 'gemma4:12b', displayName: 'gemma4:12b', capabilities: { text: true, tools: 'yes', streaming: 'yes', vision: 'yes', reasoning: 'no', contextLength: 128000 } }
+    ;(e.agent as unknown as { d: { catalog: { status: () => Promise<unknown[]> } } }).d.catalog.status = async () => [
+      { providerId: 'ollama', enabled: true, locality: 'local', connected: true, needsKey: false, models: [gemma] }
+    ]
+    rmSync(e.log, { force: true })
+    const s3 = e.repos.sessions.create(pid, 'claude-auto-router', 'claude-agent', 'opus')
+    await e.agent.send(s3.id, 'README dosyasını oku').done
+    expect(e.repos.sessions.get(s3.id)).toMatchObject({ providerId: 'claude-agent', modelId: 'opus' })
+    const log3 = e.readLog()
+    expect(log3.args[log3.args.indexOf('--model') + 1]).toBe('haiku')
+    settings.update({ router: { mode: 'manual' } })
     // Manual: kademe değişmez, seçilen Opus kullanılır
     settings.update({ modes: { default: 'manual' } })
     rmSync(e.log, { force: true })
@@ -432,6 +465,62 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     const log2 = e.readLog()
     expect(log2.args[log2.args.indexOf('--model') + 1]).toBe('opus')
   }, 30_000)
+
+  it('1.0.6: Claude seçiliyken çok görevli plan — Manual: görevler seçilen Claude ile CLI\'da çalışır ("Bilinmeyen sağlayıcı" yok); Intelligent: görevler Claude kademelerine dağıtılır', async () => {
+    const e = setup({ mode: 'auto' })
+    const settings = (e.agent as unknown as { d: { settings: SettingsService } }).d.settings
+    const calls = path.join(base, `calls-${Date.now()}.jsonl`)
+    const task = (id: string, agent: string, title: string, deps: string[] = [], priority = 'medium') => ({
+      id, title, description: `${id} görevini yap: ${title}`, agent, dependsOn: deps, expectedOutput: `${id} çıktısı`, completionCriteria: `${id} tamam`, priority
+    })
+    process.env.FAKE_CLAUDE_PLAN = JSON.stringify({
+      analysis: { taskType: 'complex_engineering', complexity: 'complex', requiredCapabilities: ['code_read', 'code_write'], expectedOutput: 'Site', privacy: 'cloud_allowed' },
+      mode: 'delegate',
+      summary: 'Taksi durağı sitesi',
+      tasks: [task('T1', 'research', 'Durak bilgilerini derle', [], 'low'), task('T2', 'code', 'Siteyi kodla', ['T1'], 'high'), task('T3', 'review', 'README dosyasını gözden geçir', ['T2'], 'low')]
+    })
+    process.env.FAKE_CLAUDE_CALLS = calls
+    const COMPLEX_SITE = 'Modern tek sayfalık bir taksi durağı web sitesi yap: slider, Google Maps, mobil uyumlu, WhatsApp ve telefon butonları, testler ve kod incelemesi.'
+    const readCalls = (): Array<{ model: string | null; planner: boolean; prompt: string }> =>
+      existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []
+    const pid = e.repos.sessions.get(e.sessionId).projectId!
+    try {
+      // Manual + Claude Opus: plan görevleri de Opus ile Claude CLI'da
+      settings.update({ modes: { default: 'manual' }, orchestrator: { enabled: true, planApproval: 'auto' } })
+      const s = e.repos.sessions.create(pid, 'taksi-manual', 'claude-agent', 'opus')
+      await e.agent.send(s.id, COMPLEX_SITE).done
+      const o = e.agent.orchestrations(s.id)[0]!
+      expect(o, 'plan oluşturulmalı').toBeTruthy()
+      expect(o.tasks.map((t) => [t.id, t.status, t.error])).toEqual([
+        ['T1', 'completed', null],
+        ['T2', 'completed', null],
+        ['T3', 'completed', null]
+      ])
+      const subs = e.repos.agents.list({ rootSessionId: s.id }).filter((a) => a.role !== 'main')
+      expect(subs.every((a) => a.backend === 'claude-agent' && a.providerId === 'anthropic')).toBe(true)
+      const m = readCalls()
+      expect(m.length).toBeGreaterThanOrEqual(4) // plan + 3 görev (+ sentez)
+      expect(m.every((c) => c.model === 'opus')).toBe(true)
+      // Intelligent + Claude Opus: plan en fazla Sonnet; görevler işin büyüklüğüne göre Haiku/Sonnet/Opus
+      rmSync(calls, { force: true })
+      settings.update({ modes: { default: 'intelligent' } })
+      const s2 = e.repos.sessions.create(pid, 'taksi-intelligent', 'claude-agent', 'opus')
+      await e.agent.send(s2.id, COMPLEX_SITE).done
+      const o2 = e.agent.orchestrations(s2.id)[0]!
+      expect(o2.tasks.map((t) => t.status)).toEqual(['completed', 'completed', 'completed'])
+      const m2 = readCalls()
+      expect(m2.find((c) => c.planner)!.model).toBe('sonnet')
+      const taskModel = (id: string): string | null => m2.find((c) => !c.planner && c.prompt.includes(`${id} görevini`))?.model ?? null
+      expect(taskModel('T2')).toBe('opus') // karmaşık işin yüksek öncelikli kod görevi: seçilen model
+      expect(['haiku', 'sonnet']).toContain(taskModel('T1'))
+      expect(['haiku', 'sonnet']).toContain(taskModel('T3'))
+      expect(o2.tasks.find((t) => t.id === 'T1')!.routing?.rationale.join(' ')).toMatch(/Claude (Haiku|Sonnet) kullanıldı/)
+      expect(e.repos.agents.list({ rootSessionId: s2.id }).filter((a) => a.role !== 'main').every((a) => a.backend === 'claude-agent')).toBe(true)
+    } finally {
+      delete process.env.FAKE_CLAUDE_PLAN
+      delete process.env.FAKE_CLAUDE_CALLS
+    }
+  }, 60_000)
 
   it('bulut veri paylaşımı onayı yoksa çalıştırılmaz', async () => {
     const e = setup({ ack: false })

@@ -37,7 +37,8 @@ const KIND_TEXT: Record<ToolRisk['kind'], string> = {
 
 export const MODE_LABEL: Record<PermissionMode, string> = { ask: 'Onay iste', auto: 'Otomatik', bypass: 'İzinleri atla' }
 
-const CHAIN = /[;&|`\n]|\$\(/
+// Denetim run-1: PowerShell gruplama/alt ifade ( ) @( ) { }, yönlendirme < >, $ ve CR de ek kod çalıştırabilir → izin kuralı uygulanmaz
+const CHAIN = /[;&|`\n\r<>(){}$]/
 
 function commandSegments(cmd: string): string[] {
   return cmd
@@ -84,11 +85,8 @@ export class PermissionEngine {
     // 2) Sistem kapsamı ve yasaklı dizinler
     if (risk.scope === 'system') return { decision: 'deny', reason: 'Sistem kapsamında işlem engellendi.' }
     for (const p of risk.paths ?? []) {
-      const d = inDeniedDir(p, i.deniedDirs ?? [])
-      if (d) return { decision: 'deny', reason: `Yasaklı dizin: ${d}` }
-      const rel = toRel(i.projectRoot, p)
-      const g = (i.deniedPaths ?? []).find((pat) => path.matchesGlob(rel, pat) || rel === pat || rel.startsWith(pat.replace(/\/?\*\*$/, '') + '/'))
-      if (g && isWithin(i.projectRoot, p)) return { decision: 'deny', reason: `Proje ayarlarında yasaklı yol: ${g}` }
+      const why = deniedReason(p, i.projectRoot, i.deniedDirs ?? [], i.deniedPaths ?? [])
+      if (why) return { decision: 'deny', reason: why }
     }
     // 3) Açık kurallar
     const matched = i.rules.filter((r) => ruleMatches(r, tool, risk, i.projectRoot))
@@ -140,4 +138,21 @@ export class PermissionEngine {
         return mode === 'bypass' ? { decision: 'allow' } : ask()
     }
   }
+}
+
+/**
+ * Yol yasaklı mı (genel yasaklı dizinler + proje yasaklı yolları). Permission Engine ve yol bildirmeyen okuyucular
+ * (dizin yürüyen araçlar, otomatik dosya seçimi, git diff süzgeci) aynı kuralı kullanır (denetim run-1).
+ */
+export function deniedReason(abs: string, projectRoot: string, deniedDirs: readonly string[], deniedPaths: readonly string[]): string | null {
+  const d = inDeniedDir(abs, deniedDirs)
+  if (d) return `Yasaklı dizin: ${d}`
+  if (!isWithin(projectRoot, abs)) return null
+  const rel = toRel(projectRoot, abs)
+  const g = deniedPaths.find((pat) => {
+    const dir = pat.replace(/\/?\*\*$/, '')
+    // 'secrets/**' → 'secrets' klasörünün kendisi de (listeleme dahil) yasaklı
+    return path.matchesGlob(rel, pat) || rel === pat || rel === dir || rel.startsWith(dir + '/')
+  })
+  return g ? `Proje ayarlarında yasaklı yol: ${g}` : null
 }

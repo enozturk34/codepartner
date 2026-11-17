@@ -138,10 +138,10 @@ export function McpDialog() {
                   ))}
                 </ul>
                 <div className="mt-2 flex gap-2">
-                  <Button size="sm" variant="primary" data-testid="mcp-trust-approve" disabled={!!busy} onClick={() => void run('trust', () => call('mcp:approveProject', { projectId: project!.id, approve: true }))}>
+                  <Button size="sm" variant="primary" data-testid="mcp-trust-approve" disabled={!!busy} onClick={() => void run('trust', () => call('mcp:approveProject', { projectId: project!.id, approve: true, hash: proj?.hash ?? '' }))}>
                     Onayla ve bağlan
                   </Button>
-                  <Button size="sm" variant="ghost" data-testid="mcp-trust-deny" disabled={!!busy} onClick={() => void run('trust', () => call('mcp:approveProject', { projectId: project!.id, approve: false }))}>
+                  <Button size="sm" variant="ghost" data-testid="mcp-trust-deny" disabled={!!busy} onClick={() => void run('trust', () => call('mcp:approveProject', { projectId: project!.id, approve: false, hash: proj?.hash ?? '' }))}>
                     Reddet
                   </Button>
                 </div>
@@ -177,7 +177,7 @@ export function McpDialog() {
         </div>
         {proj?.error && <p className="mt-2 px-2 text-[11.5px] text-warning">.mcp.json: {proj.error}</p>}
         {proj?.decision === 'denied' && (
-          <button className="mt-2 px-2 text-[12px] text-accent hover:underline" onClick={() => void run('trust', () => call('mcp:approveProject', { projectId: project!.id, approve: true }))}>
+          <button className="mt-2 px-2 text-[12px] text-accent hover:underline" onClick={() => void run('trust', () => call('mcp:approveProject', { projectId: project!.id, approve: true, hash: proj?.hash ?? '' }))}>
             Proje sunucularını yine de onayla
           </button>
         )}

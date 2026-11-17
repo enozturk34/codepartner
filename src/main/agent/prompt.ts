@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import type { ProjectFiles } from '../tools/project-files'
+import { resolveWithinRoot } from '../security/paths'
 import type { MemoryItem } from '@shared/types'
 import type { RelevantFile } from './retrieval'
 
@@ -21,6 +22,8 @@ function projectInstructions(root: string): string | null {
     const p = path.join(root, f)
     if (existsSync(p)) {
       try {
+        // Denetim run-1: proje dışına çıkan sembolik bağlantı, UNC/aygıt yolu ve hassas dosya okunmaz
+        resolveWithinRoot(root, f)
         const t = readFileSync(p, 'utf8')
         return `## Proje talimatları (${f})\n${t.length > MAX_INSTRUCTIONS ? t.slice(0, MAX_INSTRUCTIONS) + '\n… (kısaltıldı)' : t}`
       } catch {
@@ -103,8 +106,10 @@ export async function buildAgentPrompt(opts: {
   subagents?: boolean
   /** Kullanılabilir skill'ler (yalnızca ad + açıklama; içerik use_skill ile yüklenir) */
   skills?: Array<{ name: string; description: string }>
+  /** Yasaklı dizin/yol denetimi: kök listesinde gösterilmez */
+  isDenied?: (abs: string) => boolean
 }): Promise<string> {
-  const { entries, truncated } = await opts.files.walk(opts.files.root, { maxDepth: 1, limit: 80 })
+  const { entries, truncated } = await opts.files.walk(opts.files.root, { maxDepth: 1, limit: 80, skip: opts.isDenied })
   const top = entries.map((e) => `${e.rel}${e.isDir ? '/' : ''}`).join('\n') + (truncated ? '\n…' : '')
   const instr = projectInstructions(opts.files.root)
   return [

@@ -397,11 +397,13 @@ describe('AgentRuntime — izin modları (Aşama 4)', () => {
   })
 
   it('"projede hep izin ver" komut önekiyle proje kuralı oluşturur', async () => {
-    const e = setup([use('run_command', { command: 'node -e "process.exit(0)"' }), use('run_command', { command: 'node -e "console.log(2)"' }), say('ok')], {
+    // Denetim run-1: önek kuralı parantez/yönlendirme içeren komuta uygulanmaz → örnek komutlar düz argümanlı
+    const e = setup([use('run_command', { command: 'node --version' }), use('run_command', { command: 'node -p 2' }), use('run_command', { command: 'node -p (2)' }), say('ok')], {
       decide: () => 'allow_project'
     })
     await e.agent.send(e.sessionId, 'node').done
-    expect(e.approvals).toHaveLength(1)
+    // 1. komut onaylanıp kural oluşur; 2. kuralla onaysız; 3. (parantezli) yine onay ister
+    expect(e.approvals).toHaveLength(2)
     const rules = e.repos.rules.list()
     expect(rules).toMatchObject([{ scope: 'project', tool: 'run_command', pattern: 'node', effect: 'allow' }])
   }, 30000)

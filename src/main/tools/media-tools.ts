@@ -120,11 +120,14 @@ export const createVideo = defineTool({
   }),
   risk: (a, c) => {
     const out = resolveWithinRoot(c.projectRoot, a.path)
-    // Girdi görselleri de proje içinde olmalı (okuma)
-    for (const s of a.scenes) if (s.image) resolveWithinRoot(c.projectRoot, s.image)
-    return { kind: 'write', scope: 'project', paths: [out, out.replace(/\.mp4$/i, '.srt')] }
+    // Girdi görselleri de proje içinde olmalı (okuma). Denetim run-1: risk yollarına eklenir → yasaklı yol/dizin kuralları uygulanır
+    const inputs = a.scenes.filter((s) => s.image).map((s) => resolveWithinRoot(c.projectRoot, s.image!))
+    return { kind: 'write', scope: 'project', paths: [out, out.replace(/\.mp4$/i, '.srt'), ...inputs] }
   },
-  summarize: (a) => `Video oluştur → ${a.path} (${a.scenes.length} sahne${a.format ? `, ${a.format}` : ''})`,
+  summarize: (a) => {
+    const imgs = a.scenes.filter((s) => s.image).map((s) => s.image)
+    return `Video oluştur → ${a.path} (${a.scenes.length} sahne${a.format ? `, ${a.format}` : ''})${imgs.length ? ` ← ${imgs.join(', ')}` : ''}`
+  },
   async execute(a, ctx) {
     if (!ctx.video) throw new ToolError('Video üretimi kapalı veya hazır değil (Ayarlar → Video üretimi: FFmpeg ve Türkçe ses gerekir).')
     const abs = resolveWithinRoot(ctx.projectRoot, a.path)

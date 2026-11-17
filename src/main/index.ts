@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, globalShortcut, Notification, safeStorage }
 import os from 'node:os'
 import { Notifier } from './notifier'
 import path from 'node:path'
+import { mkdirSync } from 'node:fs'
 import { openDatabase, sqliteVersion, type Db } from './persistence/db'
 import { createRepos } from './persistence/repositories'
 import { SettingsService } from './settings'
@@ -13,7 +14,7 @@ import { ProviderRegistry } from './providers/registry'
 import { DescriptionTranslator } from './providers/description-translator'
 import { ChatAttachmentStore } from './attachments/chat-attachments'
 import { optimizeChatImage } from './attachments/optimize-image'
-import { SpeechToText } from './voice/speech-to-text'
+import { SpeechToText, defaultSttCandidates } from './voice/speech-to-text'
 import { createDefaultRegistry } from './tools/registry'
 import { PermissionEngine } from './permissions/permission-engine'
 import { BackupStore } from './changes/revert'
@@ -33,11 +34,17 @@ import { setCreativeRegistry } from './creative/tools'
 import { lemoOpuscarAdapter, mgStylesAdapter } from './creative/adapters/code-film'
 import { compositionAdapter, zImageAdapter } from './creative/adapters/local-media'
 import { registerLocalAiIpc } from './ipc/local-ai'
+import { registerSetupIpc } from './ipc/setup'
+import { SetupService } from './setup/setup-service'
+import { installTtsRuntime } from './voice/tts-install'
+import { installComfyRuntime } from './image/comfy-install'
+import { minimalEnv } from './local-ai/env'
+import { readGpus } from './local-ai/gpu'
 import { OllamaManager } from './local-ai/ollama-manager'
 import { TtsService } from './voice/tts-service'
 import { ComfyService } from './image/comfy-service'
 import { createVideo } from './video/video-service'
-import { ffmpegCached, findFfmpeg, setFfmpegGate } from './video/ffmpeg'
+import { addFfmpegDir, ffmpegCached, findFfmpeg, setFfmpegGate } from './video/ffmpeg'
 import { videoDeps } from './ipc/local-ai'
 import { COMFY_KEY, ResourceManager } from './resources/manager'
 import { HardwareMonitor } from './resources/hardware'
@@ -54,6 +61,14 @@ app.setName('CodePartner')
 app.setAppUserModelId('com.codepartner.app')
 // Uçtan uca testler gerçek kullanıcı verisine dokunmasın diye ayrı veri klasörü kullanabilir.
 if (process.env.CODEPARTNER_USER_DATA) app.setPath('userData', process.env.CODEPARTNER_USER_DATA)
+// Denetim run-1: süreç Explorer'ın sağ tıklanan klasöründe (ör. güvenilmeyen bir depo) başlatılmış olabilir. Windows, adla
+// başlatılan programları (nvidia-smi, winget, py, taskkill…) önce çalışma klasöründe arar → çalışma klasörü güvenilir bir yere alınır.
+try {
+  mkdirSync(app.getPath('userData'), { recursive: true })
+  process.chdir(app.getPath('userData'))
+} catch {
+  /* değiştirilemezse mevcut klasörde devam */
+}
 
 // "CodePartner ile aç": açılacak klasör tek örnek kilidiyle (additionalData) çalışan örneğe de iletilir
 if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })) {
@@ -135,7 +150,12 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     }))
     const attachments = new AttachmentStore(path.join(app.getPath('userData'), 'attachments'))
     // 1.0.2: sohbete eklenen dosyalar ve sesli mesaj (yerel Whisper; indirme yapılmaz)
-    const speech = new SpeechToText()
+    // 1.0.6: Kurulum merkezinin kurduğu ortam (userData/runtimes/stt) önce aranır
+    const runtimesDir = path.join(app.getPath('userData'), 'runtimes')
+    const sttVenv = path.join(runtimesDir, 'stt', 'venv')
+    const speech = new SpeechToText({ candidates: () => [path.join(sttVenv, 'Scripts', 'python.exe'), ...defaultSttCandidates()] })
+    const ffmpegDir = path.join(runtimesDir, 'ffmpeg', 'bin')
+    addFfmpegDir(ffmpegDir)
     const chatAttachments = new ChatAttachmentStore(path.join(app.getPath('userData'), 'chat-attachments'), {
       optimizeImage: optimizeChatImage,
       // Ses ekleri (mp3/wav/m4a/ogg…) yerel Whisper ile yazıya çevrilir; dil otomatik algılanır
@@ -349,6 +369,32 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
         isDev: !!DEV_URL
       })
     })
+    // 1.0.6: Kurulum merkezi — eksik yerel bileşenleri indirip kurar (yalnızca kullanıcı isteyince)
+    const setup = new SetupService({
+      dirs: { runtimes: runtimesDir, downloads: path.join(runtimesDir, '.downloads') },
+      env: () => minimalEnv(),
+      ollama: ollamaMgr,
+      ffmpeg: { find: (refresh) => findFfmpeg(refresh), dir: ffmpegDir },
+      stt: { status: (refresh) => speech.status(refresh), venvDir: sttVenv },
+      tts: {
+        installed: () => ttsRef.installed(),
+        install: (onLog, signal, basePython) => {
+          ttsRef.dispose()
+          return installTtsRuntime(ttsRef.runtimeDir, ttsRef.env(), onLog, signal, basePython)
+        }
+      },
+      image: {
+        installed: () => comfyRef.installed(),
+        install: (onLog, onDownload, signal, opts) => {
+          comfyRef.dispose()
+          return installComfyRuntime(comfyRef.runtimeDir, minimalEnv(), onLog, onDownload, signal, opts)
+        }
+      },
+      claude: (refresh) => claudeCli(refresh),
+      gpus: () => readGpus(),
+      emit: (ev) => emit('setup:event', ev)
+    })
+    registerSetupIpc(router, { setup })
     registerLocalAiIpc(router, {
       settings,
       ollama: ollamaMgr,
@@ -356,6 +402,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
       comfy: comfyRef,
       resources: rmRef,
       previewDir: path.join(app.getPath('userData'), 'voice-preview'),
+      runtimesDir,
       emit: (ev) => emit('localAi:event', ev)
     })
 

@@ -18,10 +18,12 @@ import {
   Palette,
   Trash2,
   Wallet,
+  PackagePlus,
   X,
   ChevronDown,
   ExternalLink
 } from 'lucide-react'
+import { missingRecommended, useSetup } from '../../stores/setup'
 import type { Project, Session } from '@shared/types'
 import { selectActiveProject, useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
@@ -156,6 +158,7 @@ export function Sidebar() {
         >
           <Wallet /> Kullanım
         </Button>
+        <SetupNavButton />
       </div>
       <div className="flex items-center gap-1 p-2">
         <Button
@@ -582,5 +585,30 @@ function SessionRow({ item, active, onOpen }: { item: SessionItem; active: boole
         onConfirm={() => void app.deleteSession(session.id)}
       />
     </div>
+  )
+}
+
+/** 1.0.6: Kurulum — önerilen bileşen eksikse sayısı rozetle gösterilir */
+function SetupNavButton() {
+  const app = useApp()
+  const missing = useSetup((s) => missingRecommended(s.status).length)
+  const running = useSetup((s) => s.running)
+  return (
+    <Button
+      variant="ghost"
+      data-testid="nav-setup"
+      className={cn('w-full justify-start', app.view === 'setup' && 'bg-hover text-fg')}
+      onClick={() => app.openView(app.view === 'setup' ? 'chat' : 'setup')}
+      title="Kurulum: yerel modeller, FFmpeg, sesli mesaj, Claude Code gibi bileşenleri indirip kurar"
+    >
+      <PackagePlus /> Kurulum
+      {running ? (
+        <span className="ml-auto text-[10.5px] text-accent">kuruluyor…</span>
+      ) : missing > 0 ? (
+        <span data-testid="nav-setup-badge" className="ml-auto rounded-full bg-warning/20 px-1.5 text-[10.5px] font-semibold text-warning">
+          {missing}
+        </span>
+      ) : null}
+    </Button>
   )
 }

@@ -2,6 +2,31 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
+## 1.0.6
+
+Tarih: 2026-11-17 · Önceki sürüm: 1.0.5 · Kurulum dosyası: `CodePartner-Setup-1.0.6.exe` · Veritabanı şeması değişmedi (13)
+
+### Kurulum ekranı (yeni)
+- Kenar çubuğunda **Kurulum**: yerel bileşenleri (Ollama, donanıma göre seçilen Gemma modeli, FFmpeg, sesli mesaj, Claude Code, Türkçe ses, görsel üretimi) algılar, eksikleri tek tuşla indirip kurar. İlerleme, ayrıntılı günlük ve iptal var; bağımlılıklar kendiliğinden eklenir, disk yeri önceden denetlenir.
+- Eksik önerilen bileşen varsa sohbetin üstünde kapatılabilir bir uyarı şeridi ve kenar çubuğunda sayı rozeti.
+- İndirmeler sabit sürüm + SHA-256 ile doğrulanır; Ollama ve Claude Code dışındakiler yalnızca uygulamanın kendi klasörüne kurulur. Python gerekmez (uv ile uygulama içi Python 3.12); Türkçe ses ve görsel üretimi kurulumları da artık sistemde Python/git olmadan çalışır.
+
+### Claude ile giriş (uygulama içinden)
+- Ayarlar → Claude ve Kurulum ekranında **Claude ile giriş yap**: resmî giriş penceresi açılır, tarayıcıda izin verilince giriş kendiliğinden algılanır; komut yazmak gerekmez. **Hesap değiştir / Çıkış yap** ve Console (API faturası) girişi de buradan.
+
+### Manual ve Intelligent mod düzeltmeleri
+- Claude seçiliyken çok görevli planlarda "Bilinmeyen sağlayıcı: claude-agent" hatası düzeltildi; görevler Claude Code ile çalışır.
+- Intelligent modda plan görevleri de Claude kademelerine dağıtılır (plan en fazla Sonnet; görevler işe göre Haiku / Sonnet / seçilen model). Claude görevi başarısız olursa iş kendiliğinden başka bir (ücretli) sağlayıcıya aktarılmaz.
+- Görsel veya araştırma görevi başarısız olursa kod görevi durmaz; yer tutucularla devam eder.
+
+### Güvenlik (Cloudflare security-audit yöntemiyle denetim)
+- Git: depo yapılandırmasındaki komut çalıştırma yolları (fsmonitor, kancalar, harici diff, filtreler) her git çağrısında kapatıldı; git yalnızca PATH'teki tam yoldan çalıştırılır (proje klasöründeki git.exe kullanılmaz); ajan `.git/` klasörüne yazamaz.
+- Yasaklı yollar ve hassas dosyalar artık tüm okuyucularda geçerli: dosya arama/listeleme, git diff, skill dosyaları, otomatik ilgili dosya seçimi, sistem istemi listesi, video girdi resimleri.
+- Ajan terminal araçları yalnızca ajanın aynı projede açtığı terminallere erişir (kullanıcının terminalleri okunamaz/yazılamaz/kapatılamaz).
+- Onay kartı çalışacak argümanların tamamını gösterir.
+- Proje `.mcp.json` onayı ekranda gösterilen içeriğe bağlı; proje MCP sunucusu genel sunucunun araç adını ve izin kurallarını devralamaz.
+- "Projede hep izin ver" komut kuralı parantez, yönlendirme, `$` veya satır sonu içeren komutlara uygulanmaz; `-` ile başlayan Claude istemi stdin'den gönderilir; model yanıtındaki uzak resimler otomatik yüklenmez; proje dışına işaret eden talimat dosyası okunmaz; uygulama başlangıçta güvenilir bir çalışma klasörüne geçer.
+
 ## 1.0.5
 
 Tarih: 2026-11-16 · Önceki sürüm: 1.0.4 · Kurulum dosyası: `CodePartner-Setup-1.0.5.exe` · Veritabanı şeması değişmedi (13)

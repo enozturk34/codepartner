@@ -52,7 +52,7 @@ export class PtyManager {
 
   constructor(private readonly events: PtyEvents) {}
 
-  create(shellId: ShellId, cwd: string, cols: number, rows: number, owner: 'user' | 'agent' = 'user'): TerminalInfo {
+  create(shellId: ShellId, cwd: string, cols: number, rows: number, owner: 'user' | 'agent' = 'user', projectRoot: string | null = null): TerminalInfo {
     const shell = getShell(shellId)
     const proc = pty.spawn(shell.file, shell.args, {
       name: 'xterm-256color',
@@ -70,7 +70,8 @@ export class PtyManager {
       cwd,
       pid: proc.pid,
       exitCode: null,
-      owner
+      owner,
+      projectRoot
     }
     const entry: Entry = { info, proc, pending: '', timer: null, history: '', historyStart: 0, total: 0 }
     this.terms.set(id, entry)

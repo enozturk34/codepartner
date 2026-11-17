@@ -60,7 +60,7 @@ import { routeModel, type RouteCandidate } from './router'
 import { computePerformance } from '../usage/performance'
 import type { RouteDecision, WorkloadPriority } from '@shared/types'
 import { buildTextProtocolPrompt, parseTextToolCalls } from './text-protocol'
-import { MODE_LABEL } from '../permissions/permission-engine'
+import { MODE_LABEL, deniedReason } from '../permissions/permission-engine'
 import { createCheckpoint } from '../changes/checkpoints'
 import type { BackupStore } from '../changes/revert'
 import type { UiaHost } from '../computer/uia-host'
@@ -1255,13 +1255,14 @@ export class AgentRuntime {
             ? 'native'
             : 'text'
     // Akıllı bağlam: istekle ilgili dosyalar ve proje hafızası (tüm proje gönderilmez)
-    const relevant = protocol !== 'none' && scope.task ? await findRelevantFiles(files, scope.task, { cache: repos.contextCache, projectId: project.id }).catch(() => []) : []
+    const relevant = protocol !== 'none' && scope.task ? await findRelevantFiles(files, scope.task, { cache: repos.contextCache, projectId: project.id, isDenied: this.deniedPredicate(run.sessionId, root) }).catch(() => []) : []
     const memory = repos.memory.list(project.id, ['fact', 'instruction'])
     const systemFor = async (): Promise<string> => {
       if (protocol === 'none') return CHAT_ONLY_PROMPT
       const textProtocol = protocol === 'text' ? buildTextProtocolPrompt(specs) : null
       if (main) {
         return buildAgentPrompt({
+          isDenied: this.deniedPredicate(run.sessionId, root),
           projectName: project.name,
           files,
           textProtocol,
@@ -1499,6 +1500,20 @@ export class AgentRuntime {
     return { final, steps: step }
   }
 
+  /** Yasaklı dizin/yol denetimi (denetim run-1); politika 2 sn önbelleklenir (dizin yürüyüşünde girdi başına sorgu olmasın) */
+  private deniedPredicate(sessionId: string, root: string): (abs: string) => boolean {
+    let at = 0
+    let pol: { deniedDirs: string[]; deniedPaths: string[] } = { deniedDirs: [], deniedPaths: [] }
+    return (abs) => {
+      if (Date.now() - at > 2000) {
+        pol = this.policy(sessionId)
+        at = Date.now()
+      }
+      if (!pol.deniedDirs.length && !pol.deniedPaths.length) return false
+      return !!deniedReason(abs, root, pol.deniedDirs, pol.deniedPaths)
+    }
+  }
+
   /** Araç yürütme bağlamı (yerleşik döngü ve Claude köprüsü aynı bağlamı kullanır) */
   private toolContextFor(
     run: Run,
@@ -1515,6 +1530,7 @@ export class AgentRuntime {
       sessionId: scope.recordSessionId,
       settings: settings.get().agent,
       allowedDirs: settings.get().permissions.allowedDirs,
+      isDenied: this.deniedPredicate(run.sessionId, root),
       files,
       ptys: this.d.ptys,
       recordChange: () => {
@@ -1721,10 +1737,14 @@ export class AgentRuntime {
       const blocked = this.reserveAgent(run)
       if (blocked) return { output: blocked, isError: true, agentId: '', childSessionId: '', cancelled: false }
     }
-    const backend = this.backendFor(run, a.role)
+    let backend = this.backendFor(run, a.role)
     let child = o.reuseSessionId ? repos.sessions.get(o.reuseSessionId) : repos.sessions.createChild(parent, a.role, `${ROLE_LABEL[a.role]}: ${a.task.replace(/\s+/g, ' ').slice(0, 60)}`)
     // Manual: alt ajanlar da yalnızca kullanıcının seçtiği modelle çalışır (planlayıcı önerisi yok sayılır)
     const model = run.mode === 'manual' ? (run.model ?? null) : (o.model ?? run.model ?? null)
+    // 1.0.6: görevin modeli Claude Code ise (oturum modeli Claude ya da Intelligent kademesi) görev Claude CLI ile çalışır;
+    // genel sağlayıcı yolu 'claude-agent'ı tanımaz ("Bilinmeyen sağlayıcı" hatası)
+    const claudeModel = model ? (model.providerId === 'claude-agent' ? model.modelId : undefined) : child.providerId === 'claude-agent' ? (child.modelId ?? 'default') : undefined
+    if (claudeModel !== undefined) backend = 'claude-agent'
     if (model && backend === 'native' && (child.providerId !== model.providerId || child.modelId !== model.modelId)) child = repos.sessions.setModel(child.id, model.providerId, model.modelId)
     o.onChild?.(child.id)
     repos.messages.add(child.id, 'user', [a.task, a.instruction].filter(Boolean).join('\n\n'))
@@ -1741,7 +1761,7 @@ export class AgentRuntime {
       instruction: a.instruction,
       category: o.category ?? categorize(a.task, a.role),
       providerId: backend === 'claude-agent' ? 'anthropic' : child.providerId,
-      modelId: backend === 'claude-agent' ? settings.get().claudeAgent.model || null : child.modelId,
+      modelId: backend === 'claude-agent' ? (claudeModel && claudeModel !== 'default' ? claudeModel : settings.get().claudeAgent.model || null) : child.modelId,
       backend,
       retryOf: o.retryOf
     })
@@ -1775,7 +1795,7 @@ export class AgentRuntime {
       const maxSteps = backend === 'claude-agent' ? settings.get().claudeAgent.maxTurns : settings.get().agent.subagentMaxSteps
       const { final, steps } =
         backend === 'claude-agent'
-          ? await this.claudeLoop(run, h, a, child.id, { lockOwner: owner, parentToolCallId: o.toolCallId, maxSteps })
+          ? await this.claudeLoop(run, h, a, child.id, { lockOwner: owner, parentToolCallId: o.toolCallId, maxSteps, model: claudeModel })
           : await this.agentLoop(run, {
               historySessionId: child.id,
               recordSessionId: parent,
@@ -1983,7 +2003,8 @@ export class AgentRuntime {
     const cfg = t.model && t.model !== 'default' ? { ...cfg0, model: t.model } : cfg0
     // Free Mode: Claude (abonelik veya API anahtarı) ücretli kaynak → süreç hiç başlatılmaz
     if (run.mode === 'free') this.guard.assertClaude(this.guardCtx(run, h, null))
-    if (run.mode === 'manual' && a.role) throw new AgentError('Manual modda alt ajanlar yalnızca seçili modelle çalışır; Claude Agent arka ucu kullanılmaz.', 'MANUAL_MODEL_ONLY')
+    // Manual: rol ayarından gelen Claude arka ucu kullanılmaz; ama kullanıcının seçtiği model Claude ise (t.model) görev onunla çalışır
+    if (run.mode === 'manual' && a.role && t.model === undefined) throw new AgentError('Manual modda alt ajanlar yalnızca seçili modelle çalışır; Claude Agent arka ucu kullanılmaz.', 'MANUAL_MODEL_ONLY')
     const { claude, st, auth, key } = await this.claudePrepare()
     // Rol null: ana ajan (Claude merkezi model doğrudan yürütme) — ana ajanın araç kümesi, yine köprü + izin motoru
     const label = a.role ? ROLE_LABEL[a.role] : 'Ana ajan'
@@ -2519,7 +2540,9 @@ export class AgentRuntime {
     const { repos, settings } = this.d
     const cfg = settings.get().orchestrator
     const before = repos.sessions.get(run.sessionId)
-    if (run.mode === 'intelligent' && !cfg.centralModel) await this.autoRoute(run, task)
+    // Claude oturumunda model seçimi Claude kademesine bırakılır (Haiku/Sonnet/seçilen); eski yönlendirici Claude'u
+    // aday olarak görmediği için oturumu yerel modele çevirmesin
+    if (run.mode === 'intelligent' && !cfg.centralModel && before.providerId !== 'claude-agent') await this.autoRoute(run, task)
     const after = repos.sessions.get(run.sessionId)
     const autoSwitched = before.providerId !== after.providerId || before.modelId !== after.modelId
     const central = await this.resolveCentral(run.sessionId, run)
@@ -2846,7 +2869,9 @@ export class AgentRuntime {
     const { sessionId, requestId } = run
     // Kayıtlar (araç çağrısı, değişiklik, kurallar) her zaman ana oturuma yazılır; alt ajan çağrıları da orada görünür
     const recordSession = scope.recordSessionId
-    const tool = registry.get(call.name)
+    // Aynı adlı MCP araçlarından oturumun projesine ait olan (yoksa genel olan) seçilir (denetim run-1)
+    const sessProject = repos.sessions.get(run.sessionId).projectId
+    const tool = registry.list((t) => t.name === call.name && (!t.projectId || t.projectId === sessProject)).sort((a, b) => (b.projectId ? 1 : 0) - (a.projectId ? 1 : 0))[0] ?? registry.get(call.name)
     const h = scope.agent
     const view: ToolCallView = {
       id: call.id,

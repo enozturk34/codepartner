@@ -239,7 +239,14 @@ export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: T
           <div className="mb-2 text-[12.5px]">
             <span className="font-medium text-warning">Onayınız gerekiyor:</span> <span className="text-muted">{view.reason}</span>
           </div>
-          {command && <pre className="selectable mb-2 overflow-x-auto rounded border border-border bg-[#0a0c0f] px-2.5 py-1.5 font-mono text-[12px]">{command}</pre>}
+          {/* Denetim run-1: onaylanacak nesnenin TAMAMI gösterilir (yalnızca özet değil) */}
+          {command ? (
+            <pre className="selectable mb-2 max-h-80 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-[#0a0c0f] px-2.5 py-1.5 font-mono text-[12px]">{command}</pre>
+          ) : (
+            <pre data-testid="tool-approval-args" className="selectable mb-2 max-h-80 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-[#0a0c0f] px-2.5 py-1.5 font-mono text-[11.5px] text-muted">
+              {argsPreview(view.args ?? callRef.args)}
+            </pre>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="primary" onClick={() => void approve(view.id, 'allow')}>
               <Check /> Onayla

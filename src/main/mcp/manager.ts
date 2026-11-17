@@ -158,11 +158,16 @@ export class McpManager {
     return this.projectView(projectId)
   }
 
-  async approveProject(projectId: string, approve: boolean): Promise<ProjectMcpView> {
+  /** expectedHash: kullanıcıya gösterilen içeriğin özeti. Dosya o andan sonra değiştiyse onay reddedilir (denetim run-1). */
+  async approveProject(projectId: string, approve: boolean, expectedHash: string): Promise<ProjectMcpView> {
     const p = this.projects.get(projectId)
     if (!p) throw new Error('Proje MCP yapılandırması yüklenmedi')
     const config = readProjectMcp(p.root)
     if (!config.hash) throw new Error('Onaylanacak .mcp.json yok')
+    if (config.hash !== expectedHash) {
+      await this.syncProject(projectId, p.root)
+      throw Object.assign(new Error('.mcp.json siz incelerken değişti; lütfen güncel içeriği yeniden inceleyip onaylayın.'), { code: 'MCP_CHANGED' })
+    }
     const t = this.trust()
     t[p.root.toLowerCase()] = approve ? config.hash : `denied:${config.hash}`
     this.kv?.set(TRUST_KEY, t)
@@ -197,6 +202,7 @@ export class McpManager {
       exists: config.exists,
       error: config.error,
       decision: this.decision(root, config.hash),
+      hash: config.hash,
       servers: config.servers.map((s) => {
         const c = this.conns.get(projKey(projectId, s.name))
         return {
@@ -327,18 +333,25 @@ export class McpManager {
   toolDefinitions(): ToolDefinition[] {
     const defs: ToolDefinition[] = []
     const seen = new Set<string>()
-    for (const c of this.conns.values()) {
+    // Denetim run-1: genel sunucular her zaman önce ve kendi adlarıyla; bir proje aracı genel bir araç adıyla çakışırsa
+    // mcp__p_… adına taşınır. Böylece proje .mcp.json sunucusu genel aracın adını ve ona verilmiş izin kurallarını devralamaz.
+    // Tekillik proje başına tutulur (bir projenin aracı başka projelerdeki genel aracı gizlemez).
+    const ordered = [...this.conns.values()].sort((a, b) => (a.projectId ? 1 : 0) - (b.projectId ? 1 : 0))
+    const globalNames = new Set<string>()
+    for (const c of ordered) {
       if (c.state !== 'connected' || !c.client) continue
       const client = c.client
       const serverName = c.spec.name
       for (const t of c.tools) {
         const validate = t.validate
-        // Genel ve proje sunucusu aynı adı taşıyorsa ilk gelen kullanılır (araç adları benzersiz olmalı)
-        if (seen.has(t.qualifiedName)) continue
-        seen.add(t.qualifiedName)
+        const toolName = c.projectId && globalNames.has(t.qualifiedName) ? `mcp__p_${t.qualifiedName.slice(5)}`.slice(0, 64) : t.qualifiedName
+        const key = `${c.projectId ?? 'global'}:${toolName}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        if (!c.projectId) globalNames.add(toolName)
         defs.push(
           defineTool({
-            name: t.qualifiedName,
+            name: toolName,
             ...(c.projectId ? { projectId: c.projectId } : {}),
             description: `[MCP sunucusu: ${serverName}${c.projectId ? ' (proje)' : ''} — dış araç] ${(t.description ?? t.name).slice(0, 900)}`,
             category: 'mcp',

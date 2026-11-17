@@ -381,15 +381,29 @@ describe('Orchestrator — 12 senaryo (gerçek çalışma zamanı, betiklenmiş 
     for (const t of ['OrchestrationStarted', 'PlanCreated', 'PlanApproved', 'TaskResultReceived', 'OrchestrationCompleted']) expect(evs).toContain(t)
   })
 
-  it('4b) başarısız görevin bağımlıları atlanır; bağımsız görev devam eder', async () => {
+  it('4b) başarısız KOD görevinin bağımlıları atlanır; bağımsız görev devam eder', async () => {
     const e = setup(
-      { planner: [() => plan([T('A', 'research'), T('B', 'research', ['A']), T('C', 'review')])], synth: [() => say('özet')] },
+      { planner: [() => plan([T('A', 'code'), T('B', 'research', ['A']), T('C', 'review')])], synth: [() => say('özet')] },
       { byTask: { 'A görevini': [() => { throw new Error('model çöktü') }], 'C görevini': [() => say('C RAPORU')] } }
     )
     await e.agent.send(e.sessionId, COMPLEX).done
     const st = Object.fromEntries(latest(e).tasks.map((t) => [t.id, t.status]))
     expect(st).toEqual({ A: 'failed', B: 'skipped', C: 'completed' })
     expect(e.requests.some((r) => r.task.includes('B görevini'))).toBe(false)
+  })
+
+  it('4c) 1.0.6: başarısız araştırma/görsel görevi zinciri durdurmaz; bağımlı görev eksik girdiyi bilerek çalışır', async () => {
+    const e = setup(
+      { planner: [() => plan([T('A', 'research'), T('B', 'code', ['A'])])], synth: [() => say('özet')] },
+      { byTask: { 'A görevini': [() => { throw new Error('model çöktü') }], 'B görevini': [() => say('B RAPORU')] } }
+    )
+    await e.agent.send(e.sessionId, COMPLEX).done
+    const st = Object.fromEntries(latest(e).tasks.map((t) => [t.id, t.status]))
+    expect(st).toEqual({ A: 'failed', B: 'completed' })
+    const b = e.requests.find((r) => r.task.includes('B görevini'))!
+    expect(b.task).toContain('Tamamlanamayan bağımlı görevler')
+    expect(b.task).toMatch(/A \(.*\).*model çöktü/)
+    expect(b.task).toContain('yer tutucu')
   })
 
   it('7) merkezi model değiştirilir: yeni görev yeni modelle, çalışan görev ve oturum modeli etkilenmez', async () => {
@@ -489,7 +503,7 @@ describe('Orchestrator — 12 senaryo (gerçek çalışma zamanı, betiklenmiş 
 
   it('9) alt ajan iptal edilir: yalnızca o görev iptal, bağımlısı atlanır, diğerleri ve sentez devam eder', async () => {
     const e = setup(
-      { planner: [() => plan([T('A', 'research'), T('B', 'review', ['A']), T('C', 'research')])], synth: [() => say('sentez')] },
+      { planner: [() => plan([T('A', 'code'), T('B', 'review', ['A']), T('C', 'research')])], synth: [() => say('sentez')] },
       {
         byTask: { 'A görevini': [hang], 'C görevini': [() => say('C RAPORU')] },
         onChat: () => {}

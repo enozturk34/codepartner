@@ -51,8 +51,11 @@ export async function findClaudeCli(exec: ExecFn = defaultExec, configured?: str
     const r = await exec('where.exe', ['claude'], { timeoutMs: 5000 }).catch(() => null)
     const first = r?.code === 0 ? r.stdout.split(/\r?\n/).map((l) => l.trim()).find((l) => /\.(exe|cmd)$/i.test(l)) : undefined
     if (first) return first
+    // Uygulama açıkken kurulduysa süreç PATH'i eskidir: resmî betiğin ve winget'in kurduğu yerlere de bakılır
     const local = path.join(os.homedir(), '.local', 'bin', 'claude.exe')
     if (existsSync(local)) return local
+    const winget = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', 'claude.exe') : null
+    if (winget && existsSync(winget)) return winget
     return null
   }
   const r = await exec('which', ['claude'], { timeoutMs: 5000 }).catch(() => null)
@@ -94,15 +97,25 @@ export async function claudeCliStatus(exec: ExecFn = defaultExec, configured?: s
   return { installed: true, path: p, version, auth, ...(version ? {} : { error: 'Sürüm okunamadı' }) }
 }
 
+export type ClaudeLoginMode = 'claudeai' | 'console'
+
 /**
- * Resmi giriş akışını kullanıcının göreceği ayrı bir konsol penceresinde açar (`claude auth login --console`:
- * Anthropic Console / API faturalandırması). CodePartner bu akışın çıktısını okumaz ve kimlik bilgisi saklamaz.
+ * Resmi giriş akışını (`claude auth login --claudeai` abonelik / `--console` API faturalandırması) kullanıcının
+ * göreceği ayrı bir pencerede açar; CLI tarayıcıda Claude'un giriş sayfasını açar, kullanıcı orada izin verir.
+ * CodePartner bu akışın çıktısını okumaz ve kimlik bilgisi saklamaz; girişi yalnızca `claude auth status` ile denetler.
+ * Ortam temizlenir: ANTHROPIC_ ve CLAUDE_ ile başlayan değişkenler CLI'ın giriş yöntemini değiştirmesin.
  */
-export function openOfficialLogin(cliPath: string, spawner: typeof spawn = spawn): { command: string; args: string[] } {
-  const args = ['/c', 'start', '"Claude giriş"', `"${cliPath}"`, 'auth', 'login', '--console']
-  const child = spawner('cmd.exe', args, { detached: true, stdio: 'ignore', windowsVerbatimArguments: true })
+export function openOfficialLogin(cliPath: string, mode: ClaudeLoginMode = 'claudeai', spawner: typeof spawn = spawn): { command: string; args: string[] } {
+  const args = ['/c', 'start', '"Claude giriş"', `"${cliPath}"`, 'auth', 'login', mode === 'console' ? '--console' : '--claudeai']
+  const child = spawner('cmd.exe', args, { detached: true, stdio: 'ignore', windowsVerbatimArguments: true, env: buildClaudeEnv(process.env, null) })
   child.unref?.()
   return { command: 'cmd.exe', args }
+}
+
+/** Resmi çıkış (`claude auth logout`): hesap değiştirmek ya da API anahtarı girişinden aboneliğe geçmek için */
+export async function claudeLogout(cliPath: string, exec: ExecFn = defaultExec): Promise<boolean> {
+  const r = await exec(cliPath, ['auth', 'logout'], { timeoutMs: 20000, env: buildClaudeEnv(process.env, null) }).catch(() => null)
+  return r?.code === 0
 }
 
 export type ClaudeRole = 'research' | 'code' | 'test' | 'review'
@@ -136,7 +149,8 @@ export interface ClaudeImage {
 export const CLAUDE_PROMPT_ARG_MAX = 28_000
 
 export function claudeUsesStdin(o: Pick<ClaudeRunOptions, 'prompt' | 'images'>): boolean {
-  return (o.images?.length ?? 0) > 0 || o.prompt.length > CLAUDE_PROMPT_ARG_MAX
+  // Denetim run-1: '-' ile başlayan istem komut satırında seçenek gibi ayrıştırılmasın diye stdin'den gönderilir
+  return (o.images?.length ?? 0) > 0 || o.prompt.length > CLAUDE_PROMPT_ARG_MAX || /^\s*-/.test(o.prompt)
 }
 
 /** `--input-format stream-json` için tek kullanıcı mesajı satırı (Claude Code SDK biçimi: metin + base64 resim blokları) */

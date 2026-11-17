@@ -39,7 +39,7 @@ import { unifiedCost } from '../usage/unified'
 import { BENCHMARK_TASKS, BenchmarkRunner } from '../usage/benchmark'
 import type { CreativeRegistry } from '../creative/registry'
 import { CreativeError } from '../creative/adapter'
-import { CLAUDE_INSTALL_URL, SUBSCRIPTION_DISABLED_REASON, openOfficialLogin, subscriptionCompliance, type ClaudeCliStatus, type SignatureInfo } from '../providers/claude-agent'
+import { CLAUDE_INSTALL_URL, SUBSCRIPTION_DISABLED_REASON, claudeLogout, openOfficialLogin, subscriptionCompliance, type ClaudeCliStatus, type SignatureInfo } from '../providers/claude-agent'
 import type { DescriptionTranslator } from '../providers/description-translator'
 
 export interface MainContext {
@@ -478,9 +478,9 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   })
   // Proje .mcp.json: her açılışta dosya yeniden okunur; onay yoksa yalnızca durum döner
   router.handle('mcp:project', S['mcp:project'], ({ projectId }) => ctx.mcp.syncProject(projectId, repos.projects.get(projectId).path))
-  router.handle('mcp:approveProject', S['mcp:approveProject'], async ({ projectId, approve }) => {
+  router.handle('mcp:approveProject', S['mcp:approveProject'], async ({ projectId, approve, hash }) => {
     await ctx.mcp.syncProject(projectId, repos.projects.get(projectId).path)
-    return ctx.mcp.approveProject(projectId, approve)
+    return ctx.mcp.approveProject(projectId, approve, hash)
   })
   router.handle('mcp:reconnectProject', S['mcp:reconnectProject'], ({ projectId, name }) => ctx.mcp.reconnectProject(projectId, name))
 
@@ -757,10 +757,17 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     }
     return ctx.translator.translate(model ?? null, items)
   })
-  router.handle('claudeAgent:openLogin', S['claudeAgent:openLogin'], async () => {
-    const st = await ctx.claudeCli(false)
-    if (!st.installed || !st.path) throw new Error(`Claude Code CLI kurulu değil. Resmi kurulum: ${CLAUDE_INSTALL_URL}`)
-    openOfficialLogin(st.path)
+  router.handle('claudeAgent:openLogin', S['claudeAgent:openLogin'], async (req) => {
+    const st = await ctx.claudeCli(true)
+    if (!st.installed || !st.path) throw new Error('Claude Code kurulu değil. Kenar çubuğundaki Kurulum ekranından kurabilirsiniz.')
+    openOfficialLogin(st.path, req?.mode ?? 'claudeai')
     return { opened: true }
+  })
+  router.handle('claudeAgent:logout', S['claudeAgent:logout'], async () => {
+    const st = await ctx.claudeCli(true)
+    if (!st.installed || !st.path) throw new Error('Claude Code kurulu değil.')
+    const ok = await claudeLogout(st.path)
+    await ctx.claudeCli(true)
+    return { ok }
   })
 }

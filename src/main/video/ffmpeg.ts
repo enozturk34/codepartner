@@ -23,9 +23,15 @@ function regPath(hive: 'HKCU\\Environment' | 'HKLM\\SYSTEM\\CurrentControlSet\\C
   })
 }
 
-/** Aday klasörler: süreç PATH'i, kayıt defterindeki kullanıcı/sistem PATH'i, winget paketleri */
+// 1.0.6: Kurulum merkezinin uygulama klasörüne açtığı FFmpeg (userData/runtimes/ffmpeg/bin) — önce o aranır
+const extraDirs: string[] = []
+export function addFfmpegDir(dir: string): void {
+  if (!extraDirs.includes(dir)) extraDirs.push(dir)
+}
+
+/** Aday klasörler: uygulamanın kendi FFmpeg'i, süreç PATH'i, kayıt defterindeki kullanıcı/sistem PATH'i, winget paketleri */
 export async function ffmpegCandidates(): Promise<string[]> {
-  const dirs = new Set<string>()
+  const dirs = new Set<string>(extraDirs)
   const add = (s: string): void => {
     for (const d of s.split(path.delimiter)) if (d.trim()) dirs.add(d.trim())
   }

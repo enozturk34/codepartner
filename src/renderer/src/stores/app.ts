@@ -34,7 +34,7 @@ export type SettingsSection =
   | 'skills'
 
 /** Ana görünüm: sohbet, ayarlar, Ajan Yönetim Merkezi (9.0), Model Performansı (9.1) */
-export type AppView = 'chat' | 'settings' | 'agents' | 'performance' | 'resources' | 'creative' | 'usage'
+export type AppView = 'chat' | 'settings' | 'agents' | 'performance' | 'resources' | 'creative' | 'usage' | 'setup'
 
 const LAST_PROJECT_KEY = 'cp.lastProject'
 const SCOPE_KEY = 'cp.sidebarScope'

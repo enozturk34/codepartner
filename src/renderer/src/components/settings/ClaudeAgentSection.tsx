@@ -1,7 +1,7 @@
 // Claude Agent (Aşama 9.2): resmi Claude Code CLI'ı alt ajan arka ucu olarak, yalnızca Anthropic API anahtarıyla.
 // Marka kuralı: CodePartner kendini "Claude Code" olarak sunmaz; arayüzde "Claude Agent" / "Powered by Claude" kullanılır.
 import { useEffect, useState, type ReactNode } from 'react'
-import { AlertTriangle, Check, Copy, ExternalLink, KeyRound, LogIn, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Check, ExternalLink, KeyRound, LogIn, RefreshCw } from 'lucide-react'
 import type { ClaudeAgentStatus, SubagentRole } from '@shared/types'
 import { call, errorMessage } from '../../lib/api'
 import { cn } from '../../lib/utils'
@@ -10,35 +10,13 @@ import { useApp } from '../../stores/app'
 import { Button } from '../ui/button'
 import { Badge, ConfirmDialog, Input, Switch } from '../ui/primitives'
 import { Card, Row, Segmented, Title } from './parts'
+import { useClaudeLogin } from './ClaudeLoginDialog'
 
 /** CLI'ın bildirdiği giriş yöntemi, kullanıcıya anlaşılır adıyla */
 function authMethodLabel(m: string | null | undefined): string {
   if (m === 'claude.ai') return 'Claude hesabı (abonelik)'
   if (m === 'api_key') return 'API anahtarı (Claude Console)'
   return m ?? '?'
-}
-
-/** Kopyalanabilir komut satırı (komutu kullanıcı kendi terminalinde çalıştırır; CodePartner giriş akışına müdahale etmez) */
-function Cmd({ text }: { text: string }) {
-  return (
-    <span className="inline-flex items-center gap-1 rounded border border-border bg-panel-2 px-1.5 py-0.5 font-mono text-[11.5px] text-fg">
-      {text}
-      <button
-        type="button"
-        title="Kopyala"
-        aria-label={`${text} komutunu kopyala`}
-        className="text-subtle hover:text-fg"
-        onClick={() =>
-          void navigator.clipboard.writeText(text).then(
-            () => toast.success('Komut kopyalandı.'),
-            () => toast.error('Kopyalanamadı.')
-          )
-        }
-      >
-        <Copy className="size-3" />
-      </button>
-    </span>
-  )
 }
 
 /** Geçmeyen her uygunluk kontrolü için kullanıcının yapması gereken adım */
@@ -52,27 +30,29 @@ function SubscriptionSteps({ st, attested }: { st: ClaudeAgentStatus; attested: 
         'Claude Code CLI resmi imzalı görünmüyor. Resmi kurulumla yeniden kurun, sonra "Yeniden denetle"ye basın.'
       ) : (
         <>
-          Claude Code CLI'ı{' '}
-          <a className="text-accent underline" href={st.installUrl} target="_blank" rel="noreferrer">
-            resmi kurulum sayfasından
-          </a>{' '}
-          kurun.
+          Claude Code'u kenar çubuğundaki{' '}
+          <button type="button" className="text-accent underline" onClick={() => useApp.getState().openView('setup')}>
+            Kurulum
+          </button>{' '}
+          ekranından tek tuşla kurun.
         </>
       )
     )
   }
   if (failed.has('login')) {
     steps.push(
-      st.cli.auth?.loggedIn && method !== 'claude.ai' ? (
-        <>
-          CLI şu an <b>{authMethodLabel(method)}</b> ile giriş yapmış; abonelik için Claude hesabınızla giriş yapmalısınız. Kendi terminalinizde sırayla <Cmd text="claude auth logout" /> ve{' '}
-          <Cmd text="claude auth login" /> çalıştırın, açılan ekranda <b>Claude hesabını</b> (Console'u değil) seçin, sonra "Yeniden denetle"ye basın.
-        </>
-      ) : (
-        <>
-          Kendi terminalinizde <Cmd text="claude auth login" /> çalıştırıp <b>Claude hesabınızla</b> (abonelik) giriş yapın, sonra "Yeniden denetle"ye basın.
-        </>
-      )
+      <>
+        {st.cli.auth?.loggedIn && method !== 'claude.ai' ? (
+          <>
+            CLI şu an <b>{authMethodLabel(method)}</b> ile giriş yapmış; abonelik için Claude hesabınızla giriş yapılmalı.{' '}
+          </>
+        ) : (
+          'Claude hesabınızla (abonelik) giriş yapın. '
+        )}
+        <Button size="sm" className="ml-1 h-6" data-testid="claude-login-step" disabled={!st.cli.installed} onClick={() => useClaudeLogin.getState().start('claudeai')}>
+          <LogIn /> Claude ile giriş yap
+        </Button>
+      </>
     )
   }
   if (!attested) steps.push('Aşağıdaki iki beyan kutusunu işaretleyin.')
@@ -227,6 +207,7 @@ export function ClaudeAgentSection() {
   const [key, setKey] = useState('')
   const [pending, setPending] = useState<{ role: SubagentRole; value: 'native' | 'claude-agent' } | null>(null)
   const [ackOpen, setAckOpen] = useState(false)
+  const [logoutOpen, setLogoutOpen] = useState(false)
   const load = async (refresh = false): Promise<void> => {
     try {
       setSt(await call('claudeAgent:status', { refresh }))
@@ -234,9 +215,11 @@ export function ClaudeAgentSection() {
       toast.error(errorMessage(err))
     }
   }
+  // Giriş/çıkış penceresi bir şey değiştirince durum yeniden okunur
+  const loginVersion = useClaudeLogin((s) => s.version)
   useEffect(() => {
-    void load()
-  }, [])
+    void load(loginVersion > 0)
+  }, [loginVersion])
   if (!settings) return null
   const cfg = settings.claudeAgent
   const setBackend = async (role: SubagentRole, value: 'native' | 'claude-agent', ack = false): Promise<void> => {
@@ -288,6 +271,23 @@ export function ClaudeAgentSection() {
         </Row>
       </Card>
       <ConfirmDialog
+        open={logoutOpen}
+        onOpenChange={setLogoutOpen}
+        title="Claude Code'dan çıkış yapılsın mı?"
+        description="Claude Code bu bilgisayarda hesabınızdan çıkar; abonelik modu yeniden giriş yapana kadar çalışmaz. API anahtarı modu etkilenmez."
+        confirmLabel="Çıkış yap"
+        danger
+        onConfirm={() =>
+          void call('claudeAgent:logout')
+            .then((r) => {
+              if (r.ok) toast.success('Claude Code hesabından çıkış yapıldı.')
+              else toast.error('Çıkış yapılamadı.')
+              useClaudeLogin.getState().bump()
+            })
+            .catch((e) => toast.error(errorMessage(e)))
+        }
+      />
+      <ConfirmDialog
         open={ackOpen}
         onOpenChange={setAckOpen}
         title="Claude'a veri gönderilsin mi?"
@@ -330,24 +330,37 @@ export function ClaudeAgentSection() {
           </Button>
         </Row>
         <Row
-          label="CLI giriş durumu (bilgi)"
-          desc="claude auth status çıktısından okunur; token okunmaz/saklanmaz. Abonelik modu bu girişi kullanır; API anahtarı modunda görevler --bare ile çalışır ve bu giriş hiç kullanılmaz."
+          label="Claude hesabı"
+          desc="Abonelik modu bu girişi kullanır. Giriş, Claude'un kendi sayfasında tarayıcıda yapılır; CodePartner şifre ya da token görmez, durumu yalnızca claude auth status ile okur."
         >
-          <span data-testid="claude-auth" className="text-[12px] text-muted">
-            {cli?.auth ? (cli.auth.loggedIn ? `Giriş yapılmış: ${authMethodLabel(cli.auth.authMethod)}` : 'Giriş yapılmamış') : '—'}
-          </span>
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <span data-testid="claude-auth" className="text-[12px] text-muted">
+              {cli?.auth ? (cli.auth.loggedIn ? `Giriş yapılmış: ${authMethodLabel(cli.auth.authMethod)}` : 'Giriş yapılmamış') : '—'}
+            </span>
+            {cli?.installed && (
+              <>
+                <Button size="sm" variant={cli.auth?.loggedIn && cli.auth.authMethod === 'claude.ai' ? 'secondary' : 'primary'} data-testid="claude-login-btn" onClick={() => useClaudeLogin.getState().start('claudeai')}>
+                  <LogIn /> {cli.auth?.loggedIn ? 'Hesap değiştir' : 'Claude ile giriş yap'}
+                </Button>
+                {cli.auth?.loggedIn && (
+                  <Button size="sm" variant="ghost" data-testid="claude-logout-btn" onClick={() => setLogoutOpen(true)}>
+                    Çıkış yap
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
         </Row>
         <Row
-          label="Console girişi (API anahtarı)"
+          label="Console girişi (API faturası)"
           desc={
             <>
-              Claude Code'un kendi Console giriş akışını ayrı bir konsolda açar (API faturalandırması). <b>Abonelik için kullanmayın</b>: CLI'ı API anahtarı girişine geçirir. Abonelik girişi için
-              kendi terminalinizde <Cmd text="claude auth login" /> çalıştırıp Claude hesabınızı seçin.
+              Claude Code'u abonelik yerine Claude Console (API) hesabınızla bağlar; kullanım API faturanıza yazılır. <b>Abonelik için kullanmayın.</b>
             </>
           }
         >
-          <Button size="sm" variant="secondary" disabled={!cli?.installed} onClick={() => void call('claudeAgent:openLogin').catch((e) => toast.error(errorMessage(e)))}>
-            <LogIn /> Console girişini aç
+          <Button size="sm" variant="secondary" disabled={!cli?.installed} onClick={() => useClaudeLogin.getState().start('console')}>
+            <LogIn /> Console ile giriş
           </Button>
         </Row>
         <Row label="Anthropic API anahtarı" desc={st?.hasKey ? 'Anahtar kayıtlı (Windows DPAPI ile şifreli). Değer bir daha gösterilmez.' : 'Claude Console\'dan oluşturduğunuz sk-ant-… anahtarı.'}>

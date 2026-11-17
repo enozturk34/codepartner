@@ -18,6 +18,8 @@ export interface ToolContext {
   settings: AgentSettings
   /** Kullanıcının izin verdiği proje dışı dizinler */
   allowedDirs: readonly string[]
+  /** Yasaklı dizin/yol denetimi (denetim run-1): yol bildirmeyen okuyucular her girdiyi bununla süzer */
+  isDenied?(abs: string): boolean
   files: ProjectFiles
   ptys: PtyManager
   recordChange(c: {

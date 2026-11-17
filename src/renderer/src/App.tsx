@@ -22,6 +22,9 @@ import { PerformanceView } from './components/performance/PerformanceView'
 import { ResourcesView } from './components/resources/ResourcesView'
 import { CreativeStudioView } from './components/creative/CreativeStudioView'
 import { UsageView } from './components/usage/UsageView'
+import { SetupBanner, SetupView } from './components/setup/SetupView'
+import { ClaudeLoginDialog } from './components/settings/ClaudeLoginDialog'
+import { useSetup, wireSetupEvents } from './stores/setup'
 
 let booted = false
 
@@ -39,6 +42,9 @@ export function App() {
     booted = true
     void useApp.getState().init()
     void useModels.getState().refresh(true)
+    // 1.0.6: eksik yerel bileşenler (uyarı şeridi ve Kurulum rozeti)
+    wireSetupEvents()
+    void useSetup.getState().refresh()
     void useTerminals.getState().loadShells()
   }, [])
 
@@ -81,6 +87,7 @@ export function App() {
       <Sidebar />
       <main className="flex min-w-0 flex-1 flex-col">
         <Header />
+        {view !== 'setup' && <SetupBanner />}
         {view === 'settings' ? (
           <SettingsView />
         ) : view === 'agents' ? (
@@ -93,6 +100,8 @@ export function App() {
           <CreativeStudioView />
         ) : view === 'usage' ? (
           <UsageView />
+        ) : view === 'setup' ? (
+          <SetupView />
         ) : project ? (
           <div className="flex min-h-0 flex-1">
             <ChatView />
@@ -108,6 +117,7 @@ export function App() {
         )}
         {terminalOpen && <TerminalPanel />}
       </main>
+      <ClaudeLoginDialog />
       <Toasts />
       <ModelBrowser />
       <CloudConsentDialog />

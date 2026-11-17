@@ -20,6 +20,8 @@ const relPath = z.string().min(1).max(1000).describe('Proje köküne göre göre
 const scopedRisk = (kind: ToolRisk['kind']) => (c: RiskContext, ...paths: string[]): ToolRisk => {
   // Proje/izinli dizin dışı veya hassas yol → hata fırlatır (Permission Engine'de reddedilir)
   const resolved = paths.map((p) => resolveScoped(c.projectRoot, c.allowedDirs, p))
+  // Denetim run-1: .git/ altındaki yapılandırma ve kancalar komut çalıştırabilir → ajan buraya yazamaz, oradan silemez
+  if (kind !== 'read') for (const r of resolved) if (/(^|[\\/])\.git([\\/]|$)/i.test(path.relative(r.base, r.abs))) throw new ToolError('Ajan .git klasörüne yazamaz veya oradan silemez (depo yapılandırması komut çalıştırabilir).')
   return { kind, scope: resolved.some((r) => r.scope === 'outside') ? 'outside' : 'project', paths: resolved.map((r) => r.abs) }
 }
 const readRisk = scopedRisk('read')
@@ -88,7 +90,7 @@ const listFiles = defineTool({
   async execute(a, ctx) {
     const { abs, rel, files } = resolve(ctx, a.path)
     if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new ToolError(`Klasör bulunamadı: ${a.path}`)
-    const { entries, truncated } = await files.walk(abs, { maxDepth: a.depth, limit: a.limit, signal: ctx.signal })
+    const { entries, truncated } = await files.walk(abs, { maxDepth: a.depth, limit: a.limit, signal: ctx.signal, skip: ctx.isDenied })
     const lines = entries.map((e) => {
       const inner = path.relative(abs, e.abs).split(path.sep).join('/')
       const depth = inner.split('/').length - 1
@@ -164,7 +166,7 @@ const searchFiles = defineTool({
   async execute(a, ctx) {
     const { abs, files } = resolve(ctx, a.path)
     const show = (rel: string): string => (files === ctx.files ? rel : path.join(files.root, rel))
-    const { entries } = await files.walk(abs, { limit: 50_000, signal: ctx.signal })
+    const { entries } = await files.walk(abs, { limit: 50_000, signal: ctx.signal, skip: ctx.isDenied })
     const hits: string[] = []
     for (const e of entries) {
       if (e.isDir) continue
@@ -200,7 +202,7 @@ const searchInFiles = defineTool({
     } catch (err) {
       throw new ToolError(`Geçersiz düzenli ifade: ${(err as Error).message}`)
     }
-    const { entries } = await files.walk(abs, { limit: 50_000, signal: ctx.signal })
+    const { entries } = await files.walk(abs, { limit: 50_000, signal: ctx.signal, skip: ctx.isDenied })
     const hits: string[] = []
     let scanned = 0
     for (const e of entries) {
