@@ -1,7 +1,7 @@
 // Claude Agent (Aşama 9.2): resmi Claude Code CLI'ı alt ajan arka ucu olarak, yalnızca Anthropic API anahtarıyla.
 // Marka kuralı: CodePartner kendini "Claude Code" olarak sunmaz; arayüzde "Claude Agent" / "Powered by Claude" kullanılır.
-import { useEffect, useState, type ReactNode } from 'react'
-import { AlertTriangle, Check, ExternalLink, KeyRound, LogIn, RefreshCw } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { AlertTriangle, Check, Download, ExternalLink, KeyRound, Loader2, LogIn, RefreshCw } from 'lucide-react'
 import type { ClaudeAgentStatus, ClaudeEffort, SubagentRole } from '@shared/types'
 import { call, errorMessage } from '../../lib/api'
 import { cn } from '../../lib/utils'
@@ -11,12 +11,43 @@ import { Button } from '../ui/button'
 import { Badge, ConfirmDialog, Input, Switch } from '../ui/primitives'
 import { Card, Row, Segmented, Title } from './parts'
 import { useClaudeLogin } from './ClaudeLoginDialog'
+import { useSetup } from '../../stores/setup'
 
 /** CLI'ın bildirdiği giriş yöntemi, kullanıcıya anlaşılır adıyla */
 function authMethodLabel(m: string | null | undefined): string {
   if (m === 'claude.ai') return 'Claude hesabı (abonelik)'
   if (m === 'api_key') return 'API anahtarı (Claude Console)'
   return m ?? '?'
+}
+
+/**
+ * 1.0.7: Claude Code bu ekrandan kurulur (Kurulum merkezinin 'claude' bileşeni: winget ya da resmî betik). Kurulum
+ * bitince durum kendiliğinden yeniden denetlenir; giriş düğmesi etkinleşir.
+ */
+function ClaudeInstallButton() {
+  const running = useSetup((s) => s.running)
+  const current = useSetup((s) => s.current)
+  const result = useSetup((s) => s.results.claude)
+  const lastLog = useSetup((s) => s.logs.claude?.at(-1) ?? null)
+  const busy = running && current === 'claude'
+  const prev = useRef(busy)
+  useEffect(() => {
+    // Kurulum bitti → Claude durumu yeniden okunur (Ayarlar bölümü 'claude-status-refresh' olayını dinler)
+    if (prev.current && !busy) window.dispatchEvent(new Event('claude-status-refresh'))
+    prev.current = busy
+  }, [busy])
+  return (
+    <span className="inline-flex flex-col gap-1">
+      <span className="inline-flex items-center gap-2">
+        <Button size="sm" className="h-6" data-testid="claude-install-step" disabled={running} onClick={() => void useSetup.getState().install(['claude'])}>
+          {busy ? <Loader2 className="animate-spin" /> : <Download />} {busy ? 'Kuruluyor…' : "Claude Code'u kur"}
+        </Button>
+        {running && !busy && <span className="text-[11.5px] text-subtle">Başka bir kurulum sürüyor…</span>}
+      </span>
+      {busy && lastLog && <span className="max-w-[420px] truncate font-mono text-[11px] text-subtle">{lastLog}</span>}
+      {!busy && result && !result.ok && <span className="text-[11.5px] text-danger">Kurulamadı: {result.error}</span>}
+    </span>
+  )
 }
 
 /** Geçmeyen her uygunluk kontrolü için kullanıcının yapması gereken adım */
@@ -30,11 +61,7 @@ function SubscriptionSteps({ st, attested }: { st: ClaudeAgentStatus; attested: 
         'Claude Code CLI resmi imzalı görünmüyor. Resmi kurulumla yeniden kurun, sonra "Yeniden denetle"ye basın.'
       ) : (
         <>
-          Claude Code'u kenar çubuğundaki{' '}
-          <button type="button" className="text-accent underline" onClick={() => useApp.getState().openView('setup')}>
-            Kurulum
-          </button>{' '}
-          ekranından tek tuşla kurun.
+          Claude Code'u kurun (Anthropic'in resmî kurulumu, ~100 MB). <ClaudeInstallButton />
         </>
       )
     )
@@ -49,7 +76,14 @@ function SubscriptionSteps({ st, attested }: { st: ClaudeAgentStatus; attested: 
         ) : (
           'Claude hesabınızla (abonelik) giriş yapın. '
         )}
-        <Button size="sm" className="ml-1 h-6" data-testid="claude-login-step" disabled={!st.cli.installed} onClick={() => useClaudeLogin.getState().start('claudeai')}>
+        <Button
+          size="sm"
+          className="ml-1 h-6"
+          data-testid="claude-login-step"
+          disabled={!st.cli.installed}
+          title={st.cli.installed ? undefined : 'Önce Claude Code kurulmalı (1. adım)'}
+          onClick={() => useClaudeLogin.getState().start('claudeai')}
+        >
           <LogIn /> Claude ile giriş yap
         </Button>
       </>
@@ -220,6 +254,12 @@ export function ClaudeAgentSection() {
   useEffect(() => {
     void load(loginVersion > 0)
   }, [loginVersion])
+  // 1.0.7: bu ekrandan yapılan Claude Code kurulumu bitince durum yeniden okunur
+  useEffect(() => {
+    const h = (): void => void load(true)
+    window.addEventListener('claude-status-refresh', h)
+    return () => window.removeEventListener('claude-status-refresh', h)
+  }, [])
   if (!settings) return null
   const cfg = settings.claudeAgent
   const setBackend = async (role: SubagentRole, value: 'native' | 'claude-agent', ack = false): Promise<void> => {
@@ -313,9 +353,10 @@ export function ClaudeAgentSection() {
                   Kurulu · sürüm {cli.version ?? 'bilinmiyor'} · <span className="font-mono text-[11px]">{cli.path}</span>
                 </span>
               ) : (
-                <span data-testid="claude-cli">
-                  Kurulu değil.{' '}
-                  <a className="text-accent underline" href={st!.installUrl} target="_blank" rel="noreferrer">
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <span data-testid="claude-cli">Kurulu değil.</span>
+                  <ClaudeInstallButton />
+                  <a className="text-[11.5px] text-subtle underline" href={st!.installUrl} target="_blank" rel="noreferrer">
                     Resmi kurulum sayfası <ExternalLink className="inline size-3" />
                   </a>
                 </span>

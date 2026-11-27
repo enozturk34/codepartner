@@ -21,8 +21,10 @@ import {
   PackagePlus,
   X,
   ChevronDown,
-  ExternalLink
+  ExternalLink,
+  ArrowUpCircle
 } from 'lucide-react'
+import { useUpdate } from '../../stores/update'
 import { missingRecommended, useSetup } from '../../stores/setup'
 import type { Project, Session } from '@shared/types'
 import { selectActiveProject, useApp } from '../../stores/app'
@@ -159,6 +161,7 @@ export function Sidebar() {
           <Wallet /> Kullanım
         </Button>
         <SetupNavButton />
+        <UpdateNavButton />
       </div>
       <div className="flex items-center gap-1 p-2">
         <Button
@@ -609,6 +612,19 @@ function SetupNavButton() {
           {missing}
         </span>
       ) : null}
+    </Button>
+  )
+}
+
+/** 1.0.8: yeni sürüm varsa kenar çubuğunda görünür (Ayarlar → Güncellemeler'i açar) */
+function UpdateNavButton() {
+  const st = useUpdate((s) => s.state)
+  const openSettings = useApp((s) => s.openSettings)
+  if (!st || (st.phase !== 'available' && st.phase !== 'downloading' && st.phase !== 'downloaded')) return null
+  return (
+    <Button variant="ghost" data-testid="nav-update" className="w-full justify-start text-accent" onClick={() => openSettings('updates')} title="Yeni CodePartner sürümü">
+      <ArrowUpCircle />
+      {st.phase === 'downloaded' ? 'Güncellemeyi kur' : st.phase === 'downloading' ? `Güncelleme iniyor %${st.progress?.percent ?? 0}` : `Güncelleme: ${st.latest}`}
     </Button>
   )
 }

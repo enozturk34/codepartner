@@ -26,6 +26,7 @@ export type SettingsSection =
   | 'project'
   | 'terminal'
   | 'shortcuts'
+  | 'updates'
   | 'voice'
   | 'image'
   | 'video'

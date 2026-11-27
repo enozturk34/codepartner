@@ -25,8 +25,10 @@ import {
   Image as ImageIcon,
   Clapperboard,
   MemoryStick,
-  Network
+  Network,
+  Download
 } from 'lucide-react'
+import { UpdateSection } from './UpdateSection'
 import type { LocalProviderId, ProviderStatus, ShellId } from '@shared/types'
 import { toast } from '../../stores/toast'
 import { useApp, type SettingsSection } from '../../stores/app'
@@ -62,6 +64,7 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { id: 'general', label: 'Genel', icon: <SlidersHorizontal /> },
+  { id: 'updates', label: 'Güncellemeler', icon: <Download /> },
   { id: 'appearance', label: 'Görünüm', icon: <Palette /> },
   { id: 'notifications', label: 'Bildirimler', icon: <Bell /> },
   { id: 'skills', label: 'Skills ve komutlar', icon: <ScrollText /> },
@@ -116,6 +119,7 @@ export function SettingsView() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-2xl px-8 py-8">
           {settingsSection === 'general' && <GeneralSection />}
+          {settingsSection === 'updates' && <UpdateSection />}
           {settingsSection === 'appearance' && <AppearanceSection />}
           {settingsSection === 'notifications' && <NotificationsSection />}
           {settingsSection === 'skills' && <SkillsSection />}

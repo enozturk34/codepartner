@@ -141,6 +141,7 @@ export const notificationsSchema = z.object({ enabled: z.boolean(), completed: z
 export const settingsSchema = z.object({
   ui: z.object({ fontSize: z.number().int().min(12).max(20) }),
   setup: z.object({ promptDismissedAt: z.number().int().nullable() }),
+  update: z.object({ autoCheck: z.boolean() }),
   notifications: notificationsSchema,
   skills: z.object({ enabled: z.boolean(), disabled: z.array(z.string().min(3).max(140)).max(500) }),
   claudeAgent: claudeAgentSchema,
@@ -193,6 +194,7 @@ export const settingsSchema = z.object({
 export const DEFAULT_SETTINGS: AppSettings = {
   ui: { fontSize: 14 },
   setup: { promptDismissedAt: null },
+  update: { autoCheck: true },
   // Uzun görevlerde pencere arka plandayken haber verir; kullanıcı bakıyorsa göstermez
   notifications: { enabled: true, completed: true, approval: true, question: true, onlyWhenUnfocused: true },
   skills: { enabled: true, disabled: [] },

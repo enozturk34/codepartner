@@ -2,6 +2,19 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
+## 1.0.8
+
+Tarih: 2026-11-26 · Önceki sürüm: 1.0.7 · Kurulum dosyası: `CodePartner-Setup-1.0.8.exe` · Veritabanı şeması değişmedi (13)
+
+### Uygulama içi güncelleme (yeni)
+- **Ayarlar → Güncellemeler**: "Güncellemeleri denetle" yeni sürümü bulur, sürüm notlarını gösterir; "İndir" ilerleme çubuğuyla indirir (yalnızca değişen kısımlar), "Yeniden başlat ve kur" kurar ve uygulamayı yeniden açar. Ayarlar, sohbetler ve anahtarlar korunur.
+- Açılışta ve 6 saatte bir sessiz denetim (kapatılabilir); yeni sürüm varsa bildirim ve kenar çubuğunda gösterge. Kullanıcı istemeden indirme yapılmaz.
+- Güncellemeler herkese açık yayın deposundan gelir (kaynak kod gizli kalır); indirilen dosya SHA-512 ile doğrulanır.
+- Not: 1.0.7 ve öncesinde güncelleyici olmadığından 1.0.8 bir kez elle kurulmalıdır; sonraki sürümler uygulama içinden gelir.
+
+### Claude Code kurulumu Ayarlar'dan
+- Ayarlar → Claude: Claude Code kurulu değilse **"Claude Code'u kur"** düğmesi (ilerleme ve hata nedeniyle); kurulum bitince durum kendiliğinden yenilenir ve giriş düğmesi etkinleşir. Sönük giriş düğmesi nedenini söyler.
+
 ## 1.0.7
 
 Tarih: 2026-11-17 · Önceki sürüm: 1.0.6 · Kurulum dosyası: `CodePartner-Setup-1.0.7.exe` · Veritabanı şeması değişmedi (13)

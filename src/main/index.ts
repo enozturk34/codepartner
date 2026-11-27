@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, globalShortcut, Notification, safeStorage }
 import os from 'node:os'
 import { Notifier } from './notifier'
 import path from 'node:path'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { openDatabase, sqliteVersion, type Db } from './persistence/db'
 import { createRepos } from './persistence/repositories'
 import { SettingsService } from './settings'
@@ -29,6 +29,8 @@ const STOP_SHORTCUT = 'CommandOrControl+Alt+Q'
 const STOP_SHORTCUT_LABEL = 'Ctrl+Alt+Q'
 import { IpcRouter } from './ipc/router'
 import { registerIpc } from './ipc/register'
+import { registerUpdateIpc } from './ipc/update'
+import { UpdateService, type UpdaterLike } from './update/update-service'
 import { CreativeRegistry } from './creative/registry'
 import { setCreativeRegistry } from './creative/tools'
 import { lemoOpuscarAdapter, mgStylesAdapter } from './creative/adapters/code-film'
@@ -395,6 +397,29 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
       emit: (ev) => emit('setup:event', ev)
     })
     registerSetupIpc(router, { setup })
+    // 1.0.8: uygulama içi güncelleme (herkese açık yayın deposu; indirme ve kurulum kullanıcı onayıyla)
+    const updater = await import('electron-updater').then((m) => {
+      // CommonJS modülü: autoUpdater tembel getter'la dışa verilir; ESM ad alanında yalnızca default üzerinden görünür
+      const mod = m as unknown as { autoUpdater?: UpdaterLike; default?: { autoUpdater?: UpdaterLike } }
+      const u = mod.autoUpdater ?? mod.default?.autoUpdater ?? null
+      if (!u) log.warn('güncelleyici bulunamadı (electron-updater autoUpdater yok)')
+      return u
+    }).catch((err: unknown) => {
+      log.warn(`güncelleyici yüklenemedi: ${err instanceof Error ? err.message : String(err)}`)
+      return null
+    })
+    const update = new UpdateService({
+      updater,
+      // Paketlenmemiş çalıştırmada (geliştirme/E2E) app.getVersion() Electron'un sürümünü verir: package.json okunur
+      currentVersion: app.isPackaged ? app.getVersion() : devPackageVersion(),
+      packaged: app.isPackaged,
+      feedUrl: process.env.CODEPARTNER_UPDATE_FEED || null,
+      emit: (s) => emit('update:event', s),
+      autoCheck: () => settings.get().update.autoCheck
+    })
+    registerUpdateIpc(router, { update })
+    // Yerel besleme (geliştirme/E2E) verildiyse sessiz otomatik denetim yapılmaz (yalnızca düğmeyle)
+    if (!process.env.CODEPARTNER_UPDATE_FEED) update.start()
     registerLocalAiIpc(router, {
       settings,
       ollama: ollamaMgr,
@@ -515,4 +540,14 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
       log.warn('veritabanı kapatılamadı', err)
     }
   })
+}
+
+/** Geliştirme/E2E: derlenmiş out/main/index.js'in iki üstündeki package.json sürümü (okunamazsa Electron sürümü) */
+function devPackageVersion(): string {
+  try {
+    const v = (JSON.parse(readFileSync(path.join(__dirname, '../../package.json'), 'utf8')) as { version?: unknown }).version
+    return typeof v === 'string' && /^\d+\.\d+\.\d+/.test(v) ? v : app.getVersion()
+  } catch {
+    return app.getVersion()
+  }
 }

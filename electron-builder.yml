@@ -38,3 +38,10 @@ nsis:
   deleteAppDataOnUninstall: false
   # Gezgin sağ tık menüsü kaldırmada temizlenir (yükseltmede korunur)
   include: build/installer.nsh
+# 1.0.8: uygulama içi güncelleme (electron-updater). Kurulum dosyaları herkese açık ayrı depoda yayımlanır; kaynak kod
+# gizli depoda kalır. Derleme latest.yml + .blockmap üretir; yayımlama `npm run release:publish` ile (GitHub CLI).
+publish:
+  provider: github
+  owner: enozturk34
+  repo: codepartner-releases
+  releaseType: release

@@ -54,7 +54,7 @@ async function launch(opts: { tts?: boolean; comfy?: boolean; args?: string[] } 
   const app = await electron.launch({
     ...(exe ? { executablePath: path.resolve(exe), args: [...fakeMic, ...(opts.args ?? [])] } : { args: [path.join(root, 'out/main/index.js'), ...fakeMic, ...(opts.args ?? [])] }),
     cwd: root,
-    env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '', CODEPARTNER_DISABLE_NOTIFICATIONS: '1', ...(opts.tts ? { CODEPARTNER_TTS_RUNTIME: TTS_RUNTIME } : {}), ...(opts.comfy ? { CODEPARTNER_COMFY_RUNTIME: COMFY_RUNTIME } : {}) }
+    env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '', CODEPARTNER_DISABLE_NOTIFICATIONS: '1', CODEPARTNER_UPDATE_FEED: updateFeed.url, ...(opts.tts ? { CODEPARTNER_TTS_RUNTIME: TTS_RUNTIME } : {}), ...(opts.comfy ? { CODEPARTNER_COMFY_RUNTIME: COMFY_RUNTIME } : {}) }
   })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
@@ -79,6 +79,33 @@ const web = await (async () => {
   })
   await new Promise<void>((res) => srv.listen(0, '127.0.0.1', res))
   return { url: `http://127.0.0.1:${(srv.address() as { port: number }).port}/`, close: () => srv.close() }
+})()
+// 1.0.8: uygulama içi güncelleme için yerel besleme (electron-updater 'generic' sağlayıcısı; gerçek GitHub'a gidilmez)
+const updateFeed = await (async () => {
+  const http = await import('node:http')
+  const yml = [
+    'version: 9.9.9',
+    'files:',
+    '  - url: CodePartner-Setup-9.9.9.exe',
+    '    sha512: AAAA',
+    '    size: 1024',
+    'path: CodePartner-Setup-9.9.9.exe',
+    'sha512: AAAA',
+    "releaseDate: '2026-11-18T00:00:00.000Z'",
+    'releaseNotes: "E2E-GUNCELLEME-NOTU: yeni özellikler"',
+    ''
+  ].join('\n')
+  const srv = http.createServer((q, r) => {
+    if (q.url?.startsWith('/update/latest.yml')) {
+      r.writeHead(200, { 'content-type': 'text/yaml; charset=utf-8' })
+      r.end(yml)
+      return
+    }
+    r.writeHead(404)
+    r.end()
+  })
+  await new Promise<void>((res) => srv.listen(0, '127.0.0.1', res))
+  return { url: `http://127.0.0.1:${(srv.address() as { port: number }).port}/update`, close: () => srv.close() }
 })()
 // Aşama 10.4: orchestrator istemleri (planlayıcı, alt ajanlar, sentez) ana betik sırasını bozmadan yanıtlanır
 const ORCH_PLAN = {
@@ -1007,6 +1034,27 @@ try {
       console.log(`    (Claude girişi: ${txt} — giriş penceresi açılmadı)`)
     }
     // Sonraki adımlar Ayarlar'ın Genel bölümle açılmasını bekler
+    await page.getByRole('navigation').getByRole('button', { name: 'Genel', exact: true }).click()
+    await page.getByRole('button', { name: 'Sohbete dön' }).click()
+  })
+
+  await step('Uygulama içi güncelleme (1.0.8): denetle → yeni sürüm ve notları; kenar çubuğu göstergesi; otomatik indirme yok', async () => {
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('navigation').getByRole('button', { name: 'Güncellemeler', exact: true }).click()
+    const sec = page.getByTestId('update-section')
+    await sec.waitFor({ timeout: 10000 })
+    assert.match(await sec.getByTestId('update-current').innerText(), /^\d+\.\d+\.\d+/)
+    await sec.getByTestId('update-check').click()
+    await page.locator('[data-testid="update-section"][data-phase="available"]').waitFor({ timeout: 20000 })
+    assert.match(await sec.getByTestId('update-status').innerText(), /9\.9\.9 sürümü hazır/)
+    assert.match(await sec.getByTestId('update-notes').innerText(), /E2E-GUNCELLEME-NOTU/)
+    await sec.getByTestId('update-download').waitFor()
+    await page.getByTestId('nav-update').waitFor()
+    assert.match(await page.getByTestId('nav-update').innerText(), /9\.9\.9/)
+    // Kullanıcı "İndir" demeden indirme başlamaz
+    await page.waitForTimeout(500)
+    assert.equal(await sec.getAttribute('data-phase'), 'available')
+    await page.screenshot({ path: path.join(shots, '24f-update.png') })
     await page.getByRole('navigation').getByRole('button', { name: 'Genel', exact: true }).click()
     await page.getByRole('button', { name: 'Sohbete dön' }).click()
   })

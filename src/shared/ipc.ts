@@ -6,6 +6,7 @@ import type { ChatAttachmentDraft } from './types'
 import type {
   SetupComponentId,
   SetupEvent,
+  UpdateState,
   SetupStatus,
   LocalAiEvent,
   ImageRequest,
@@ -349,6 +350,10 @@ export interface InvokeMap {
   'setup:status': { in: { refresh?: boolean }; out: SetupStatus }
   'setup:install': { in: { ids: SetupComponentId[] }; out: { started: boolean; queue: SetupComponentId[] } }
   'setup:cancel': { in: undefined; out: boolean }
+  'update:status': { in: undefined; out: UpdateState }
+  'update:check': { in: undefined; out: UpdateState }
+  'update:download': { in: undefined; out: UpdateState }
+  'update:install': { in: undefined; out: boolean }
   'voice:status': { in: { health?: boolean }; out: VoiceStatus }
   'voice:install': { in: undefined; out: { started: boolean } }
   /** Sohbette sesli okuma: tek bir konuşma parçası (renderer parçalara böler) */
@@ -404,6 +409,7 @@ export interface EventMap {
   /** Model indirme ilerlemesi, ses kurulumu günlüğü */
   'localAi:event': LocalAiEvent
   'setup:event': SetupEvent
+  'update:event': UpdateState
   /** Kaynak yöneticisi: iş kuyruğu ve model durum değişiklikleri */
   'resources:event': ResourceEvent
   /** Aşama 10.8: yaratıcı yetenek durumu değişti (çalıştırma, sağlık kontrolü, ayar) */
@@ -567,6 +573,10 @@ export const INVOKE_CHANNELS = [
   'setup:status',
   'setup:install',
   'setup:cancel',
+  'update:status',
+  'update:check',
+  'update:download',
+  'update:install',
   'voice:status',
   'voice:install',
   'voice:read',
@@ -592,7 +602,7 @@ export const INVOKE_CHANNELS = [
 
 export const SEND_CHANNELS = ['terminal:write', 'terminal:resize'] as const satisfies readonly SendChannel[]
 
-export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event', 'localAi:event', 'setup:event', 'orchestrator:event', 'resources:event', 'creative:event', 'app:openFolder', 'app:openSession'] as const satisfies readonly EventChannel[]
+export const EVENT_CHANNELS = ['terminal:data', 'terminal:exit', 'terminal:created', 'chat:event', 'computer:stopped', 'agents:event', 'budget:event', 'localAi:event', 'setup:event', 'update:event', 'orchestrator:event', 'resources:event', 'creative:event', 'app:openFolder', 'app:openSession'] as const satisfies readonly EventChannel[]
 
 /** Preload'un renderer'a açtığı API */
 export interface CodePartnerBridge {

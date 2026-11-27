@@ -445,6 +445,8 @@ export interface AppSettings {
   ui: { fontSize: number }
   /** 1.0.6: ilk açılıştaki "eksik bileşenler" uyarısı kapatıldıysa zamanı */
   setup: { promptDismissedAt: number | null }
+  /** 1.0.8: uygulama içi güncelleme — açılışta ve 6 saatte bir sessiz denetim (indirme kullanıcı onayıyla) */
+  update: { autoCheck: boolean }
   notifications: NotificationSettings
   skills: SkillsSettings
   router: RouterSettings
@@ -688,3 +690,19 @@ export type SetupEvent =
   | { type: 'progress'; id: SetupComponentId; label: string; done: number; total: number }
   | { type: 'item-done'; id: SetupComponentId; ok: boolean; error?: string }
   | { type: 'finished'; ok: boolean; cancelled: boolean }
+
+// ---------- 1.0.8: uygulama içi güncelleme ----------
+export type UpdatePhase = 'disabled' | 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'
+
+export interface UpdateState {
+  phase: UpdatePhase
+  current: string
+  latest: string | null
+  /** Sürüm notları (düz metin) */
+  notes: string | null
+  releaseDate: string | null
+  progress: { percent: number; transferred: number; total: number; bytesPerSecond: number } | null
+  error: string | null
+  checkedAt: number | null
+  disabledReason?: string
+}

@@ -1,7 +1,7 @@
 {
   "name": "codepartner",
   "productName": "CodePartner",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "CodePartner — Windows için masaüstü AI kodlama ajanı",
   "author": "CodePartner",
   "private": true,
@@ -19,9 +19,11 @@
     "isolated": "node scripts/isolated/run.mjs",
     "dist": "npm run build && electron-builder --win",
     "dist:dir": "npm run build && electron-builder --win --dir",
+    "release:publish": "node scripts/publish-release.mjs",
     "test:e2e:packaged": "node tests/e2e/smoke.e2e.mts --packaged"
   },
   "dependencies": {
+    "electron-updater": "6.8.11",
     "mammoth": "^1.13.0",
     "node-pty": "^1.1.0",
     "pdfjs-dist": "^6.5.438",

@@ -32,6 +32,7 @@ const partialSettings = z
   .object({
     ui: z.object({ fontSize: z.number() }).partial(),
     setup: z.object({ promptDismissedAt: z.number().int().nullable() }).partial().strict(),
+    update: z.object({ autoCheck: z.boolean() }).partial().strict(),
     notifications: notificationsSchema.partial().strict(),
     skills: z.object({ enabled: z.boolean() }).partial().strict(),
     // Arka uç seçimi ve veri paylaşımı onayı yalnızca 'claudeAgent:setBackends' ile değişir
@@ -372,6 +373,10 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'setup:status': z.object({ refresh: z.boolean().optional() }),
   'setup:install': z.object({ ids: z.array(z.enum(['ollama', 'model', 'ffmpeg', 'stt', 'tts', 'image', 'claude'])).min(1).max(7) }),
   'setup:cancel': none,
+  'update:status': none,
+  'update:check': none,
+  'update:download': none,
+  'update:install': none,
   'voice:status': z.object({ health: z.boolean().optional() }),
   'voice:install': none,
   'voice:read': z.object({ text: z.string().trim().min(1).max(2000) }),
