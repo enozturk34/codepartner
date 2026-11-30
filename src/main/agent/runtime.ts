@@ -47,7 +47,7 @@ import type { PermissionEngine } from '../permissions/permission-engine'
 import type { PtyManager } from '../terminal/pty-manager'
 import type { ImageContext, ToolContext, VideoContext, VoiceContext } from '../tools/types'
 import { ProjectFiles } from '../tools/project-files'
-import { streamChat } from '../providers/openai-compatible'
+import { fetchJson, streamChat } from '../providers/openai-compatible'
 import { estimateCost } from '../providers/openrouter'
 import type { ProviderRegistry, ResolvedProvider } from '../providers/registry'
 import type { ChatMessageIn, ProviderChatEvent } from '../providers/openai-compatible'
@@ -1388,6 +1388,7 @@ export class AgentRuntime {
       let rcSnapshot = ''
       let rcHit: ReturnType<Repos['responseCache']['get']> = null
       const captured: ProviderChatEvent[] = []
+      let pulse: { chunk(kind: string): void; stop(): void } | null = null
       try {
         if (rcOn) {
           rcSnapshot = await projectSnapshot(files)
@@ -1397,6 +1398,9 @@ export class AgentRuntime {
         // Anahtar her istekte yeniden çözülür (kullanıcı görev sırasında değiştirmiş olabilir)
         const auth = rcHit ? {} : provider.authHeaders()
         const { Authorization: _auth, ...extraHeaders } = auth as Record<string, string>
+        // 1.0.9: canlılık — ilk veri gelene kadar ne beklendiği (model yükleniyor / istem işleniyor / akışsız yanıt) ve
+        // sessizlik süresi, sağlayıcının zaman aşımı sınırıyla birlikte etkinlik satırında görünür
+        pulse = rcHit ? null : this.callPulse(h, { providerId, modelId, streaming: provider.streaming(modelId), baseUrl: provider.chatBaseUrl, signal })
         const source: AsyncIterable<ProviderChatEvent> = rcHit
           ? (async function* (evs: ProviderChatEvent[]) {
               for (const e of evs) yield e
@@ -1416,6 +1420,7 @@ export class AgentRuntime {
         })
         for await (const ev of source) {
           captured.push(ev)
+          pulse?.chunk(ev.type)
           if (ev.type === 'text') {
             text += ev.delta
             if (main) {
@@ -1437,6 +1442,7 @@ export class AgentRuntime {
             finishReason = ev.finishReason
           }
         }
+        pulse?.stop()
         if (rcHit) {
           this.recordUsage(h, { ...usageBase, cacheStrategy: 'response-cache', cacheTtl: null, respondedAt: Date.now(), status: 'ok', finishReason, usage: null, fromResponseCache: true })
         } else {
@@ -1446,6 +1452,7 @@ export class AgentRuntime {
           }
         }
       } catch (err) {
+        pulse?.stop()
         // Free Mode engeli: sağlayıcıya istek gitmedi → kullanım kaydı yok (olay cost_guard_events'te)
         if (!(err instanceof FreeModeBlockedError)) this.recordUsage(h, { ...usageBase, respondedAt: Date.now(), status: signal.aborted ? 'cancelled' : 'error', finishReason: null, usage })
         const msg = err instanceof Error ? err.message : String(err)
@@ -2061,12 +2068,20 @@ export class AgentRuntime {
     const files = new ProjectFiles(root)
     const base = this.toolContextFor(run, scope, project, root, files, { computerOn: false, vision: false })
     const specs = registry.toOpenAI((x) => this.toolAvailable(x, a.role, h.depth) && this.modeAllowsTool(run, x))
+    const live = { lastEventAt: Date.now(), bridgeActive: 0, stalled: false, action: '' }
     const reg = await this.bridge.register({
       tools: specs.map((x) => ({ name: x.function.name, description: x.function.description, inputSchema: x.function.parameters as Record<string, unknown> })),
       call: async (name, args) => {
         if (h.signal.aborted) return { output: 'İşlem iptal edildi.', isError: true }
-        const r = await this.runTool(run, { id: `cb_${randomUUID().slice(0, 12)}`, name, args: JSON.stringify(args ?? {}) }, '', base, scope)
-        return { output: clipForModel(r.output), isError: r.isError }
+        // 1.0.9: köprü aracı çalışırken (uzun komut, onay bekleme) CLI olay üretmez; bekçi bu sürede saymaz
+        live.bridgeActive++
+        try {
+          const r = await this.runTool(run, { id: `cb_${randomUUID().slice(0, 12)}`, name, args: JSON.stringify(args ?? {}) }, '', base, scope)
+          return { output: clipForModel(r.output), isError: r.isError }
+        } finally {
+          live.bridgeActive--
+          live.lastEventAt = Date.now()
+        }
       }
     })
     const cfgDir = mkdtempSync(path.join(os.tmpdir(), 'cp-claude-'))
@@ -2113,8 +2128,52 @@ export class AgentRuntime {
     let sawPartial = false
     let result: Extract<ClaudeEvent, { type: 'result' }> | null = null
     let model: string | null = cfg.model || null
+    // 1.0.9: canlılık — ana sohbette Claude'un metni akar; o anki iş ve sessizlik süresi etkinlik satırında görünür;
+    // CLI idleTimeoutMin dakika hiç olay vermezse (köprü aracı çalışmıyorken) süreç durdurulur ve açık bir hata verilir.
+    const mainChat = !a.role && childSessionId === run.sessionId
+    const startedAt = Date.now()
+    let afterTool = false
+    const act = (s: string): void => {
+      if (s === live.action) return
+      live.action = s
+      this.tracker.update(h.id, { currentAction: s })
+    }
+    const fmtDur = (ms: number): string => (ms < 60_000 ? `${Math.round(ms / 1000)} sn` : `${Math.floor(ms / 60_000)} dk ${Math.round((ms % 60_000) / 1000)} sn`)
+    // Test: CODEPARTNER_CLAUDE_IDLE_MS dakika yerine milisaniye sınırı verir (birim testleri dakikalarca beklemesin)
+    const idleLimitMs = Number(process.env.CODEPARTNER_CLAUDE_IDLE_MS) > 0 ? Number(process.env.CODEPARTNER_CLAUDE_IDLE_MS) : Math.max(1, cfg.idleTimeoutMin ?? 10) * 60_000
+    const heartbeat = setInterval(() => {
+      if (h.signal.aborted || live.bridgeActive > 0) return
+      const idle = Date.now() - live.lastEventAt
+      if (idle >= idleLimitMs) {
+        live.stalled = true
+        clearInterval(heartbeat)
+        this.tracker.event(h.id, 'ToolCallCompleted', { tool: 'claude-watchdog', status: 'error', isError: true, summary: `Claude CLI ${fmtDur(idle)} yanıt vermedi; süreç durduruldu`, external: 'claude-agent' })
+        proc.kill()
+      } else if (idle >= 30_000) {
+        act(`Claude yanıtı bekleniyor · ${fmtDur(idle)}'dir etkinlik yok (sınır ${Math.round(idleLimitMs / 60_000)} dk)`)
+      }
+    }, Math.min(5000, Math.max(100, Math.floor(idleLimitMs / 4))))
+    heartbeat.unref?.()
     try {
       for await (const ev of proc.events) {
+        live.lastEventAt = Date.now()
+        if (ev.type === 'init') act(`Claude çalışıyor${model ? ` · ${model}` : ''}`)
+        else if (ev.type === 'text') act('Claude yazıyor…')
+        else if (ev.type === 'tool_use') act(`Araç: ${ev.name.replace(/^mcp__codepartner__/, '')}`)
+        else if (ev.type === 'tool_result') act('Claude araç sonucunu değerlendiriyor…')
+        if (ev.type === 'retry') {
+          // Anthropic API geçici hatası (aşırı yük, ağ): CLI kendisi yeniden dener; kullanıcı neden beklediğini görür
+          act(`Anthropic API yeniden deneniyor (deneme ${ev.attempt})${ev.error ? `: ${ev.error.slice(0, 120)}` : ''}`)
+          this.tracker.event(h.id, 'ToolCallCompleted', { tool: 'claude-retry', status: 'warning', isError: true, summary: `API yeniden deneme ${ev.attempt}${ev.error ? `: ${ev.error.slice(0, 200)}` : ''}`, external: 'claude-agent' })
+        }
+        if (ev.type === 'tool_use') afterTool = true
+        if (mainChat && ev.type === 'text' && (ev.partial || !sawPartial)) {
+          // Ara turların metni de akar (araçlar arasında boş satırla ayrılır); son yanıt yine sonuç mesajından alınır
+          const delta = afterTool && text ? `\n\n${ev.delta}` : ev.delta
+          afterTool = false
+          run.partial = (run.partial ?? '') + delta
+          this.d.emit({ type: 'text', sessionId: run.sessionId, requestId: run.requestId, delta })
+        }
         if (ev.type === 'init') {
           model = ev.model ?? model
           this.tracker.update(h.id, { modelId: model })
@@ -2142,6 +2201,7 @@ export class AgentRuntime {
         }
       }
     } finally {
+      clearInterval(heartbeat)
       const exit = await proc.exit
       reg.dispose()
       rmSync(cfgDir, { recursive: true, force: true })
@@ -2167,6 +2227,12 @@ export class AgentRuntime {
         finishReason: result?.subtype ?? (h.signal.aborted ? 'cancelled' : `exit:${exit.code}`)
       }
       this.recordClaudeUsage(h, base, auth, result, model)
+      if (live.stalled && !result && !h.signal.aborted) {
+        throw new AgentError(
+          `Claude Code ${Math.round(idleLimitMs / 60_000)} dakikadır hiçbir yanıt vermedi (toplam ${fmtDur(Date.now() - startedAt)}); takıldığı için durduruldu. İnternet bağlantınızı ve Claude hesabınızın kullanım sınırını denetleyip tekrar deneyin. Sınır: Ayarlar → Claude → "Yanıtsız kalma sınırı".`,
+          'CLAUDE_STALLED'
+        )
+      }
       if (!result && !h.signal.aborted && exit.code !== 0) {
         const err = (key ? exit.stderr.split(key).join('***') : exit.stderr).trim().slice(-600)
         throw new AgentError(`Claude CLI beklenmedik şekilde sonlandı (kod ${exit.code})${err ? `: ${err}` : ''}`, 'CLAUDE_EXIT')
@@ -2241,6 +2307,61 @@ export class AgentRuntime {
   }
 
   /** Oturumun orchestrator kayıtları (yeniden eskiye), gerçek kullanım toplamlarıyla */
+  /**
+   * 1.0.9: model çağrısının canlılık göstergesi (CodePartner'ın kendi döngüsü: Ollama, LM Studio, OpenRouter, özel).
+   * İlk veriye kadar: Ollama'da model bellekte değilse "ekran kartına yükleniyor", bellekteyse "istem işleniyor";
+   * akışsız istekte tek parça yanıt beklendiği. 15 sn'den uzun beklemede süre ve sağlayıcının zaman aşımı sınırı
+   * (openai-compatible: bağlantı 120 sn / akışsız 600 sn, akış sırasında 180 sn sessizlik) yazılır.
+   */
+  private callPulse(h: AgentHandle, o: { providerId: string; modelId: string; streaming: boolean; baseUrl: string; signal: AbortSignal }): { chunk(kind: string): void; stop(): void } {
+    const started = Date.now()
+    let last = started
+    let first = false
+    let shown = ''
+    const connectLimit = o.streaming ? 120_000 : 600_000
+    const idleLimit = 180_000
+    const fmt = (ms: number): string => (ms < 60_000 ? `${Math.round(ms / 1000)} sn` : `${Math.floor(ms / 60_000)} dk ${Math.round((ms % 60_000) / 1000)} sn`)
+    const lim = (ms: number): string => (ms >= 60_000 ? `${Math.round(ms / 60_000)} dk` : `${Math.round(ms / 1000)} sn`)
+    const set = (s: string): void => {
+      if (s === shown) return
+      shown = s
+      this.tracker.update(h.id, { currentAction: s })
+    }
+    let base = o.streaming ? 'Model yanıtı bekleniyor' : 'Yanıt bekleniyor (akışsız: yanıt tek parça gelir)'
+    set(base)
+    if (o.providerId === 'ollama') {
+      // Ollama'da modelin bellekte olup olmadığı (yükleme 30–90 sn sürebilir); denetim başarısızsa genel metin kalır
+      const root = o.baseUrl.replace(/\/v1\/?$/, '')
+      void fetchJson<{ models?: Array<{ name?: string; model?: string }> }>(`${root}/api/ps`, { timeoutMs: 2000, signal: o.signal })
+        .then((r) => {
+          if (first) return
+          const loaded = (r.models ?? []).some((m) => m.name === o.modelId || m.model === o.modelId)
+          base = loaded ? 'İstem işleniyor' : 'Model ekran kartına yükleniyor'
+          set(base)
+        })
+        .catch(() => {})
+    }
+    const timer = setInterval(() => {
+      const now = Date.now()
+      if (!first) {
+        if (now - started >= 15_000) set(`${base} · ${fmt(now - started)} (sınır ${lim(connectLimit)})`)
+      } else if (now - last >= 20_000) {
+        set(`Model ${fmt(now - last)}'dir veri göndermiyor (sınır ${lim(idleLimit)})`)
+      }
+    }, 5000)
+    timer.unref?.()
+    return {
+      chunk: (kind) => {
+        last = Date.now()
+        first = true
+        if (kind === 'reasoning') set('Model düşünüyor…')
+        else if (kind === 'tool_call') set('Araç çağrısı hazırlanıyor…')
+        else if (kind === 'text') set('Yanıt yazılıyor…')
+      },
+      stop: () => clearInterval(timer)
+    }
+  }
+
   private recordContext(sessionId: string, c: Omit<ContextSnapshot, 'at' | 'total'>): void {
     this.contexts.set(sessionId, { ...c, at: Date.now(), total: c.parts.reduce((n, p) => n + p.tokens, 0) })
   }

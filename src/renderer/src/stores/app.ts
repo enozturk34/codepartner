@@ -84,6 +84,8 @@ interface AppState {
   newSessionIn(projectId: string): Promise<Session | null>
   /** Yeni sohbet: klasör seçme penceresiyle yeni klasör ekleyip orada */
   newSessionInNewFolder(): Promise<Session | null>
+  /** 1.0.9: klasör seçmeden yeni sohbet (genel çalışma klasörü) */
+  newGeneralSession(): Promise<Session | null>
   /** "Yeni sohbet" klasör menüsü açık mı (Ctrl+N ile de açılır) */
   newChatOpen: boolean
   setNewChatOpen(open: boolean): void
@@ -165,6 +167,17 @@ export const useApp = create<AppState>((set, get) => ({
       if (get().activeProjectId !== projectId) return null
     }
     return get().newSession()
+  },
+
+  async newGeneralSession() {
+    try {
+      const p = await call('projects:general')
+      set({ projects: await call('projects:list') })
+      return get().newSessionIn(p.id)
+    } catch (err) {
+      toast.error(errorMessage(err))
+      return null
+    }
   },
 
   async newSessionInNewFolder() {
@@ -310,10 +323,8 @@ export const useApp = create<AppState>((set, get) => ({
 
   async newSession() {
     const projectId = get().activeProjectId
-    if (!projectId) {
-      toast.info('Önce bir proje açın.')
-      return null
-    }
+    // Açık proje yoksa klasör sorulmaz: genel çalışma klasöründe sohbet açılır
+    if (!projectId) return get().newGeneralSession()
     try {
       const s = await call('sessions:create', { projectId })
       set((st) => ({ sessions: [s, ...st.sessions], allSessions: [s, ...st.allSessions], activeSessionId: s.id, view: 'chat' }))

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { FolderOpen, FolderPlus, RefreshCw, Pin, Trash2 } from 'lucide-react'
+import { FolderOpen, FolderPlus, MessageSquarePlus, RefreshCw, Pin, Trash2 } from 'lucide-react'
 import type { Project } from '@shared/types'
 import { useApp } from '../../stores/app'
 import { RemoveProjectDialog } from './RemoveProjectDialog'
@@ -9,7 +9,8 @@ import { Button } from '../ui/button'
 import { Logo } from './Logo'
 
 export function Welcome() {
-  const { projects, pickProject, openProject } = useApp()
+  const { projects, pickProject, openProject, newGeneralSession } = useApp()
+  const version = useApp((s) => s.info?.version)
   const { statuses, loading, refresh } = useModels()
   const [removing, setRemoving] = useState<Project | null>(null)
   // Hoş geldin ekranı her açıldığında klasörlerin diskte olup olmadığı yeniden denetlenir
@@ -25,13 +26,22 @@ export function Welcome() {
           <Logo className="size-10" />
           <div>
             <h1 className="text-xl font-semibold tracking-tight">CodePartner'a hoş geldiniz</h1>
-            <p className="text-[13px] text-muted">Başlamak için bir proje klasörü açın.</p>
+            <p className="text-[13px] text-muted">
+              Hemen sohbete başlayın ya da üzerinde çalışacağınız proje klasörünü açın.
+              {version && <span data-testid="welcome-version" className="ml-1.5 text-subtle">· Sürüm {version}</span>}
+            </p>
           </div>
         </div>
 
-        <Button variant="primary" size="lg" className="w-full" onClick={() => void pickProject()}>
-          <FolderPlus /> Proje klasörü aç
-        </Button>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Button data-testid="welcome-general-chat" variant="primary" size="lg" className="flex-1" onClick={() => void newGeneralSession()}>
+            <MessageSquarePlus /> Yeni sohbet (klasörsüz)
+          </Button>
+          <Button variant="secondary" size="lg" className="flex-1" onClick={() => void pickProject()}>
+            <FolderPlus /> Proje klasörü aç
+          </Button>
+        </div>
+        <p className="mt-2 text-[11.5px] text-subtle">Klasörsüz sohbette ajanın oluşturduğu dosyalar Belgeler › CodePartner Sohbetleri klasörüne kaydedilir.</p>
 
         {projects.length > 0 && (
           <div className="mt-8">

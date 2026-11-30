@@ -2,6 +2,22 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
+## 1.0.9
+
+Tarih: 2026-11-30 · Önceki sürüm: 1.0.8 · Kurulum dosyası: `CodePartner-Setup-1.0.9.exe` · Veritabanı şeması değişmedi (13)
+
+### Klasör seçmeden sohbet
+- "Yeni sohbet" menüsünde ve karşılama ekranında **Klasörsüz sohbet**: proje klasörü seçmeden sohbet başlar. Ajanın oluşturduğu dosyalar Belgeler › CodePartner Sohbetleri klasörüne kaydedilir; araçlar ve izin kuralları aynen geçerlidir.
+- Açık proje yokken yeni sohbet istemek artık uyarı vermez, genel klasörde sohbet açar.
+
+### Sürüm bilgisi
+- Kenar çubuğunun altında ve karşılama ekranında CodePartner sürümü görünür (tıklayınca Ayarlar → Güncellemeler).
+
+### "Takıldı mı, çalışıyor mu?" belirsizliği giderildi
+- **Claude Code:** Claude'un yazdığı metin canlı akar (araçlar arasındaki ara açıklamalar dahil); o anki iş etkinlik satırında görünür ("Claude yazıyor…", "Araç: read_file"); Anthropic API geçici hatalarında "yeniden deneniyor (deneme N)" yazar; 30 sn'den uzun sessizlikte süre gösterilir.
+- **Claude Code bekçisi:** CLI 10 dakika hiç yanıt vermezse (araç çalışmıyor ya da onay beklenmiyorken) süreç durdurulur ve "takıldığı için durduruldu" diye açık bir hata verilir. Sınır Ayarlar → Claude → "Yanıtsız kalma sınırı".
+- **Diğer modeller (Ollama, LM Studio, OpenRouter, özel):** ilk veriye kadar ne beklendiği ("Model ekran kartına yükleniyor", "İstem işleniyor", akışsız yanıt), 15 sn'den uzun beklemede süre ve zaman aşımı sınırı; akış sırasında 20 sn'den uzun sessizlikte "Model … sn'dir veri göndermiyor (sınır 3 dk)".
+
 ## 1.0.8
 
 Tarih: 2026-11-26 · Önceki sürüm: 1.0.7 · Kurulum dosyası: `CodePartner-Setup-1.0.8.exe` · Veritabanı şeması değişmedi (13)

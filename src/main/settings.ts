@@ -67,6 +67,7 @@ export const claudeAgentSchema = z.object({
   maxTurns: z.number().int().min(1).max(200),
   effort: z.enum(['default', 'low', 'medium', 'high', 'xhigh', 'max']),
   subagentEffort: z.enum(['default', 'low', 'medium', 'high', 'xhigh', 'max']),
+  idleTimeoutMin: z.number().int().min(1).max(120),
   dataAck: z.boolean(),
   authMode: z.enum(['api_key', 'subscription']),
   subscriptionAttest: z.object({ commercialTerms: z.boolean(), ownAccount: z.boolean(), at: z.number().nullable() })
@@ -200,7 +201,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   skills: { enabled: true, disabled: [] },
   caching: { mode: 'automatic', responseCache: false },
   router: { mode: 'manual', preferLocal: false, maxCostPerTaskUsd: null, preferredModels: [] },
-  claudeAgent: { backends: { research: 'native', code: 'native', test: 'native', review: 'native', creative: 'native' }, model: '', maxTurns: 30, effort: 'default', subagentEffort: 'medium', dataAck: false, authMode: 'api_key', subscriptionAttest: { commercialTerms: false, ownAccount: false, at: null } },
+  claudeAgent: { backends: { research: 'native', code: 'native', test: 'native', review: 'native', creative: 'native' }, model: '', maxTurns: 30, effort: 'default', subagentEffort: 'medium', idleTimeoutMin: 10, dataAck: false, authMode: 'api_key', subscriptionAttest: { commercialTerms: false, ownAccount: false, at: null } },
   agent: {
     toolsEnabled: true,
     maxSteps: 30,

@@ -1,7 +1,7 @@
 // Aşama 9.2 + 9.7: Claude Agent arka ucu — resmi Claude Code CLI, CodePartner MCP izin köprüsü, abonelik/API ayrımı.
 // Sahte CLI (tests/fixtures/fake-claude.mjs) resmi stream-json biçimini taklit eder ve köprüyü gerçek MCP istemcisiyle
 // çağırır. Gerçek CLI yalnızca algılama/sürüm/giriş durumu/imza için çağrılır; gerçek görev API anahtarı gerektirir.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, realpathSync, readdirSync, statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import os from 'node:os'
@@ -562,6 +562,76 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     expect(sub.status).toBe('failed')
     expect(sub.error).toContain('onay')
     expect(existsSync(e.log)).toBe(false)
+  })
+
+  it('1.0.9: bekçi — CLI yanıtsız kalırsa süreç durdurulur, açık "takıldı" hatası ve olay kaydı', async () => {
+    process.env.FAKE_CLAUDE_MODE = 'hang'
+    process.env.CODEPARTNER_CLAUDE_IDLE_MS = '1500'
+    try {
+      const e = setup({ role: 'research' })
+      const settings = (e.agent as unknown as { d: { settings: SettingsService } }).d.settings
+      expect(settings.get().claudeAgent.idleTimeoutMin).toBe(10)
+      await e.agent.send(e.sessionId, 'uzun Claude görevi').done
+      const sub = e.repos.agents.list({ rootSessionId: e.sessionId, role: 'research' })[0]!
+      expect(sub.status).toBe('failed')
+      expect(sub.error).toMatch(/hiçbir yanıt vermedi.*takıldığı için durduruldu/)
+      const ev = e.repos.agentEvents.list(sub.id).map((x) => JSON.stringify(x.data))
+      expect(ev.some((x) => /claude-watchdog/.test(x))).toBe(true)
+      expect(e.agent.bridge.activeSessions).toBe(0)
+    } finally {
+      delete process.env.CODEPARTNER_CLAUDE_IDLE_MS
+    }
+  }, 30_000)
+
+  it('1.0.9: ana sohbette Claude metni akar (stream) ve o anki iş etkinlik olarak görünür', async () => {
+    const e = setup({ mode: 'auto' })
+    const settings = (e.agent as unknown as { d: { settings: SettingsService } }).d.settings
+    settings.update({ modes: { default: 'manual' } })
+    const pid = e.repos.sessions.get(e.sessionId).projectId!
+    const s = e.repos.sessions.create(pid, 'claude-stream', 'claude-agent', 'opus')
+    await e.agent.send(s.id, 'README dosyasını oku').done
+    const deltas = e.chat.filter((x) => x.type === 'text' && x.sessionId === s.id).map((x) => (x as { delta: string }).delta).join('')
+    expect(deltas).toContain('README')
+    expect(deltas).toContain('okundu.')
+    const main = e.repos.agents.list({ rootSessionId: s.id }).find((a) => a.role === 'main')!
+    const actions = e.repos.agentEvents.list(main.id).length
+    expect(actions).toBeGreaterThan(0)
+  }, 30_000)
+
+  it('1.0.9: diğer modeller — canlılık göstergesi: bekleme süresi ve sınır, ilk veride "yazılıyor", sessizlikte uyarı', async () => {
+    const e = setup()
+    const rt = e.agent as unknown as {
+      tracker: { update: (id: string, p: { currentAction?: string | null }) => void }
+      callPulse: (h: { id: string }, o: { providerId: string; modelId: string; streaming: boolean; baseUrl: string; signal: AbortSignal }) => { chunk(k: string): void; stop(): void }
+    }
+    const seen: string[] = []
+    rt.tracker.update = (_id, p) => {
+      if (p.currentAction) seen.push(p.currentAction)
+    }
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    try {
+      const pulse = rt.callPulse({ id: 'a1' }, { providerId: 'openrouter', modelId: 'm', streaming: true, baseUrl: 'http://127.0.0.1:9/v1', signal: new AbortController().signal })
+      expect(seen.at(-1)).toBe('Model yanıtı bekleniyor')
+      vi.advanceTimersByTime(20_000)
+      expect(seen.at(-1)).toMatch(/^Model yanıtı bekleniyor · 20 sn \(sınır 2 dk\)$/)
+      pulse.chunk('reasoning')
+      expect(seen.at(-1)).toBe('Model düşünüyor…')
+      pulse.chunk('text')
+      expect(seen.at(-1)).toBe('Yanıt yazılıyor…')
+      vi.advanceTimersByTime(25_000)
+      expect(seen.at(-1)).toMatch(/^Model 25 sn'dir veri göndermiyor \(sınır 3 dk\)$/)
+      pulse.stop()
+      const n = seen.length
+      vi.advanceTimersByTime(60_000)
+      expect(seen.length).toBe(n)
+      // Akışsız istek: tek parça yanıt ve 10 dk sınır
+      const p2 = rt.callPulse({ id: 'a2' }, { providerId: 'custom', modelId: 'm', streaming: false, baseUrl: 'http://127.0.0.1:9/v1', signal: new AbortController().signal })
+      vi.advanceTimersByTime(15_000)
+      expect(seen.at(-1)).toMatch(/akışsız.*15 sn \(sınır 10 dk\)/)
+      p2.stop()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('iptal: CLI süreci sonlandırılır, alt ajan Cancelled olur, ana ajan devam eder', async () => {

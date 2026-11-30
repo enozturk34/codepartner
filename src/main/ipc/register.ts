@@ -1,7 +1,7 @@
 import { app, dialog, shell, type BrowserWindow } from 'electron'
 import path from 'node:path'
 import os from 'node:os'
-import { existsSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs'
 import { revertChange, revertSession } from '../changes/revert'
 import { createCheckpoint, restoreCheckpoint } from '../changes/checkpoints'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
@@ -71,6 +71,9 @@ export interface MainContext {
 
 const MAX_EDITOR_BYTES = 5 * 1024 * 1024
 
+const GENERAL_FOLDER_NAME = 'CodePartner Sohbetleri'
+const GENERAL_PROJECT_NAME = 'Genel sohbetler'
+
 export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   const { repos, settings, ptys, agent, catalog, registry, providers, secrets } = ctx
 
@@ -103,6 +106,15 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     // Yol renderer'dan değil, işletim sistemi diyaloğundan gelir; yine de gerçek yol doğrulanır.
     const real = validateProjectRoot(picked)
     return repos.projects.upsert(path.basename(real), real)
+  })
+  // 1.0.9: klasör seçmeden sohbet. Uygulamanın kendi çalışma klasörü kullanılır; ajanın oluşturduğu dosyalar orada kalır
+  // (kullanıcı Belgeler'den bulur) ve bütün araçlar yine bir proje kökü içinde, aynı izin kurallarıyla çalışır.
+  router.handle('projects:general', S['projects:general'], () => {
+    // CODEPARTNER_GENERAL_DIR: testler kullanıcının gerçek Belgeler klasörüne dokunmasın
+    const dir = process.env.CODEPARTNER_GENERAL_DIR || path.join(app.getPath('documents'), GENERAL_FOLDER_NAME)
+    mkdirSync(dir, { recursive: true })
+    const real = validateProjectRoot(dir)
+    return repos.projects.upsert(GENERAL_PROJECT_NAME, real)
   })
   router.handle('projects:open', S['projects:open'], ({ id }) => {
     const found = repos.projects.get(id)

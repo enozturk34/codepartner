@@ -104,6 +104,8 @@ export interface InvokeMap {
 
   'projects:list': { in: void; out: Project[] }
   'projects:pickAndAdd': { in: void; out: Project | null }
+  /** 1.0.9: klasör seçmeden sohbet — uygulamanın genel çalışma klasörü (Belgeler\\CodePartner Sohbetleri) */
+  'projects:general': { in: void; out: Project }
   'projects:open': { in: { id: string }; out: Project }
   'projects:setPinned': { in: { id: string; pinned: boolean }; out: Project }
   'projects:remove': { in: { id: string }; out: void }
@@ -433,6 +435,7 @@ export const INVOKE_CHANNELS = [
   'settings:get',
   'settings:update',
   'projects:list',
+  'projects:general',
   'projects:pickAndAdd',
   'projects:open',
   'projects:setPinned',

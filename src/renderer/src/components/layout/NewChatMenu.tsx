@@ -1,6 +1,6 @@
 // "Yeni sohbet": önce hangi klasörde çalışılacağı sorulur — arama, son kullanılan klasörler, yeni klasör aç.
 import { useMemo, useRef, useState } from 'react'
-import { Check, FolderOpen, FolderPlus, Plus, Search } from 'lucide-react'
+import { Check, FolderOpen, FolderPlus, MessageSquarePlus, Plus, Search } from 'lucide-react'
 import type { Project } from '@shared/types'
 import { useApp } from '../../stores/app'
 import { cn } from '../../lib/utils'
@@ -20,6 +20,7 @@ export function NewChatMenu() {
   const setOpen = useApp((s) => s.setNewChatOpen)
   const newSessionIn = useApp((s) => s.newSessionIn)
   const newSessionInNewFolder = useApp((s) => s.newSessionInNewFolder)
+  const newGeneralSession = useApp((s) => s.newGeneralSession)
   const [q, setQ] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -74,6 +75,21 @@ export function NewChatMenu() {
             className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-subtle"
           />
         </div>
+        {!q && (
+          <MenuItem
+            testId="new-chat-general"
+            onSelect={() => {
+              setOpen(false)
+              void newGeneralSession()
+            }}
+          >
+            <MessageSquarePlus className="text-accent" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">Klasörsüz sohbet</span>
+              <span className="block truncate text-[11px] text-subtle">Proje seçmeden sor, yazdır, araştır</span>
+            </span>
+          </MenuItem>
+        )}
         {projects.length > 0 && <MenuLabel>{q ? 'Eşleşen klasörler' : 'Son kullanılanlar'}</MenuLabel>}
         <div className="max-h-[320px] overflow-y-auto">
           {list.map((p) => (

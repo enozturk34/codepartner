@@ -176,6 +176,16 @@ export function Sidebar() {
           <FolderPlus />
         </Button>
       </div>
+      {app.info?.version && (
+        <button
+          data-testid="app-version"
+          className="px-4 pb-2 text-left text-[11px] text-subtle hover:text-muted"
+          onClick={() => app.openSettings('updates')}
+          title="Sürüm ve güncellemeler"
+        >
+          CodePartner {app.info.version}
+        </button>
+      )}
     </aside>
   )
 }

@@ -460,6 +460,23 @@ export function ClaudeAgentSection() {
         <Row label="Efor (alt ajanlar ve plan)" desc="Orchestrator alt ajanları, plan görevleri ve plan çıkarma için. Orta, küçük işlerde gereksiz token harcamasını önler.">
           <EffortSelect testid="claude-subagent-effort" value={cfg.subagentEffort} supported={st?.cli.supportsEffort} onChange={(v) => void updateSettings({ claudeAgent: { subagentEffort: v } })} />
         </Row>
+        <Row
+          label="Yanıtsız kalma sınırı (dk)"
+          desc="Claude Code bu kadar dakika hiçbir yanıt vermezse (araç çalışmıyorken) takılmış sayılır, durdurulur ve nedeni yazılır. 30 saniyeden uzun sessizlikler etkinlik satırında gösterilir."
+        >
+          <Input
+            data-testid="claude-idle-timeout"
+            type="number"
+            min={1}
+            max={120}
+            defaultValue={cfg.idleTimeoutMin}
+            className="h-8 w-20"
+            onBlur={(e) => {
+              const v = Math.round(Number(e.target.value))
+              if (v >= 1 && v <= 120 && v !== cfg.idleTimeoutMin) void updateSettings({ claudeAgent: { idleTimeoutMin: v } })
+            }}
+          />
+        </Row>
         <Row label="En fazla tur" desc="CLI --max-turns">
           <Input type="number" defaultValue={cfg.maxTurns} className="h-8 w-20" onBlur={(e) => Number(e.target.value) !== cfg.maxTurns && void updateSettings({ claudeAgent: { maxTurns: Number(e.target.value) } })} />
         </Row>

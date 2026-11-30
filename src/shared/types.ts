@@ -377,6 +377,8 @@ export interface ClaudeAgentSettings {
   effort: ClaudeEffort
   /** 1.0.7: Orchestrator alt ajanları ve plan görevleri için efor (küçük işlerde token tasarrufu) */
   subagentEffort: ClaudeEffort
+  /** 1.0.9: CLI bu kadar dakika hiçbir olay vermezse (ve köprü aracı çalışmıyorsa) süreç durdurulur ve hata bildirilir */
+  idleTimeoutMin: number
   /** Proje içeriğinin Anthropic'e gönderileceği onaylandı mı (bulut veri paylaşımı) */
   dataAck: boolean
   /** Kimlik doğrulama: API anahtarı (varsayılan) veya uygunluk kontrolünden geçmiş abonelik (Aşama 9.7) */

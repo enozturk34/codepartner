@@ -54,7 +54,7 @@ async function launch(opts: { tts?: boolean; comfy?: boolean; args?: string[] } 
   const app = await electron.launch({
     ...(exe ? { executablePath: path.resolve(exe), args: [...fakeMic, ...(opts.args ?? [])] } : { args: [path.join(root, 'out/main/index.js'), ...fakeMic, ...(opts.args ?? [])] }),
     cwd: root,
-    env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '', CODEPARTNER_DISABLE_NOTIFICATIONS: '1', CODEPARTNER_UPDATE_FEED: updateFeed.url, ...(opts.tts ? { CODEPARTNER_TTS_RUNTIME: TTS_RUNTIME } : {}), ...(opts.comfy ? { CODEPARTNER_COMFY_RUNTIME: COMFY_RUNTIME } : {}) }
+    env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '', CODEPARTNER_DISABLE_NOTIFICATIONS: '1', CODEPARTNER_UPDATE_FEED: updateFeed.url, CODEPARTNER_GENERAL_DIR: path.join(work, 'Genel sohbetler'), ...(opts.tts ? { CODEPARTNER_TTS_RUNTIME: TTS_RUNTIME } : {}), ...(opts.comfy ? { CODEPARTNER_COMFY_RUNTIME: COMFY_RUNTIME } : {}) }
   })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
@@ -2407,6 +2407,24 @@ try {
     await waitFor(async () => (await rowById(forkId).count()) === 0 && (await backend(forkId)) === null, 'silinen dal kalkmalı')
     await page.getByTestId('scope-project').first().click()
     assert.equal(await rowById(forkId).count(), 0)
+  })
+
+  await step('Klasörsüz sohbet (1.0.9): "Yeni sohbet" menüsünden klasör seçmeden sohbet açılır; uygulamanın genel çalışma klasörü kullanılır; sürüm kenar çubuğunda görünür', async () => {
+    assert.match(await page.getByTestId('app-version').innerText(), /CodePartner \d+\.\d+\.\d+/)
+    await page.getByTestId('new-chat').click()
+    await page.getByTestId('new-chat-general').click()
+    await page.getByPlaceholder(/CodePartner'a bir görev verin/).waitFor({ timeout: 10000 })
+    const info = await page.evaluate(async () => {
+      const list = await window.codepartner.invoke('projects:list')
+      const p = list.ok ? list.data.find((x) => x.name === 'Genel sohbetler') : undefined
+      const sessions = p ? await window.codepartner.invoke('sessions:list', { projectId: p.id }) : null
+      return { path: p?.path ?? null, sessions: sessions && sessions.ok ? sessions.data.length : 0 }
+    })
+    assert.ok(info.path && existsSync(info.path), `genel klasör oluşturulmalı: ${info.path}`)
+    assert.ok(info.path!.startsWith(work), 'test kullanıcının Belgeler klasörüne dokunmamalı')
+    assert.ok(info.sessions >= 1, 'genel klasörde oturum açılmalı')
+    await page.getByText('Genel sohbetler').first().waitFor()
+    await page.screenshot({ path: path.join(shots, '50-general-chat.png') })
   })
 
   await step('Proje listeden kaldırma: proje seçicide çöp kutusu + onay; klasörü silinen proje "bulunamadı" görünür, açılamaz, kaldırılır; diskteki klasöre dokunulmaz', async () => {
