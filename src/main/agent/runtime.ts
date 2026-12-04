@@ -1173,7 +1173,9 @@ export class AgentRuntime {
       if (settings.get().orchestrator.enabled && settings.get().agent.toolsEnabled) {
         // Orchestrator görevi alt ajanlara metin olarak dağıtır: ekli resimler yerel görsel modelle açıklanıp göreve eklenir
         let orchTask = lastUser?.content ?? ''
-        if (lastUser?.meta?.userAttachments?.some((a) => a.kind === 'image')) {
+        // Merkezi model Claude ise görsel doğrudan Claude'a gider (runDirect → userImages); yerel modelle ön açıklama yapılmaz
+        const centralIsClaude = (run.model ? run.model.providerId : repos.sessions.get(sessionId).providerId) === 'claude-agent'
+        if (!centralIsClaude && lastUser?.meta?.userAttachments?.some((a) => a.kind === 'image')) {
           await this.describeUserImages(run, h, [lastUser], null)
           signal.throwIfAborted()
           orchTask = `${orchTask}${imageDescriptionsBlock(lastUser, (id) => this.d.chatAttachments?.description(id) ?? null)}`
