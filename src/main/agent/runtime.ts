@@ -1844,6 +1844,8 @@ export class AgentRuntime {
       /** Orchestrator: aynı ajan anahtarının önceki alt oturumu (ajan yeniden kullanımı: bağlam korunur) */
       reuseSessionId?: string | null
       onAgent?: (agentId: string) => void
+      /** Orchestrator: kullanıcının eklediği resimler alt ajana da iletilir (Claude → doğrudan, diğerleri → metin açıklaması) */
+      withUserImages?: boolean
     }
   ): Promise<{ output: string; isError: boolean; agentId: string; childSessionId: string; cancelled: boolean }> {
     const { repos, settings } = this.d
@@ -1862,7 +1864,15 @@ export class AgentRuntime {
     if (claudeModel !== undefined) backend = 'claude-agent'
     if (model && backend === 'native' && (child.providerId !== model.providerId || child.modelId !== model.modelId)) child = repos.sessions.setModel(child.id, model.providerId, model.modelId)
     o.onChild?.(child.id)
-    repos.messages.add(child.id, 'user', [a.task, a.instruction].filter(Boolean).join('\n\n'))
+    const lastUserMsg = o.withUserImages ? [...repos.messages.list(parent)].reverse().find((m) => m.role === 'user') : undefined
+    const hasImages = !!lastUserMsg?.meta?.userAttachments?.some((x) => x.kind === 'image')
+    // Claude alt ajanı resmi doğrudan alır; Claude dışı alt ajan için açıklama (tanıtıcı oluşunca) göreve eklenir
+    const subImages = hasImages && backend === 'claude-agent' ? this.userImages(lastUserMsg) : undefined
+    const needDescribe = hasImages && backend !== 'claude-agent'
+    const addChildTask = (extra = ''): void => {
+      repos.messages.add(child.id, 'user', [a.task, a.instruction].filter(Boolean).join('\n\n') + extra)
+    }
+    if (!needDescribe) addChildTask()
     const rec = this.tracker.create({
       requestId: run.requestId,
       rootSessionId: parent,
@@ -1907,10 +1917,20 @@ export class AgentRuntime {
     let failure: string | null = null
     this.tracker.start(h.id)
     try {
+      if (needDescribe && lastUserMsg) {
+        let extra = ''
+        try {
+          await this.describeUserImages(run, h, [lastUserMsg], model)
+          extra = imageDescriptionsBlock(lastUserMsg, (id) => this.d.chatAttachments?.description(id) ?? null)
+        } finally {
+          addChildTask(extra)
+        }
+        h.signal.throwIfAborted()
+      }
       const maxSteps = 0 // sınırsız
       const { final, steps } =
         backend === 'claude-agent'
-          ? await this.claudeLoop(run, h, a, child.id, { lockOwner: owner, parentToolCallId: o.toolCallId, maxSteps, model: claudeModel })
+          ? await this.claudeLoop(run, h, subImages ? { ...a, images: subImages } : a, child.id, { lockOwner: owner, parentToolCallId: o.toolCallId, maxSteps, model: claudeModel })
           : await this.agentLoop(run, {
               historySessionId: child.id,
               recordSessionId: parent,
@@ -3040,7 +3060,7 @@ export class AgentRuntime {
         const { final } = await this.agentLoop(run, { historySessionId: run.sessionId, recordSessionId: run.sessionId, role: null, maxSteps: 0, task, lockOwner: owner, agent: h, model: run.model })
         return final
       },
-      runAgent: (a, o) => this.runSubagentCore(run, a, { parentAgentId: h.id, toolCallId: null, retryOf: null, parentDepth: 0, model: o.model, reuseSessionId: o.reuseSessionId, onAgent: o.onAgent }),
+      runAgent: (a, o) => this.runSubagentCore(run, a, { parentAgentId: h.id, toolCallId: null, retryOf: null, parentDepth: 0, model: o.model, reuseSessionId: o.reuseSessionId, onAgent: o.onAgent, withUserImages: true }),
       budgetGate: async (role) => {
         const cloud = this.backendFor(run, role) === 'claude-agent' || central.locality === 'cloud'
         if ((await this.checkBudget(run, h, cloud ? 'cloud' : 'local', 'spawn')) === 'stop') return `Bütçe sınırı aşıldı (${run.hardLimit?.exceeded() ?? 'bütçe'}); alt ajan başlatılmadı`
