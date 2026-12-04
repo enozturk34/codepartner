@@ -1,6 +1,6 @@
 import { Check, ChevronDown, Cloud, Cpu, Eye, RefreshCw, Settings2, Wrench, Brain, AlertCircle, Library, AlertTriangle } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { CLAUDE_CODE_PROVIDER, CLAUDE_EFFORTS, REASONING_EFFORTS, type ReasoningEffort, type ClaudeAgentStatus, type ClaudeEffort, type ModelInfo, type ModelRef, type ProviderStatus } from '@shared/types'
+import { CLAUDE_CODE_PROVIDER, CLAUDE_EFFORTS, REASONING_EFFORTS, localSupportsEffort, type ReasoningEffort, type ClaudeAgentStatus, type ClaudeEffort, type ModelInfo, type ModelRef, type ProviderStatus } from '@shared/types'
 import { claudeChoices, claudeLabel } from '@shared/claude-models'
 import { call, errorMessage } from '../../lib/api'
 import { toast } from '../../stores/toast'
@@ -124,6 +124,7 @@ const EFFORT_SHORT: Record<ClaudeEffort, string> = { default: 'Varsayılan', low
  */
 export function EffortPicker({ current, compact }: { current: ModelRef | null; compact?: boolean }) {
   if (current?.providerId === 'openrouter') return <OpenRouterEffortPicker current={current} compact={compact} />
+  if (current?.providerId === 'ollama' || current?.providerId === 'lmstudio') return <LocalEffortPicker current={current} compact={compact} />
   return <ClaudeEffortPicker current={current} compact={compact} />
 }
 
@@ -146,6 +147,48 @@ function OpenRouterEffortPicker({ current, compact }: { current: ModelRef; compa
           data-testid="effort-picker"
           className={cn('flex items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7' : 'h-8')}
           title="Akıl yürütme eforu (OpenRouter reasoning.effort) — bir sonraki mesajdan itibaren geçerli; alt ajanlar da aynı eforu kullanır. Yüksek efor daha çok çıktı token'ı harcar."
+        >
+          <Brain className="size-3.5 shrink-0 text-accent" />
+          <span>{REASONING_SHORT[effort]}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-subtle" />
+        </button>
+      </MenuTrigger>
+      <MenuContent align="end" className="w-[200px]">
+        {REASONING_EFFORTS.map((k) => (
+          <Item key={k} testId={`effort-${k}`} selected={effort === k} label={REASONING_SHORT[k]} onSelect={() => void updateSettings({ agent: { reasoningEffort: k } })} />
+        ))}
+      </MenuContent>
+    </Menu>
+  )
+}
+
+/** Yerel model efor seçici (reasoning_effort). Yalnızca akıl yürütme destekleyen yerel modelde görünür; ayar OpenRouter ile ortaktır. */
+function LocalEffortPicker({ current, compact }: { current: ModelRef; compact?: boolean }) {
+  const effort = useApp((s) => s.settings?.agent.reasoningEffort ?? 'default')
+  const updateSettings = useApp((s) => s.updateSettings)
+  const { statuses } = useModels()
+  const model = findModel(statuses, current)
+  if (!localSupportsEffort(model, current.modelId)) {
+    return (
+      <button
+        type="button"
+        disabled
+        data-testid="effort-picker"
+        className={cn('flex items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] opacity-50 cursor-not-allowed', compact ? 'h-7' : 'h-8')}
+        title="Bu yerel model akıl yürütme eforunu desteklemiyor (örn. gemma2). Efor yalnızca düşünme (thinking) destekleyen modellerde ayarlanabilir."
+      >
+        <Brain className="size-3.5 shrink-0 text-subtle" />
+        <span>Efor yok</span>
+      </button>
+    )
+  }
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <button
+          data-testid="effort-picker"
+          className={cn('flex items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7' : 'h-8')}
+          title="Akıl yürütme eforu (reasoning_effort) — bir sonraki mesajdan itibaren geçerli. Kademeli efor en iyi gpt-oss gibi modellerde çalışır; diğer düşünen modellerde yalnızca düşünmeyi etkiler. Yüksek efor yanıtı yavaşlatır."
         >
           <Brain className="size-3.5 shrink-0 text-accent" />
           <span>{REASONING_SHORT[effort]}</span>

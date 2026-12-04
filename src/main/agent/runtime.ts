@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { listSkills, readSkillFile, type SkillInfo } from './extensions'
-import { CLAUDE_CODE_PROVIDER, FINAL_AGENT_STATUSES } from '@shared/types'
+import { CLAUDE_CODE_PROVIDER, FINAL_AGENT_STATUSES, localSupportsEffort } from '@shared/types'
 import type { ChatAttachment, ProviderStatus } from '@shared/types'
 import { composeUserContent, type ChatAttachmentStore } from '../attachments/chat-attachments'
 import type {
@@ -480,6 +480,14 @@ export class AgentRuntime {
         const m = await this.d.catalog.find(ref).catch(() => null)
         // Claude modelleri (anthropic/claude-*) katalog bilgisi eksik olsa da reasoning destekler
         if (m?.capabilities.reasoning === 'yes' || /^anthropic\/claude/i.test(ref.modelId)) opts = { ...opts, extraBody: { ...(opts.extraBody ?? {}), reasoning: { effort: eff } } }
+      }
+    }
+    // Yerel modeller (Ollama / LM Studio): OpenAI uyumlu `reasoning_effort`; yalnızca akıl yürütme destekleyen modele
+    if (ref.providerId === 'ollama' || ref.providerId === 'lmstudio') {
+      const eff = this.d.settings.get().agent.reasoningEffort
+      if (eff && eff !== 'default') {
+        const m = await this.d.catalog.find(ref).catch(() => null)
+        if (localSupportsEffort(m, ref.modelId)) opts = { ...opts, extraBody: { ...(opts.extraBody ?? {}), reasoning_effort: eff } }
       }
     }
     const free = run.mode === 'free'

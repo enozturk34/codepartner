@@ -342,6 +342,14 @@ export interface AgentSettings {
 export type ReasoningEffort = 'default' | 'low' | 'medium' | 'high'
 export const REASONING_EFFORTS: readonly ReasoningEffort[] = ['default', 'low', 'medium', 'high']
 
+/**
+ * Yerel modelde (Ollama / LM Studio) `reasoning_effort` gönderilebilir mi? Yetenek 'yes' ise (Ollama "thinking") ya da
+ * model gpt-oss gibi kademeli efor tanıyan bir aileyse (LM Studio yeteneği bildirmez).
+ */
+export function localSupportsEffort(m: { capabilities: { reasoning?: string } } | null | undefined, modelId: string): boolean {
+  return m?.capabilities.reasoning === 'yes' || /gpt-oss/i.test(modelId)
+}
+
 export interface PermissionSettings {
   defaultMode: PermissionMode
   /** Proje dışında ajanın okuyabileceği (yazma için onay istenir) klasörler */
