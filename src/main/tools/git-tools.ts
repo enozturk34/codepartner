@@ -10,6 +10,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import { isSensitivePath, resolveWithinRoot } from '../security/paths'
 import { childEnv } from '../terminal/pty-manager'
+import { wslSafeDirectories } from '../wsl'
 import { defineTool, ToolError, type ToolDefinition } from './types'
 
 const MAX = 30_000
@@ -87,7 +88,7 @@ export function git(cwd: string, args: string[], signal?: AbortSignal): Promise<
     if (danger) return reject(new ToolError(`Depo yapılandırması komut çalıştıran bir git filtresi tanımlıyor (${danger}); güvenlik için git çalıştırılmadı.`))
     execFile(
       file,
-      [...hardenedGitArgs(), '-c', 'core.quotepath=false', '-c', 'color.ui=false', '--no-pager', ...args],
+      [...hardenedGitArgs(), ...wslSafeDirectories(cwd).flatMap((d) => ['-c', `safe.directory=${d}`]), '-c', 'core.quotepath=false', '-c', 'color.ui=false', '--no-pager', ...args],
       { cwd, windowsHide: true, maxBuffer: 20 * 1024 * 1024, env: childEnv({ GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C.UTF-8' }), signal },
       (err, stdout, stderr) => {
         if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') return reject(new ToolError('Git bulunamadı. Git for Windows kurulu mu?'))

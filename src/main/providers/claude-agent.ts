@@ -14,11 +14,12 @@
 //   - Abonelik: yalnızca uygunluk kontrolü geçerse; kullanıcının resmi `claude auth login` akışıyla yaptığı kendi
 //     girişi CLI tarafından kullanılır. CodePartner OAuth token'larını okumaz, kopyalamaz, saklamaz.
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import type { ClaudeRateLimit, ClaudeRateWindow } from '@shared/types'
+import { distroOfUncPath, getWslConfig, prepareWslCwd, toWslPath, wslBaseArgs } from '../wsl'
 
 export const CLAUDE_INSTALL_URL = 'https://code.claude.com/docs/en/setup'
 /** Abonelik modu kapalıyken gösterilen gerekçe (9.7: abonelik uygunluk kontrolüyle açılabilir) */
@@ -64,6 +65,69 @@ export async function findClaudeCli(exec: ExecFn = defaultExec, configured?: str
   return r?.code === 0 ? r.stdout.trim() || null : null
 }
 
+// ---------- WSL: Claude Code'u Linux tarafında (seçili dağıtımda) çalıştırma ----------
+export interface ClaudeWslTarget {
+  /** Boş = WSL'nin varsayılan dağıtımı */
+  distro: string
+}
+
+/** Ortam WSL seçiliyse hedef dağıtım, değilse null */
+export function currentClaudeWsl(): ClaudeWslTarget | null {
+  const c = getWslConfig()
+  return c.enabled ? { distro: c.distro } : null
+}
+
+const distroArgs = (distro: string): string[] => (distro ? ['-d', distro] : [])
+
+/** Komutu wsl.exe -d X -e <komut> ... üzerinden çalıştıran ExecFn (stdout Linux programının UTF-8 çıktısıdır) */
+export function wslExecFn(distro: string, base: ExecFn = defaultExec): ExecFn {
+  return (file, args, opts) => base('wsl.exe', [...distroArgs(distro), '-e', file, ...args], opts)
+}
+
+/** Dağıtımda `claude` yolunu bulur (Windows'tan gelen claude.exe / /mnt/... sayılmaz). Bulunamazsa null. */
+export async function findClaudeCliWsl(distro: string, exec: ExecFn = defaultExec): Promise<string | null> {
+  const script = 'command -v claude || { [ -x ~/.local/bin/claude ] && echo ~/.local/bin/claude; }'
+  const r = await exec('wsl.exe', [...distroArgs(distro), '-e', 'bash', '-lc', script], { timeoutMs: 20_000 }).catch(() => null)
+  if (!r || r.code !== 0) return null
+  const lines = r.stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith('/') && !l.startsWith('/mnt/') && !/\.exe$/i.test(l))
+  return lines[lines.length - 1] ?? null
+}
+
+/**
+ * WSL'de Claude Code başlatma düzeni. wsl.exe komut satırı tırnak/boş argümanları güvenilir taşımadığından argümanlar
+ * (boş `--tools ""` dahil) NUL ayraçlı bir dosyaya yazılır ve küçük bir bash betiği okuyup `exec` eder; dosyalar Windows
+ * geçici klasöründedir ve /mnt/<sürücü>/... yoluyla görünür. Gizli değerler (API anahtarı) komut satırına değil WSLENV ile
+ * ortam değişkeni olarak aktarılır. Süreç kendi cwd'sini `--cd` ile alır (UNC cwd Windows'ta başlatılamaz).
+ */
+export async function prepareClaudeWslLaunch(p: {
+  distro: string
+  cliPath: string
+  args: string[]
+  cwd: string
+  env: NodeJS.ProcessEnv
+  /** Windows'tan WSL'ye aktarılacak ortam değişkeni adları */
+  forwardEnv: string[]
+  /** Betik/argüman dosyalarının yazılacağı Windows klasörü */
+  dir: string
+}): Promise<{ command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string }> {
+  const distro = distroOfUncPath(p.cwd) ?? p.distro
+  await prepareWslCwd(p.cwd, distro)
+  const argsFile = path.join(p.dir, 'claude-args.bin')
+  const script = path.join(p.dir, 'claude-launch.sh')
+  writeFileSync(argsFile, p.args.map((a) => a + '\0').join(''), { encoding: 'utf8' })
+  writeFileSync(script, '#!/bin/bash\nmapfile -d "" -t A < "$2"\nexec "$1" "${A[@]}"\n', { encoding: 'utf8' })
+  const [argsLinux, scriptLinux] = [await toWslPath(argsFile, distro), await toWslPath(script, distro)]
+  const names = p.forwardEnv.filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n))
+  const wslenv = [...(p.env.WSLENV ? [p.env.WSLENV] : []), ...names].join(':')
+  return {
+    command: 'wsl.exe',
+    args: [...wslBaseArgs(p.cwd, distro), '-e', 'bash', scriptLinux, p.cliPath, argsLinux],
+    env: wslenv ? { ...p.env, WSLENV: wslenv } : p.env,
+    // Betik klasörü kilitlenmesin (süreç bitince temizlenebilsin): Windows tarafı cwd'si geçici klasörün kendisidir
+    cwd: os.tmpdir()
+  }
+}
+
 export function parseVersion(out: string): string | null {
   return /(\d+\.\d+\.\d+)/.exec(out)?.[1] ?? null
 }
@@ -79,8 +143,10 @@ export function versionAtLeast(v: string | null, min: string): boolean {
 }
 
 /** Kurulum, sürüm ve giriş durumu. `claude auth status` yalnızca JSON durum bilgisi verir; token içermez. */
-export async function claudeCliStatus(exec: ExecFn = defaultExec, configured?: string | null): Promise<ClaudeCliStatus> {
-  const p = await findClaudeCli(exec, configured)
+export async function claudeCliStatus(baseExec: ExecFn = defaultExec, configured?: string | null, wsl: ClaudeWslTarget | null = null): Promise<ClaudeCliStatus> {
+  // WSL: CLI Linux tarafında (seçili dağıtımda) aranır ve her komut wsl.exe üzerinden çalışır
+  const exec: ExecFn = wsl ? wslExecFn(wsl.distro, baseExec) : baseExec
+  const p = wsl ? await findClaudeCliWsl(wsl.distro, baseExec) : await findClaudeCli(baseExec, configured)
   if (!p) return { installed: false, path: null, version: null, auth: null }
   const v = await exec(p, ['--version'], { timeoutMs: 15000 }).catch((e: unknown) => ({ stdout: '', stderr: String(e), code: 1 }))
   const version = parseVersion(v.stdout)
@@ -109,15 +175,20 @@ export type ClaudeLoginMode = 'claudeai' | 'console'
  * CodePartner bu akışın çıktısını okumaz ve kimlik bilgisi saklamaz; girişi yalnızca `claude auth status` ile denetler.
  * Ortam temizlenir: ANTHROPIC_ ve CLAUDE_ ile başlayan değişkenler CLI'ın giriş yöntemini değiştirmesin.
  */
-export function openOfficialLogin(cliPath: string, mode: ClaudeLoginMode = 'claudeai', spawner: typeof spawn = spawn): { command: string; args: string[] } {
-  const args = ['/c', 'start', '"Claude giriş"', `"${cliPath}"`, 'auth', 'login', mode === 'console' ? '--console' : '--claudeai']
+export function openOfficialLogin(cliPath: string, mode: ClaudeLoginMode = 'claudeai', spawner: typeof spawn = spawn, wsl: ClaudeWslTarget | null = null): { command: string; args: string[] } {
+  const flag = mode === 'console' ? '--console' : '--claudeai'
+  // WSL: giriş Linux tarafındaki claude ile yapılır (Windows girişinden ayrı saklanır)
+  const args = wsl
+    ? ['/c', 'start', '"Claude giriş (WSL)"', 'wsl.exe', ...distroArgs(wsl.distro), '-e', cliPath, 'auth', 'login', flag]
+    : ['/c', 'start', '"Claude giriş"', `"${cliPath}"`, 'auth', 'login', flag]
   const child = spawner('cmd.exe', args, { detached: true, stdio: 'ignore', windowsVerbatimArguments: true, env: buildClaudeEnv(process.env, null) })
   child.unref?.()
   return { command: 'cmd.exe', args }
 }
 
 /** Resmi çıkış (`claude auth logout`): hesap değiştirmek ya da API anahtarı girişinden aboneliğe geçmek için */
-export async function claudeLogout(cliPath: string, exec: ExecFn = defaultExec): Promise<boolean> {
+export async function claudeLogout(cliPath: string, baseExec: ExecFn = defaultExec, wsl: ClaudeWslTarget | null = null): Promise<boolean> {
+  const exec = wsl ? wslExecFn(wsl.distro, baseExec) : baseExec
   const r = await exec(cliPath, ['auth', 'logout'], { timeoutMs: 20000, env: buildClaudeEnv(process.env, null) }).catch(() => null)
   return r?.code === 0
 }
@@ -258,7 +329,8 @@ export interface SignatureInfo {
 
 /** Windows Authenticode imzası (değiştirilmemiş resmi ikili dosya göstergesi) */
 export async function readSignature(path: string, exec: ExecFn = defaultExec): Promise<SignatureInfo> {
-  if (process.platform !== 'win32') return { status: 'Unsupported', subject: null }
+  // Linux (WSL) yolu: Authenticode yok
+  if (process.platform !== 'win32' || path.startsWith('/')) return { status: 'Unsupported', subject: null }
   const ps = `$s = Get-AuthenticodeSignature -LiteralPath '${path.replace(/'/g, "''")}'; [pscustomobject]@{ status = "$($s.Status)"; subject = $s.SignerCertificate.Subject } | ConvertTo-Json -Compress`
   const r = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeoutMs: 20_000 })
   try {
@@ -277,7 +349,7 @@ export function subscriptionCompliance(p: { cli: ClaudeCliStatus; signature: Sig
       id: 'binary',
       label: "Resmi ve değiştirilmemiş Claude Code ikili dosyası (Anthropic, PBC imzalı)",
       pass: p.cli.installed && sigOk,
-      detail: !p.cli.installed ? 'CLI kurulu değil' : p.signature ? `İmza: ${p.signature.status}${p.signature.subject ? ` — ${/CN="?([^",]+)/.exec(p.signature.subject)?.[1] ?? ''}` : ''}` : 'İmza okunamadı'
+      detail: !p.cli.installed ? 'CLI kurulu değil' : p.signature?.status === 'Unsupported' ? "Linux (WSL) ikili dosyasının imzası doğrulanamaz; WSL'de API anahtarı modunu kullanın" : p.signature ? `İmza: ${p.signature.status}${p.signature.subject ? ` — ${/CN="?([^",]+)/.exec(p.signature.subject)?.[1] ?? ''}` : ''}` : 'İmza okunamadı'
     },
     {
       id: 'login',
@@ -461,6 +533,7 @@ export function startClaudeProcess(p: { command: string; prefixArgs?: string[]; 
   }
   const onAbort = (): void => kill()
   p.signal.addEventListener('abort', onAbort, { once: true })
+  if (p.signal.aborted) onAbort() // sinyal süreç başlamadan önce iptal edildiyse
   const exit = new Promise<{ code: number | null; stderr: string }>((resolve) => {
     child.on('close', (code) => {
       p.signal.removeEventListener('abort', onAbort)

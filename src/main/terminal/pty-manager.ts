@@ -3,7 +3,9 @@
 import { randomUUID } from 'node:crypto'
 import * as pty from 'node-pty'
 import type { ShellId, TerminalInfo } from '@shared/types'
+import os from 'node:os'
 import { getShell } from './shells'
+import { getWslConfig, isWslUncPath, wslBaseArgs } from '../wsl'
 import { createLogger } from '../logger'
 
 const log = createLogger('pty')
@@ -53,19 +55,25 @@ export class PtyManager {
   constructor(private readonly events: PtyEvents) {}
 
   create(shellId: ShellId, cwd: string, cols: number, rows: number, owner: 'user' | 'agent' = 'user', projectRoot: string | null = null): TerminalInfo {
-    const shell = getShell(shellId)
-    const proc = pty.spawn(shell.file, shell.args, {
+    // Ortam WSL ise (ya da kabuk açıkça WSL ise) wsl.exe başlatılır; çalışma dizini --cd ile Linux yoluna çevrilir.
+    const wsl = getWslConfig()
+    const useWsl = process.platform === 'win32' && (wsl.enabled || shellId === 'wsl')
+    const shell = getShell(useWsl ? 'wsl' : shellId)
+    const args = useWsl ? wslBaseArgs(cwd, wsl.distro || null) : shell.args
+    // wsl.exe'nin kendisi UNC (\\wsl$) çalışma dizininde başlatılamaz
+    const spawnCwd = useWsl && isWslUncPath(cwd) ? os.homedir() : cwd
+    const proc = pty.spawn(shell.file, args, {
       name: 'xterm-256color',
       cols,
       rows,
-      cwd,
+      cwd: spawnCwd,
       env: childEnv(),
       useConpty: true
     })
     const id = randomUUID()
     const info: TerminalInfo = {
       id,
-      shell: shellId,
+      shell: useWsl ? 'wsl' : shellId,
       title: owner === 'agent' ? `Ajan · ${shell.label}` : shell.label,
       cwd,
       pid: proc.pid,

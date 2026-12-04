@@ -3,7 +3,7 @@ import { ArrowUp, Square, Info, Pause, Play, Paperclip } from 'lucide-react'
 import type { ModelRef, PermissionMode } from '@shared/types'
 import { Button } from '../ui/button'
 import { cn } from '../../lib/utils'
-import { ModelPicker } from './ModelPicker'
+import { EffortPicker, ModelPicker } from './ModelPicker'
 import { ModeSwitcher } from '../modes/ModeSwitcher'
 import { ModePicker, useCyclePermissionMode } from '../permissions/ModePicker'
 import { McpButton } from './McpDialog'
@@ -32,6 +32,8 @@ export function Composer(props: {
   onResume(): void
   /** Model yönlendirici önerisi için (9.5) */
   sessionId?: string
+  /** Maksimum adım sınırına ulaşıldığında "Devam" butonu göster */
+  atMaxSteps?: boolean
 }) {
   const [text, setText] = useState('')
   const ref = useRef<HTMLTextAreaElement>(null)
@@ -219,6 +221,7 @@ export function Composer(props: {
           {/* Dar pencerede seçiciler alt satıra kayar; gönder/durdur düğmeleri her zaman sağ altta kalır */}
           <div data-testid="composer-controls" className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
             <ModelPicker compact current={props.model} />
+            <EffortPicker compact current={props.model} />
             {/* Çalışma modu ve izin modu bir sonraki mesajın nasıl çalışacağını belirler: gönder düğmesinin yanında */}
             <ModeSwitcher />
             {props.toolsEnabled ? (
@@ -268,6 +271,11 @@ export function Composer(props: {
                 <Square className="fill-current" />
               </Button>
             </>
+          )}
+          {props.atMaxSteps && !props.streaming && (
+            <Button variant="primary" size="sm" onClick={() => void props.onSend('devam')} title="Maksimum adım sınırına ulaşıldı — devam etmek için tıklayın">
+              Devam
+            </Button>
           )}
           <Button
             variant="primary"

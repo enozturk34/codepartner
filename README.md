@@ -2,7 +2,7 @@
 
 Windows 11 için Türkçe arayüzlü masaüstü AI kodlama ajanı (Electron + React + TypeScript). Yerel modellerle (Ollama, LM Studio), Claude Code ile (abonelik veya Anthropic API anahtarı) ve bulut modellerle (OpenRouter, OpenAI uyumlu özel sağlayıcılar) çalışır.
 
-**Sürüm 1.0.2** · Değişiklikler: [CHANGELOG.md](CHANGELOG.md)
+**Sürüm 1.0.10** · Değişiklikler: [CHANGELOG.md](CHANGELOG.md)
 
 ## Öne çıkanlar
 - **Ajan:** Proje dosyalarını okur, oluşturur, düzenler; terminal ve Git komutları çalıştırır; büyük görevleri alt ajanlara böler; isteğe bağlı olarak tarayıcıyı (Playwright) ve Windows uygulamalarını (UI Automation) kullanır. Her araç çağrısı izin motorundan geçer; değişiklikler diff olarak görünür ve geri alınabilir.
@@ -14,6 +14,12 @@ Windows 11 için Türkçe arayüzlü masaüstü AI kodlama ajanı (Electron + Re
 - **Kaynak yöneticisi:** GPU/VRAM/CPU/RAM izleme, yerel model ve medya işleri için ortak zamanlayıcı; aktif görevi olan model boşaltılmaz.
 - **Kullanım ve maliyet:** Kenar çubuğunda Kullanım (Claude aboneliği kotası, Claude API ve OpenRouter harcaması/bakiyesi); bulut modellerine yanıt başına çıktı sınırı (varsayılan 16K token); bütçeler.
 - **MCP:** Genel ve proje (`.mcp.json`, onaylı) sunucuları; Skills (`.codepartner/skills`, `.claude/skills`) ve özel `/` komutları.
+- **WSL Desteği:** Terminalde WSL kabuğu seçilebilir; yollar Windows/WSL arasında otomatik çevrilir.
+- **Sınırsız Adım:** Agent ayarlarından "Maksimum adım" 0 olarak ayarlanabilir (sonsuz döngü koruması kalkar).
+- **Akış Zaman Aşımı:** Sağlayıcıdan 180 sn veri gelmezse "akış koptu" hatası (eski 120 sn bağlantı zaman aşımı düzeltildi).
+- **Bağlam Kırpma:** İstek token sayısı modelin bağlam penceresini aşıyorsa otomatik kırpılır (4096 token hatası önlenir).
+- **En Alta Kaydır:** Sohbet listesinde yukarıdaysanız sağ altta "En alta kaydır" butonu görünür; yeni mesaj gelince otomatik kaymaz.
+- **Otomatik Güncelleme:** Ayarlar → Güncellemeler'den GitHub Releases'den yeni sürüm denetlenir, indirilir ve bir tıkla kurulur.
 
 ## Kurulum
 1. `release/CodePartner-Setup-<sürüm>.exe` dosyasını çalıştırın. Eski sürümün üzerine kurulduğunda ayarlar, şifreli anahtarlar, projeler ve sohbetler korunur.
@@ -64,11 +70,11 @@ npm run isolated -- node tests/e2e/release.e2e.mts --old <eski-setup.exe>     # 
 Ayrıntı: [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md)
 
 ## Bilinen sınırlamalar
-- Kurulum dosyası imzasız; otomatik güncelleme yok.
+- Kurulum dosyası imzasız; Windows SmartScreen uyarısı verebilir (kod imzalama için [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md) bakınız).
 - Free Mode, ajanın terminalde çalıştırdığı komutların maliyetini denetleyemez (komutlar yalnızca izin motorundan geçer).
 - Claude Code (CLI) yolunda resimler modele iletilemez; belgeler iletilir.
 - Sesli mesaj, bilgisayarda kurulu bir faster-whisper ortamı, önbellekte Whisper modeli ve FFmpeg gerektirir.
 - Komut sınıflandırıcı desen tabanlı bir güvenlik ağıdır, kum havuzu değildir.
 
 ## Dokümanlar
-[PRD](docs/CODEPARTNER_PRD.md) · [Mimari](docs/ARCHITECTURE.md) · [Yol haritası](docs/DEVELOPMENT_ROADMAP.md) · [Güvenlik](docs/SECURITY_MODEL.md) · [Veritabanı](docs/DATABASE_SCHEMA.md) · [Sağlayıcılar](docs/PROVIDER_ARCHITECTURE.md) · [Araçlar](docs/TOOL_REGISTRY.md) · [Önerilen modeller](docs/RECOMMENDED_MODEL_INSTALLATIONS.md)
+[PRD](docs/CODEPARTNER_PRD.md) · [Mimari](docs/ARCHITECTURE.md) · [Yol haritası](docs/DEVELOPMENT_ROADMAP.md) · [Güvenlik](docs/SECURITY_MODEL.md) · [Veritabanı](docs/DATABASE_SCHEMA.md) · [Sağlayıcılar](docs/PROVIDER_ARCHITECTURE.md) · [Araçlar](docs/TOOL_REGISTRY.md) · [Önerilen modeller](docs/RECOMMENDED_MODEL_INSTALLATIONS.md) · [Kod İmzalama](docs/CODE_SIGNING.md)

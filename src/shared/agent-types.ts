@@ -135,6 +135,11 @@ export interface AgentView {
   /** Ajanın mesaj geçmişinin tutulduğu oturum (alt ajanlarda alt oturum) */
   sessionId: string
   projectId: string | null
+  /** Gruplama (T1): proje adı/klasör yolu ve oturum başlığı/ilk prompt; eski veya silinmiş kayıtlar için güvenli varsayılan */
+  projectName?: string
+  projectPath?: string | null
+  sessionTitle?: string
+  sessionPrompt?: string
   parentAgentId: string | null
   /** Alt ajanı başlatan spawn_subagent çağrısı */
   toolCallId: string | null
@@ -497,6 +502,8 @@ export interface RouteDecision {
   /** Otomatik modda oturuma onaysız uygulanabilir (aynı gizlilik sınıfı) */
   switchAllowed: boolean
   reason: string
+  /** Pahalı modelden yeterli ucuz/ücretsiz alternatife geçişte tahmini tasarruf (USD) */
+  savingsUsd?: number
 }
 
 export interface ModelRefLite {
@@ -569,6 +576,8 @@ export interface AccountUsageReport {
   /** Anthropic API anahtarı kayıtlı mı (değer asla gönderilmez) */
   anthropicKeySaved: boolean
   openrouter: { status: 'ok'; account: OpenRouterAccount } | { status: 'no_key' } | { status: 'error'; error: string }
+  /** OpenRouter günlük ücretsiz (:free) model kotası doldu mu; doluysa sıfırlanma zamanı (epoch ms, TR saatiyle gösterilir) */
+  freeQuota: { exhausted: boolean; resetAt: number | null }
   claude: {
     authMode: 'api_key' | 'subscription'
     cliInstalled: boolean

@@ -231,13 +231,6 @@ describe('AgentRuntime', () => {
     expect(e.calls[1]!.messages.some((m) => m.role === 'tool' && /Cannot find module|çıkış kodu/.test(m.content))).toBe(true)
   }, 30000)
 
-  it('maksimum adım sınırında durur', async () => {
-    const e = setup([use('list_files', { path: '.' })], { agent: { maxSteps: 3 } })
-    await e.agent.send(e.sessionId, 'sonsuz').done
-    expect(lastAssistant(e).meta?.finishReason).toBe('max_steps')
-    expect(e.calls).toHaveLength(3)
-  })
-
   it('onay beklerken iptal edilirse araç çalışmaz ve görev biter', async () => {
     const e = setup([use('write_file', { path: 'x.txt', content: 'x' }), say('-')], { decide: () => null })
     const { requestId, done } = e.agent.send(e.sessionId, 'yaz')

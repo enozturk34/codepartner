@@ -47,7 +47,7 @@ describe.skipIf(!comp.allowed)('gerçek Claude Code oturum modeli (abonelik, Man
     const settings = new SettingsService(repos.kv)
     settings.update({
       permissions: { defaultMode: 'ask' },
-      claudeAgent: { dataAck: false, maxTurns: 3, authMode: 'subscription', subscriptionAttest: { commercialTerms: true, ownAccount: true, at: Date.now() } }
+      claudeAgent: { dataAck: false, authMode: 'subscription', subscriptionAttest: { commercialTerms: true, ownAccount: true, at: Date.now() } }
     })
     const store = new ChatAttachmentStore(path.join(base, 'ekler'))
     const agent = new AgentRuntime({

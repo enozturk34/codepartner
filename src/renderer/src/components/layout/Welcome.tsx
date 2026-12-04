@@ -9,7 +9,7 @@ import { Button } from '../ui/button'
 import { Logo } from './Logo'
 
 export function Welcome() {
-  const { projects, pickProject, openProject, newGeneralSession } = useApp()
+  const { projects, pickProject, openProject, startNewChat } = useApp()
   const version = useApp((s) => s.info?.version)
   const { statuses, loading, refresh } = useModels()
   const [removing, setRemoving] = useState<Project | null>(null)
@@ -34,8 +34,8 @@ export function Welcome() {
         </div>
 
         <div className="flex flex-col gap-2 sm:flex-row">
-          <Button data-testid="welcome-general-chat" variant="primary" size="lg" className="flex-1" onClick={() => void newGeneralSession()}>
-            <MessageSquarePlus /> Yeni sohbet (klasörsüz)
+          <Button data-testid="welcome-new-chat" variant="primary" size="lg" className="flex-1" onClick={() => startNewChat()}>
+            <MessageSquarePlus /> Yeni sohbet
           </Button>
           <Button variant="secondary" size="lg" className="flex-1" onClick={() => void pickProject()}>
             <FolderPlus /> Proje klasörü aç

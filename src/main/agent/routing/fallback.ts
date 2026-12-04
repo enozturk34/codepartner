@@ -17,6 +17,32 @@ export function isProviderFailure(message: string): boolean {
   return PROVIDER_FAILURE.test(message)
 }
 
+/** OpenRouter ücretsiz model GÜNLÜK kotası (hesap bazlı: tüm :free modeller aynı kotayı paylaşır) */
+const DAILY_QUOTA = /free-models-per-day|openrouter_free_tier_daily|free.models?.per.day/i
+
+export interface DailyQuotaInfo {
+  /** Kota sıfırlanma zamanı (epoch ms) */
+  resetAt: number
+}
+
+/** Hata metni günlük ücretsiz kota tükenmesi mi? Sıfırlanma zamanı X-RateLimit-Reset'ten (yoksa sonraki UTC gece yarısı) alınır. */
+export function parseDailyQuota(message: string, now = Date.now()): DailyQuotaInfo | null {
+  if (!DAILY_QUOTA.test(message)) return null
+  const m = /X-RateLimit-Reset"?\s*[:=]\s*"?(\d{9,16})/i.exec(message)
+  let resetAt = m ? Number(m[1]) : NaN
+  if (Number.isFinite(resetAt) && resetAt < 1e11) resetAt *= 1000 // saniye → ms
+  if (!Number.isFinite(resetAt) || resetAt <= now) {
+    const d = new Date(now)
+    resetAt = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)
+  }
+  return { resetAt }
+}
+
+/** Kullanıcıya gösterilen sıfırlanma zamanı: Türkiye saati (UTC+3), bilgisayarın saat diliminden bağımsız */
+export function formatResetTime(resetAt: number): string {
+  return `${new Date(resetAt).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul' })} (TR saati)`
+}
+
 export type FallbackResult = { action: 'switch'; to: CandidateScore; reason: string } | { action: 'stop'; reason: string; options: string[] }
 
 export interface FallbackOptions {

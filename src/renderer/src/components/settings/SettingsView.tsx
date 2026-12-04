@@ -28,7 +28,9 @@ import {
   Network,
   Download
 } from 'lucide-react'
+import { Code2 } from 'lucide-react'
 import { UpdateSection } from './UpdateSection'
+import { PatchNotesSection, DeveloperSection } from './AboutSections'
 import type { LocalProviderId, ProviderStatus, ShellId } from '@shared/types'
 import { toast } from '../../stores/toast'
 import { useApp, type SettingsSection } from '../../stores/app'
@@ -87,7 +89,9 @@ const NAV: NavItem[] = [
   { id: 'project', label: 'Proje ayarları', icon: <FolderCog /> },
   { id: 'mcp', label: 'MCP', icon: <Plug /> },
   { id: 'memory', label: 'Hafıza', icon: <Brain /> },
-  { id: 'shortcuts', label: 'Kısayollar', icon: <Keyboard /> }
+  { id: 'shortcuts', label: 'Kısayollar', icon: <Keyboard /> },
+  { id: 'patchnotes', label: 'Yama notları', icon: <ScrollText /> },
+  { id: 'developer', label: 'Geliştirici', icon: <Code2 /> }
 ]
 
 export function SettingsView() {
@@ -143,6 +147,8 @@ export function SettingsView() {
           {settingsSection === 'project' && <ProjectSection />}
           {settingsSection === 'terminal' && <TerminalSection />}
           {settingsSection === 'shortcuts' && <ShortcutsSection />}
+          {settingsSection === 'patchnotes' && <PatchNotesSection />}
+          {settingsSection === 'developer' && <DeveloperSection />}
         </div>
       </div>
     </div>
@@ -172,6 +178,16 @@ function GeneralSection() {
           <span className="font-mono text-[12px] text-muted">
             CodePartner {info?.version} · Electron {info?.electron} · Node {info?.node} · SQLite {info?.sqlite}
           </span>
+        </Row>
+        <Row label="Geliştirici">
+          <a
+            href="https://www.kukumav.net/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[12px] text-muted hover:underline"
+          >
+            Kukumav.Net
+          </a>
         </Row>
       </Card>
     </>
@@ -482,9 +498,6 @@ function AgentSection() {
         <Row label="Araçları kullan" desc="Kapalıyken model yalnızca sohbet eder; dosya ve terminal araçlarına erişemez.">
           <Switch checked={a.toolsEnabled} onCheckedChange={(v) => void update({ agent: { toolsEnabled: v } })} />
         </Row>
-        <Row label="Maksimum adım" desc="Bir görevde en fazla kaç model çağrısı yapılabileceği (sonsuz döngü koruması).">
-          <NumberField value={a.maxSteps} min={1} max={200} onCommit={(v) => void update({ agent: { maxSteps: v } })} />
-        </Row>
         <Row label="Araç zaman aşımı" desc="Tek bir araç çağrısı için üst sınır.">
           <NumberField value={a.toolTimeoutSec} min={5} max={3600} suffix="sn" onCommit={(v) => void update({ agent: { toolTimeoutSec: v } })} />
         </Row>
@@ -507,9 +520,6 @@ function AgentSection() {
         </Row>
         <Row label="Alt ajanlar" desc="Ana ajan büyük görevleri araştırma, kod, test ve inceleme alt ajanlarına bölebilir. Alt ajanların her araç çağrısı aynı izin kurallarına tabidir.">
           <Switch checked={a.subagents} onCheckedChange={(v) => void update({ agent: { subagents: v } })} />
-        </Row>
-        <Row label="Alt ajan adım sınırı">
-          <NumberField value={a.subagentMaxSteps} min={2} max={100} onCommit={(v) => void update({ agent: { subagentMaxSteps: v } })} />
         </Row>
         <Row label="Otomatik bağlam sıkıştırma" desc="Konuşma modelin bağlam bütçesinin bu oranını aşınca eski turlar LLM ile özetlenir. Kapalıyken eski araç çıktıları kısaltılır ve en eski turlar çıkarılır.">
           <Segmented
@@ -559,6 +569,24 @@ function TerminalSection() {
   const settings = useApp((s) => s.settings)
   const update = useApp((s) => s.updateSettings)
   const shells = useTerminals((s) => s.shells)
+  const [wslStatus, setWslStatus] = useState<{ available: boolean; defaultDistro: string | null; distros: Array<{ name: string; state: string }> } | null>(null)
+  const [checkingWsl, setCheckingWsl] = useState(false)
+
+  useEffect(() => {
+    const checkWsl = async () => {
+      setCheckingWsl(true)
+      try {
+        const res = await call('wsl:status', { refresh: true })
+        setWslStatus(res)
+      } catch (e) {
+        toast.error(`WSL denetlenemedi: ${errorMessage(e)}`)
+      } finally {
+        setCheckingWsl(false)
+      }
+    }
+    checkWsl()
+  }, [])
+
   if (!settings) return null
   return (
     <>
@@ -578,6 +606,38 @@ function TerminalSection() {
             onChange={(v) => void update({ terminal: { fontSize: v } })}
           />
         </Row>
+        <Row
+          label="Çalışma ortamı"
+          desc="Windows: PowerShell/CMD. WSL: hem terminal sekmeleri hem ajanın komutları seçili Linux dağıtımında (bash) çalışır; proje yolu otomatik /mnt/... olarak çevrilir. Açık terminaller etkilenmez, yeni açılanlar yeni ortamı kullanır."
+        >
+          <div className="flex items-center gap-3">
+            <Segmented<'windows' | 'wsl'>
+              value={settings.terminal.environment}
+              options={[
+                { value: 'windows', label: 'Windows' },
+                { value: 'wsl', label: 'WSL', disabled: checkingWsl || !wslStatus?.available }
+              ]}
+              onChange={(v) => void update({ terminal: { environment: v } })}
+            />
+            <span className="text-xs text-muted">
+              {checkingWsl ? 'WSL kontrol ediliyor…' : wslStatus?.available ? `WSL hazır (${wslStatus.defaultDistro})` : 'WSL bulunamadı'}
+            </span>
+            {wslStatus?.available && wslStatus.distros.length > 0 && (
+              <select
+                className="px-2 py-1 rounded border border-border bg-panel-2 text-sm"
+                value={settings.terminal.wslDistro || wslStatus.defaultDistro || ''}
+                onChange={(e) => void update({ terminal: { wslDistro: e.target.value } })}
+                disabled={settings.terminal.environment !== 'wsl'}
+              >
+                {wslStatus.distros.map((d) => (
+                  <option key={d.name} value={d.name}>
+                    {d.name} {d.name === wslStatus.defaultDistro ? '(varsayılan)' : ''}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        </Row>
       </Card>
     </>
   )
@@ -589,7 +649,7 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl + O', 'Proje klasörü aç'],
   ['Ctrl + `', 'Terminal panelini aç/kapat'],
   ['Ctrl + ,', 'Ayarlar'],
-  ['Ctrl + Alt + Q', 'Acil durdurma: tüm ajan görevlerini ve bilgisayar kontrolünü durdur (genel kısayol)'],
+  ['Ctrl + Shift + Q', 'Acil durdurma: tüm ajan görevlerini ve bilgisayar kontrolünü durdur (genel kısayol)'],
   ['Ctrl + B', 'Görev adımları / değişiklikler panelini aç/kapat'],
   ['Ctrl + S', 'Editördeki dosyayı kaydet'],
   ['Enter', 'Mesaj gönder'],

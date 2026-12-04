@@ -317,7 +317,6 @@ export type ToolProtocol = 'auto' | 'native' | 'text'
 export interface AgentSettings {
   /** Araçlar açık mı; kapalıysa model yalnızca sohbet eder */
   toolsEnabled: boolean
-  maxSteps: number
   /** Tek bir araç çağrısı için üst sınır (sn) */
   toolTimeoutSec: number
   /** run_command için varsayılan zaman aşımı (sn) */
@@ -326,7 +325,6 @@ export interface AgentSettings {
   temperature: number
   /** Ana ajanın alt ajan başlatabilmesi */
   subagents: boolean
-  subagentMaxSteps: number
   /** Bağlam bütçesinin bu oranı aşılınca eski konuşma LLM ile özetlenir (0 = kapalı) */
   autoCompactRatio: number
   /**
@@ -334,7 +332,15 @@ export interface AgentSettings {
    * modelin kendi üst sınırı daha küçükse o kullanılır. 0 = sınır gönderilmez. Yerel modellere uygulanmaz.
    */
   cloudMaxOutputTokens: number
+  /**
+   * OpenRouter modellerinde akıl yürütme eforu (`reasoning.effort`). Yalnızca katalogda `reasoning` destekleyen modellere
+   * gönderilir; 'default' = istekte efor belirtilmez (modelin kendi varsayılanı). Alt ajanlar da aynı değeri kullanır.
+   */
+  reasoningEffort: ReasoningEffort
 }
+
+export type ReasoningEffort = 'default' | 'low' | 'medium' | 'high'
+export const REASONING_EFFORTS: readonly ReasoningEffort[] = ['default', 'low', 'medium', 'high']
 
 export interface PermissionSettings {
   defaultMode: PermissionMode
@@ -371,12 +377,8 @@ export interface ClaudeAgentSettings {
   backends: Record<SubagentRole, 'native' | 'claude-agent'>
   /** CLI `--model` değeri (sonnet, opus, haiku, fable veya tam model adı); boş → CLI varsayılanı */
   model: string
-  /** CLI `--max-turns` */
-  maxTurns: number
-  /** 1.0.7: CLI `--effort` (düşünme eforu); 'default' → CLI/Claude Code ayarı. Ana ajan ve doğrudan iş */
+  /** 1.0.7: CLI `--effort` (düşünme eforu); 'default' → CLI/Claude Code ayarı. Ana ajan ve alt ajanlar aynı değeri kullanır */
   effort: ClaudeEffort
-  /** 1.0.7: Orchestrator alt ajanları ve plan görevleri için efor (küçük işlerde token tasarrufu) */
-  subagentEffort: ClaudeEffort
   /** 1.0.9: CLI bu kadar dakika hiçbir olay vermezse (ve köprü aracı çalışmıyorsa) süreç durdurulur ve hata bildirilir */
   idleTimeoutMin: number
   /** Proje içeriğinin Anthropic'e gönderileceği onaylandı mı (bulut veri paylaşımı) */
@@ -473,7 +475,8 @@ export interface AppSettings {
   resources: ResourceSettings
   /** Aşama 10.8: yaratıcı yetenekler (devre dışı bırakılanlar, Manual görev seçimleri) */
   creative: import('./creative-types').CreativeSettings
-  terminal: { defaultShell: ShellId; fontSize: number }
+  /** environment: terminal ve ajan komutlarının çalışacağı ortam; wslDistro boşsa WSL varsayılan dağıtımı */
+  terminal: { defaultShell: ShellId; fontSize: number; environment: 'windows' | 'wsl'; wslDistro: string }
   providers: {
     ollama: ProviderEndpointSettings
     lmstudio: ProviderEndpointSettings

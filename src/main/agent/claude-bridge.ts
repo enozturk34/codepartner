@@ -37,13 +37,20 @@ export class ClaudeToolBridge {
   private starting: Promise<number> | null = null
   private port = 0
   private readonly sessions = new Map<string, Session>()
+  /** WSL gibi loopback dışından erişilen adresler için ek dinleyiciler (yalnızca o arayüzün IP'sinde, 0.0.0.0 değil) */
+  private readonly extra = new Map<string, { server: http.Server; port: number }>()
+  private readonly extraStarting = new Map<string, Promise<number>>()
 
-  /** Köprü sunucusunu (gerekirse) başlatır ve bir görev oturumu kaydeder */
-  async register(spec: BridgeSessionSpec): Promise<{ url: string; token: string; dispose(): void }> {
-    const port = await this.ensure()
+  /**
+   * Köprü sunucusunu (gerekirse) başlatır ve bir görev oturumu kaydeder.
+   * `host` verilirse (ör. WSL2'nin Windows'a baktığı vEthernet adresi) köprü ayrıca yalnızca o adreste dinler ve URL o adresle döner.
+   */
+  async register(spec: BridgeSessionSpec, opts?: { host?: string }): Promise<{ url: string; token: string; port: number; host: string; dispose(): void }> {
+    const host = opts?.host && opts.host !== '127.0.0.1' ? opts.host : '127.0.0.1'
+    const port = host === '127.0.0.1' ? await this.ensure() : await this.ensureExtra(host)
     const token = randomBytes(32).toString('hex')
     this.sessions.set(token, { ...spec, token: Buffer.from(token) })
-    return { url: `http://127.0.0.1:${port}/mcp`, token, dispose: () => this.sessions.delete(token) }
+    return { url: `http://${host}:${port}/mcp`, token, port, host, dispose: () => this.sessions.delete(token) }
   }
 
   get activeSessions(): number {
@@ -53,7 +60,7 @@ export class ClaudeToolBridge {
   private ensure(): Promise<number> {
     if (this.server && this.port) return Promise.resolve(this.port)
     this.starting ??= new Promise<number>((resolve, reject) => {
-      const srv = http.createServer((req, res) => void this.handle(req, res))
+      const srv = http.createServer((req, res) => void this.handle(req, res, () => [`127.0.0.1:${this.port}`, `localhost:${this.port}`]))
       srv.on('error', reject)
       srv.listen(0, '127.0.0.1', () => {
         this.server = srv
@@ -66,6 +73,28 @@ export class ClaudeToolBridge {
     return this.starting
   }
 
+  private ensureExtra(host: string): Promise<number> {
+    const hit = this.extra.get(host)
+    if (hit) return Promise.resolve(hit.port)
+    let p = this.extraStarting.get(host)
+    if (!p) {
+      p = new Promise<number>((resolve, reject) => {
+        let port = 0
+        const srv = http.createServer((req, res) => void this.handle(req, res, () => [`${host}:${port}`]))
+        srv.on('error', reject)
+        srv.listen(0, host, () => {
+          port = (srv.address() as AddressInfo).port
+          this.extra.set(host, { server: srv, port })
+          resolve(port)
+        })
+      }).finally(() => {
+        this.extraStarting.delete(host)
+      })
+      this.extraStarting.set(host, p)
+    }
+    return p
+  }
+
   private auth(req: http.IncomingMessage): Session | null {
     const h = req.headers.authorization
     if (typeof h !== 'string' || !h.startsWith('Bearer ')) return null
@@ -74,14 +103,14 @@ export class ClaudeToolBridge {
     return null
   }
 
-  private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  private async handle(req: http.IncomingMessage, res: http.ServerResponse, allowedHosts: () => string[]): Promise<void> {
     const deny = (code: number, msg: string): void => {
       res.writeHead(code, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32001, message: msg }, id: null }))
     }
     // DNS yeniden bağlama ve tarayıcı kaynaklı istekleri engelle
     const host = req.headers.host ?? ''
-    if (req.headers.origin || !(host === `127.0.0.1:${this.port}` || host === `localhost:${this.port}`)) return deny(403, 'Yasak')
+    if (req.headers.origin || !allowedHosts().includes(host)) return deny(403, 'Yasak')
     if ((req.url ?? '').split('?')[0] !== '/mcp') return deny(404, 'Bulunamadı')
     const session = this.auth(req)
     if (!session) return deny(401, 'Yetkisiz')
@@ -132,5 +161,8 @@ export class ClaudeToolBridge {
     this.server = null
     this.port = 0
     if (s) await new Promise<void>((r) => s.close(() => r()))
+    const extras = [...this.extra.values()]
+    this.extra.clear()
+    await Promise.all(extras.map((e) => new Promise<void>((r) => e.server.close(() => r()))))
   }
 }

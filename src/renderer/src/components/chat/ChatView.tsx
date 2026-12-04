@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { Cpu, MessageSquarePlus, Pause, ShieldAlert } from 'lucide-react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Cpu, MessageSquarePlus, Pause, ShieldAlert, ChevronDown } from 'lucide-react'
+import { Button } from '../ui/button'
 import type { ModelRef } from '@shared/types'
 import { selectActiveProject, selectActiveSession, useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
@@ -12,7 +13,6 @@ import { call } from '../../lib/api'
 import { BudgetApprovals } from '../agents/BudgetApprovals'
 import { ChatOrchestration } from '../agents/OrchestrationPanel'
 import { useOrchestrator } from '../../stores/orchestrator'
-import { Button } from '../ui/button'
 import { effectiveMode } from '../../lib/permissions'
 
 export function ChatView() {
@@ -28,6 +28,7 @@ export function ChatView() {
   const statuses = useModels((s) => s.statuses)
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickRef = useRef(true)
+  const [showScrollButton, setShowScrollButton] = useState(false)
 
   useEffect(() => {
     if (session && !messages) void chat.load(session.id)
@@ -116,12 +117,15 @@ export function ChatView() {
     <div className="flex min-h-0 min-w-[380px] flex-1 flex-col">
       <McpDialog />
       {session && <BudgetApprovals sessionId={session.id} />}
+      <div className="relative flex min-h-0 flex-1 flex-col">
       <div
         ref={scrollRef}
         className="min-h-0 flex-1 overflow-y-auto"
         onScroll={(e) => {
           const el = e.currentTarget
-          stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+          const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+          stickRef.current = atBottom
+          setShowScrollButton(!atBottom)
         }}
       >
         {list.length === 0 && !stream ? (
@@ -160,6 +164,23 @@ export function ChatView() {
           </div>
         )}
       </div>
+        {showScrollButton && (
+          <button
+            type="button"
+            className="absolute bottom-4 right-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-accent text-accent-fg shadow-lg transition-all hover:bg-accent-strong hover:scale-105 focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 focus:ring-offset-bg"
+            onClick={() => {
+              const el = scrollRef.current
+              if (el) {
+                stickRef.current = true
+                el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+              }
+            }}
+            aria-label="En alta kaydır"
+          >
+            <ChevronDown className="size-5" />
+          </button>
+        )}
+      </div>
       <Composer
         streaming={!!stream}
         paused={stream?.state === 'paused'}
@@ -173,6 +194,7 @@ export function ChatView() {
         onPause={() => session && void chat.pause(session.id)}
         onResume={() => session && void chat.resume(session.id)}
         sessionId={session?.id}
+        atMaxSteps={!!stream && stream.maxSteps > 0 && stream.step >= stream.maxSteps && messages?.some(m => m.meta?.finishReason === 'max_steps')}
       />
     </div>
   )

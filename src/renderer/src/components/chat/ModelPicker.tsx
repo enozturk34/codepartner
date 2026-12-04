@@ -1,6 +1,6 @@
 import { Check, ChevronDown, Cloud, Cpu, Eye, RefreshCw, Settings2, Wrench, Brain, AlertCircle, Library, AlertTriangle } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
-import { CLAUDE_CODE_PROVIDER, type ClaudeAgentStatus, type ModelInfo, type ModelRef, type ProviderStatus } from '@shared/types'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { CLAUDE_CODE_PROVIDER, CLAUDE_EFFORTS, REASONING_EFFORTS, type ReasoningEffort, type ClaudeAgentStatus, type ClaudeEffort, type ModelInfo, type ModelRef, type ProviderStatus } from '@shared/types'
 import { claudeChoices, claudeLabel } from '@shared/claude-models'
 import { call, errorMessage } from '../../lib/api'
 import { toast } from '../../stores/toast'
@@ -113,6 +113,89 @@ function ClaudeAuthToggle({ st, onChanged }: { st: ClaudeAgentStatus; onChanged(
         {opt('api_key', 'API', false, 'Kayıtlı Anthropic API anahtarınızla; token başına ücretli')}
       </div>
     </div>
+  )
+}
+
+const EFFORT_SHORT: Record<ClaudeEffort, string> = { default: 'Varsayılan', low: 'Düşük', medium: 'Orta', high: 'Yüksek', xhigh: 'Çok yüksek', max: 'En yüksek' }
+
+/**
+ * Claude Agent efor seçici (CLI --effort). Yalnızca Claude modeli seçiliyken ve kurulu CLI destekliyorsa görünür.
+ * Seçim ayara yazılır; bir sonraki mesajdan itibaren ana ajana ve alt ajanlara uygulanır.
+ */
+export function EffortPicker({ current, compact }: { current: ModelRef | null; compact?: boolean }) {
+  if (current?.providerId === 'openrouter') return <OpenRouterEffortPicker current={current} compact={compact} />
+  return <ClaudeEffortPicker current={current} compact={compact} />
+}
+
+const REASONING_SHORT: Record<ReasoningEffort, string> = { default: 'Varsayılan', low: 'Düşük', medium: 'Orta', high: 'Yüksek' }
+
+/** OpenRouter efor seçici (reasoning.effort). Yalnızca katalogda akıl yürütme destekleyen modellerde görünür; alt ajanlar da aynı değeri kullanır. */
+function OpenRouterEffortPicker({ current, compact }: { current: ModelRef; compact?: boolean }) {
+  const effort = useApp((s) => s.settings?.agent.reasoningEffort ?? 'default')
+  const updateSettings = useApp((s) => s.updateSettings)
+  const { statuses, orCatalog, loadCatalog } = useModels()
+  useEffect(() => {
+    if (!orCatalog) void loadCatalog(false)
+  }, [orCatalog, loadCatalog])
+  const model = findModel(statuses, current, orCatalog)
+  if (model?.capabilities.reasoning !== 'yes' && !/^anthropic\/claude/i.test(current.modelId)) return null
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <button
+          data-testid="effort-picker"
+          className={cn('flex items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7' : 'h-8')}
+          title="Akıl yürütme eforu (OpenRouter reasoning.effort) — bir sonraki mesajdan itibaren geçerli; alt ajanlar da aynı eforu kullanır. Yüksek efor daha çok çıktı token'ı harcar."
+        >
+          <Brain className="size-3.5 shrink-0 text-accent" />
+          <span>{REASONING_SHORT[effort]}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-subtle" />
+        </button>
+      </MenuTrigger>
+      <MenuContent align="end" className="w-[200px]">
+        {REASONING_EFFORTS.map((k) => (
+          <Item key={k} testId={`effort-${k}`} selected={effort === k} label={REASONING_SHORT[k]} onSelect={() => void updateSettings({ agent: { reasoningEffort: k } })} />
+        ))}
+      </MenuContent>
+    </Menu>
+  )
+}
+
+function ClaudeEffortPicker({ current, compact }: { current: ModelRef | null; compact?: boolean }) {
+  const effort = useApp((s) => s.settings?.claudeAgent.effort ?? 'default')
+  const updateSettings = useApp((s) => s.updateSettings)
+  const isClaude = current?.providerId === CLAUDE_CODE_PROVIDER
+  const [supported, setSupported] = useState(false)
+  useEffect(() => {
+    if (!isClaude) return
+    let alive = true
+    void call('claudeAgent:status', {})
+      .then((s) => alive && setSupported(!!s.cli.installed && s.cli.supportsEffort === true))
+      .catch(() => alive && setSupported(false))
+    return () => {
+      alive = false
+    }
+  }, [isClaude])
+  if (!isClaude) return null
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <button
+          data-testid="effort-picker"
+          className={cn('flex items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7' : 'h-8')}
+          title={supported ? 'Efor (düşünme derinliği) — bir sonraki mesajdan itibaren geçerli; alt ajanlar da aynı eforu kullanır' : 'Efor (düşünme derinliği) — kurulu Claude CLI sürümü --effort desteğini bildirmiyor; ayar uygulanmayabilir'}
+        >
+          <Brain className="size-3.5 shrink-0 text-accent" />
+          <span>{EFFORT_SHORT[effort]}</span>
+          <ChevronDown className="size-3.5 shrink-0 text-subtle" />
+        </button>
+      </MenuTrigger>
+      <MenuContent align="end" className="w-[200px]">
+        {CLAUDE_EFFORTS.map((k) => (
+          <Item key={k} testId={`effort-${k}`} selected={effort === k} label={EFFORT_SHORT[k]} onSelect={() => void updateSettings({ claudeAgent: { effort: k } })} />
+        ))}
+      </MenuContent>
+    </Menu>
   )
 }
 

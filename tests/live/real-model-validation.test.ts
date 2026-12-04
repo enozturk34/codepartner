@@ -288,7 +288,7 @@ function toolSuccessSummary(): [Status, string, Record<string, unknown>] {
 
 // ---------- Yardımcılar ----------
 function makeAgent(mode: PermissionMode, trace: StreamTrace, approvals: Array<{ tool: string; reason?: string; decision: string }>, decide: (tool: string) => 'allow' | 'deny') {
-  settings.update({ permissions: { defaultMode: mode }, agent: { maxSteps: 30, subagents: false } })
+  settings.update({ permissions: { defaultMode: mode }, agent: { subagents: false } })
   const agent: AgentRuntime = new AgentRuntime({
     repos,
     settings,

@@ -152,6 +152,9 @@ namespace CpUiaNative {
 
     public static bool SetValue(object o, string value) {
       if (!Bool(o, PHasValue)) return false;
+      // WinForms TextBox'larda UIA ValuePattern.SetValue bazen odak olmadan çalışmaz;
+      // önce odaklanıp sonra değer atamak "M" karakteri çiftlenmesi gibi sorunları önler.
+      E(o).SetFocus();
       ((IUIAutomationValuePattern)E(o).GetCurrentPattern(PatValue)).SetValue(value);
       return true;
     }

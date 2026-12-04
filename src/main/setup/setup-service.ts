@@ -421,10 +421,23 @@ function defaultRunInstaller(file: string, args: string[], signal: AbortSignal):
   })
 }
 
+/**
+ * 1.0.10: Ollama sunucusu doğrudan `ollama.exe serve` ile, gizli ve bağımsız başlatılır. Önceden masaüstü uygulaması
+ * (`ollama app.exe`) açılıyordu; yeni sürümlerde bu "Apps" penceresini açıyor ve başlattığı sunucu bazı sistemlerde
+ * birkaç saniye içinde kapanıyordu (uygulama "server not ready" diye beklemede kalıyor, kurulum başarısız oluyordu).
+ * ollama.exe yoksa eski yola (masaüstü uygulaması) düşülür.
+ */
+export function ollamaServeCommand(appPath = ollamaAppPath(), exists: (p: string) => boolean = existsSync): { file: string; args: string[] } | null {
+  const serve = path.join(path.dirname(appPath), 'ollama.exe')
+  if (exists(serve)) return { file: serve, args: ['serve'] }
+  if (exists(appPath)) return { file: appPath, args: [] }
+  return null
+}
+
 function defaultStartOllama(): void {
-  const app = ollamaAppPath()
-  if (!existsSync(app)) return
-  const p = spawn(app, [], { detached: true, stdio: 'ignore', windowsHide: true })
+  const cmd = ollamaServeCommand()
+  if (!cmd) return
+  const p = spawn(cmd.file, cmd.args, { detached: true, stdio: 'ignore', windowsHide: true })
   p.on('error', () => {})
   p.unref()
 }

@@ -68,6 +68,6 @@ export function startComputerEvents(): void {
   if (started) return
   started = true
   subscribe('computer:stopped', ({ stopped }) => {
-    toast.error(`Acil durdurma (Ctrl+Alt+Q): ${stopped} görev durduruldu.`)
+    toast.error(`Acil durdurma (Ctrl+Shift+Q): ${stopped} görev durduruldu.`)
   })
 }

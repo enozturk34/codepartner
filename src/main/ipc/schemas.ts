@@ -2,7 +2,7 @@ import { z, type ZodType } from 'zod'
 import { OLLAMA_MODEL_RE } from '../local-ai/ollama-manager'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
 import { CREATIVE_TASKS, type CreativeTask } from '@shared/creative-types'
-import { agentSettingsSchema, orchestratorSchema, routingSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, sessionModelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema, resourcesSchema, notificationsSchema } from '../settings'
+import { agentSettingsSchema, orchestratorSchema, routingSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, sessionModelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema, wslDistroSchema, resourcesSchema, notificationsSchema } from '../settings'
 
 const id = z.string().uuid()
 const apiKeySchema = z
@@ -36,7 +36,7 @@ const partialSettings = z
     notifications: notificationsSchema.partial().strict(),
     skills: z.object({ enabled: z.boolean() }).partial().strict(),
     // Arka uç seçimi ve veri paylaşımı onayı yalnızca 'claudeAgent:setBackends' ile değişir
-    claudeAgent: claudeAgentSchema.pick({ model: true, maxTurns: true, effort: true, subagentEffort: true, idleTimeoutMin: true }).partial(),
+    claudeAgent: claudeAgentSchema.pick({ model: true, effort: true, idleTimeoutMin: true }).partial(),
     caching: z.object({ mode: z.enum(['automatic', 'aggressive', 'disabled']), responseCache: z.boolean() }).partial(),
     router: routerSchema.partial(),
     orchestrator: orchestratorSchema.partial().strict(),
@@ -45,7 +45,7 @@ const partialSettings = z
     agent: agentSettingsSchema.partial(),
     // Ana anahtar (enabled) yalnızca 'computer:setEnabled' ile, açık onayla değiştirilir
     computerUse: computerUseSchema.omit({ enabled: true }).partial(),
-    terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number() }).partial(),
+    terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number(), environment: z.enum(['windows', 'wsl']), wslDistro: wslDistroSchema }).partial(),
     providers: z
       .object({
         ollama: z.object({ enabled: z.boolean(), baseUrl: z.string().max(500) }).partial(),
@@ -168,7 +168,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
       language: z.enum(['tr', 'en', 'auto']).optional()
     })
     .strict(),
-  'chat:cancel': z.object({ requestId: id }),
+  'chat:cancel': z.object({ requestId: id.optional(), sessionId: id.optional() }),
   // Araç çağrı kimlikleri sağlayıcıdan gelir (UUID olmayabilir); karakter kümesi sınırlandırılır.
   'agent:approve': z.object({
     toolCallId: z.string().min(1).max(200).regex(/^[\w.:-]+$/),
@@ -269,6 +269,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   }),
   'terminal:kill': z.object({ id }),
   'terminal:list': none,
+  'wsl:status': z.object({ refresh: z.boolean().optional() }).strict(),
   'agents:list': z.object({ filters: usageFilters, limit: z.number().int().min(1).max(5000).optional() }),
   'agents:get': z.object({ id }),
   'agents:control': z.object({ id, action: z.enum(['pause', 'resume', 'cancel', 'retry']) }),

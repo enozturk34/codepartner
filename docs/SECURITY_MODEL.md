@@ -58,7 +58,7 @@ Bu kontroller UI'da değil, **her araç çalıştırılmadan önce main process'
 - Hedef, her eylemden hemen önce UIA/Playwright üzerinden sorgulanır (araç `riskAsync`); kararı model değil Permission Engine verir.
 - Tarayıcı ayrı bir profil klasörü kullanır (`userData/browser-profile`), indirmeler kapalıdır; yalnızca http/https.
 - Sayfa ve pencere içerikleri güvenilmeyen veridir; `browser_read_page` çıktısı bunu açıkça belirtir.
-- Acil durdurma: genel kısayol Ctrl+Alt+Q (uygulama arka plandayken de) ve üst çubuktaki Durdur düğmesi — tüm görevleri iptal eder ve UIA host sürecini sonlandırır.
+- Acil durdurma: genel kısayol Ctrl+Shift+Q (uygulama arka plandayken de) ve üst çubuktaki Durdur düğmesi — tüm görevleri iptal eder ve UIA host sürecini sonlandırır.
 
 ## 3c. Alt ajanlar ve MCP (Aşama 7)
 - Alt ajanlar ana ajanla aynı izin motorunu, modu ve kuralları kullanır; rolü dışındaki araçlar main process'te reddedilir. Aynı dosyayı iki ajan aynı anda düzenleyemez (dosya kilidi).

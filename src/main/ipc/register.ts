@@ -15,6 +15,7 @@ import type { Repos } from '../persistence/repositories'
 import type { SettingsService } from '../settings'
 import type { PtyManager } from '../terminal/pty-manager'
 import { listShells } from '../terminal/shells'
+import { detectWsl, wslPickerDefaultPath } from '../wsl'
 import { DEFAULT_TITLE, type AgentRuntime } from '../agent/runtime'
 import type { ModelCatalog } from '../providers/catalog'
 import type { ToolRegistry } from '../tools/registry'
@@ -39,7 +40,7 @@ import { unifiedCost } from '../usage/unified'
 import { BENCHMARK_TASKS, BenchmarkRunner } from '../usage/benchmark'
 import type { CreativeRegistry } from '../creative/registry'
 import { CreativeError } from '../creative/adapter'
-import { CLAUDE_INSTALL_URL, SUBSCRIPTION_DISABLED_REASON, claudeLogout, openOfficialLogin, subscriptionCompliance, type ClaudeCliStatus, type SignatureInfo } from '../providers/claude-agent'
+import { CLAUDE_INSTALL_URL, SUBSCRIPTION_DISABLED_REASON, claudeLogout, currentClaudeWsl, openOfficialLogin, subscriptionCompliance, type ClaudeCliStatus, type SignatureInfo } from '../providers/claude-agent'
 import type { DescriptionTranslator } from '../providers/description-translator'
 
 export interface MainContext {
@@ -99,7 +100,8 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('projects:list', S['projects:list'], () => repos.projects.list().map((p) => (existsSync(p.path) ? p : { ...p, missing: true })))
   router.handle('projects:pickAndAdd', S['projects:pickAndAdd'], async () => {
     const win = ctx.getWindow()
-    const opts = { title: 'Proje klasörü seç', properties: ['openDirectory' as const, 'createDirectory' as const] }
+    // WSL seçiliyse pencere dağıtımın \\wsl$\<dağıtım>\home konumunda açılır (yol seçimi doğru ortamdan başlar)
+    const opts = { title: 'Proje klasörü seç', properties: ['openDirectory' as const, 'createDirectory' as const], defaultPath: wslPickerDefaultPath() }
     const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
     const picked = res.filePaths[0]
     if (res.canceled || !picked) return null
@@ -283,7 +285,11 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     if (!ctx.speech) throw new Error('Sesli mesaj kullanılamıyor.')
     return ctx.speech.transcribe(Buffer.from(audioBase64, 'base64'), mime, language ?? 'tr')
   })
-  router.handle('chat:cancel', S['chat:cancel'], ({ requestId }) => ({ cancelled: agent.cancel(requestId) }))
+  router.handle('chat:cancel', S['chat:cancel'], ({ requestId, sessionId }) => {
+  let cancelled = requestId ? agent.cancel(requestId) : false
+  if (sessionId && agent.cancelSession(sessionId)) cancelled = true
+  return { cancelled }
+})
   router.handle('agent:approve', S['agent:approve'], ({ toolCallId, decision }) => ({ ok: agent.approve(toolCallId, decision) }))
   router.handle('agent:answer', S['agent:answer'], ({ toolCallId, answer }) => ({ ok: agent.answer(toolCallId, answer) }))
   router.handle('agent:pause', S['agent:pause'], ({ requestId }) => ({ ok: agent.pause(requestId) }))
@@ -538,6 +544,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
 
   // ---------- Terminal ----------
   router.handle('terminal:shells', S['terminal:shells'], () => listShells())
+  router.handle('wsl:status', S['wsl:status'], ({ refresh }) => detectWsl(refresh ?? false))
   router.handle('terminal:create', S['terminal:create'], ({ shell: sh, projectId, cols, rows }) => {
     // Çalışma dizini renderer'dan yol olarak alınmaz; proje kaydından çözülür.
     const cwd = projectId ? repos.projects.get(projectId).path : os.homedir()
@@ -686,11 +693,24 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
       }
       orAccountCache = { at: Date.now(), key, value: openrouter }
     }
+    // Günlük ücretsiz kota: bu oturumda 429 ile gözlenen engel veya hesabın bildirdiği kalan=0 (OpenRouter sıfırlaması 00:00 UTC)
+    const nextUtcMidnight = (): number => {
+      const d = new Date()
+      return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)
+    }
+    const observedReset = agent.router.freeQuotaResetAt('openrouter')
+    const acct = openrouter.status === 'ok' ? openrouter.account.freeModelDaily : null
+    const freeQuota = observedReset
+      ? { exhausted: true, resetAt: observedReset }
+      : acct && acct.limit > 0 && acct.remaining <= 0
+        ? { exhausted: true, resetAt: nextUtcMidnight() }
+        : { exhausted: false, resetAt: null }
     const cli = await ctx.claudeCli(!!refresh)
     return {
       spend: codepartnerSpend(repos),
       anthropicKeySaved: secrets.has(secretNameFor('anthropic')),
       openrouter,
+      freeQuota,
       claude: {
         authMode: settings.get().claudeAgent.authMode,
         cliInstalled: cli.installed,
@@ -773,13 +793,13 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('claudeAgent:openLogin', S['claudeAgent:openLogin'], async (req) => {
     const st = await ctx.claudeCli(true)
     if (!st.installed || !st.path) throw new Error('Claude Code kurulu değil. Kenar çubuğundaki Kurulum ekranından kurabilirsiniz.')
-    openOfficialLogin(st.path, req?.mode ?? 'claudeai')
+    openOfficialLogin(st.path, req?.mode ?? 'claudeai', undefined, currentClaudeWsl())
     return { opened: true }
   })
   router.handle('claudeAgent:logout', S['claudeAgent:logout'], async () => {
     const st = await ctx.claudeCli(true)
     if (!st.installed || !st.path) throw new Error('Claude Code kurulu değil.')
-    const ok = await claudeLogout(st.path)
+    const ok = await claudeLogout(st.path, undefined, currentClaudeWsl())
     await ctx.claudeCli(true)
     return { ok }
   })

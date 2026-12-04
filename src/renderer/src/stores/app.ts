@@ -33,6 +33,8 @@ export type SettingsSection =
   | 'resources'
   | 'notifications'
   | 'skills'
+  | 'patchnotes'
+  | 'developer'
 
 /** Ana görünüm: sohbet, ayarlar, Ajan Yönetim Merkezi (9.0), Model Performansı (9.1) */
 export type AppView = 'chat' | 'settings' | 'agents' | 'performance' | 'resources' | 'creative' | 'usage' | 'setup'
@@ -89,6 +91,11 @@ interface AppState {
   /** "Yeni sohbet" klasör menüsü açık mı (Ctrl+N ile de açılır) */
   newChatOpen: boolean
   setNewChatOpen(open: boolean): void
+  /** 1.0.10: yeni sohbet ekranı (oturum ilk mesajla oluşur); projectId null → klasörsüz */
+  draft: { projectId: string | null } | null
+  startNewChat(): void
+  setDraftProject(id: string | null): void
+  pickDraftFolder(): Promise<void>
   /** Kenar çubuğu: yalnızca açık klasörün oturumları ya da tüm klasörler (klasör seçili değilse her zaman tümü) */
   sidebarScope: 'project' | 'all'
   allSessions: Session[]
@@ -135,6 +142,7 @@ export const useApp = create<AppState>((set, get) => ({
   pendingCloudModel: null,
   pendingFork: null,
   newChatOpen: false,
+  draft: null,
   sidebarScope: readLocal(SCOPE_KEY) === 'all' ? 'all' : 'project',
   allSessions: [],
 
@@ -158,7 +166,26 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   setNewChatOpen(open) {
-    set({ newChatOpen: open })
+    // 1.0.10: "Yeni sohbet" menü yerine yeni sohbet ekranını açar (Ctrl+N, /yeni)
+    if (open) get().startNewChat()
+  },
+
+  startNewChat() {
+    set({ draft: { projectId: null }, activeSessionId: null, view: 'chat' })
+  },
+
+  setDraftProject(id) {
+    set({ draft: { projectId: id } })
+  },
+
+  async pickDraftFolder() {
+    try {
+      const p = await call('projects:pickAndAdd')
+      if (!p) return
+      set({ projects: await call('projects:list'), draft: { projectId: p.id } })
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
   },
 
   async newSessionIn(projectId) {
@@ -261,7 +288,8 @@ export const useApp = create<AppState>((set, get) => ({
         activeProjectId: id,
         sessions,
         activeSessionId: sessions[0]?.id ?? null,
-        view: 'chat'
+        view: 'chat',
+        draft: null
       }))
       writeLocal(LAST_PROJECT_KEY, id)
     } catch (err) {
@@ -327,7 +355,7 @@ export const useApp = create<AppState>((set, get) => ({
     if (!projectId) return get().newGeneralSession()
     try {
       const s = await call('sessions:create', { projectId })
-      set((st) => ({ sessions: [s, ...st.sessions], allSessions: [s, ...st.allSessions], activeSessionId: s.id, view: 'chat' }))
+      set((st) => ({ sessions: [s, ...st.sessions], allSessions: [s, ...st.allSessions], activeSessionId: s.id, view: 'chat', draft: null }))
       return s
     } catch (err) {
       toast.error(errorMessage(err))
@@ -336,7 +364,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   selectSession(id) {
-    set({ activeSessionId: id, view: 'chat' })
+    set({ activeSessionId: id, view: 'chat', draft: null })
     // Açılan oturumun "tamamlandı" işareti kalkar
     if (id) useChat.getState().markRead(id)
   },

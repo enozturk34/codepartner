@@ -4,6 +4,7 @@ import { DEFAULT_ROUTING_WEIGHTS, type PinnableRole } from '@shared/routing-type
 import { DEFAULT_PRIORITIES, RESOURCE_LIMITS } from '@shared/resource-types'
 import type { DeepPartial } from '@shared/ipc'
 import type { KeyValueRepo } from './persistence/repositories'
+import { setWslConfig } from './wsl'
 
 const httpUrl = z
   .string()
@@ -13,6 +14,8 @@ const httpUrl = z
   .transform((u) => u.replace(/\/+$/, ''))
 
 export const shellIdSchema = z.enum(['powershell', 'pwsh', 'cmd', 'wsl'])
+/** WSL dağıtım adı; boş = WSL'nin varsayılan dağıtımı */
+export const wslDistroSchema = z.string().max(100).regex(/^[\w.-]*$/, 'Geçersiz dağıtım adı')
 export const localProviderIdSchema = z.enum(['ollama', 'lmstudio'])
 export const providerIdSchema = z.string().regex(PROVIDER_ID_RE, 'Geçersiz sağlayıcı kimliği')
 
@@ -32,16 +35,16 @@ export const sessionModelRefSchema = z.union([modelRefSchema, claudeCodeModelRef
 
 export const agentSettingsSchema = z.object({
   toolsEnabled: z.boolean(),
-  maxSteps: z.number().int().min(1).max(200),
   toolTimeoutSec: z.number().int().min(5).max(3600),
   commandTimeoutSec: z.number().int().min(5).max(3600),
   protocol: z.enum(['auto', 'native', 'text']),
   temperature: z.number().min(0).max(2),
   subagents: z.boolean(),
-  subagentMaxSteps: z.number().int().min(2).max(100),
   autoCompactRatio: z.number().min(0).max(0.95),
   /** Bulut modeli yanıt başına en fazla çıktı token'ı (max_tokens); 0 = sınır gönderme (modelin kendi üst sınırı) */
-  cloudMaxOutputTokens: z.number().int().min(0).max(200_000)
+  cloudMaxOutputTokens: z.number().int().min(0).max(200_000),
+  /** OpenRouter akıl yürütme eforu (reasoning.effort); 'default' = gönderme */
+  reasoningEffort: z.enum(['default', 'low', 'medium', 'high'])
 })
 
 export const permissionModeSchema = z.enum(['ask', 'auto', 'bypass'])
@@ -64,9 +67,7 @@ export const routerSchema = z.object({
 export const claudeAgentSchema = z.object({
   backends: z.object({ research: backendSchema, code: backendSchema, test: backendSchema, review: backendSchema, creative: backendSchema }),
   model: z.string().trim().max(100).regex(/^[\w.:@/-]*$/, 'Geçersiz model adı'),
-  maxTurns: z.number().int().min(1).max(200),
   effort: z.enum(['default', 'low', 'medium', 'high', 'xhigh', 'max']),
-  subagentEffort: z.enum(['default', 'low', 'medium', 'high', 'xhigh', 'max']),
   idleTimeoutMin: z.number().int().min(1).max(120),
   dataAck: z.boolean(),
   authMode: z.enum(['api_key', 'subscription']),
@@ -177,7 +178,7 @@ export const settingsSchema = z.object({
   modes: modesSchema,
   resources: resourcesSchema,
   creative: creativeSettingsSchema,
-  terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number().int().min(10).max(24) }),
+  terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number().int().min(10).max(24), environment: z.enum(['windows', 'wsl']), wslDistro: wslDistroSchema }),
   providers: z.object({
     ollama: z.object({ enabled: z.boolean(), baseUrl: httpUrl }),
     lmstudio: z.object({ enabled: z.boolean(), baseUrl: httpUrl }),
@@ -201,18 +202,17 @@ export const DEFAULT_SETTINGS: AppSettings = {
   skills: { enabled: true, disabled: [] },
   caching: { mode: 'automatic', responseCache: false },
   router: { mode: 'manual', preferLocal: false, maxCostPerTaskUsd: null, preferredModels: [] },
-  claudeAgent: { backends: { research: 'native', code: 'native', test: 'native', review: 'native', creative: 'native' }, model: '', maxTurns: 30, effort: 'default', subagentEffort: 'medium', idleTimeoutMin: 10, dataAck: false, authMode: 'api_key', subscriptionAttest: { commercialTerms: false, ownAccount: false, at: null } },
+  claudeAgent: { backends: { research: 'native', code: 'native', test: 'native', review: 'native', creative: 'native' }, model: '', effort: 'default', idleTimeoutMin: 10, dataAck: false, authMode: 'api_key', subscriptionAttest: { commercialTerms: false, ownAccount: false, at: null } },
   agent: {
     toolsEnabled: true,
-    maxSteps: 30,
     toolTimeoutSec: 300,
     commandTimeoutSec: 120,
     protocol: 'auto',
     temperature: 0.2,
     subagents: true,
-    subagentMaxSteps: 20,
     autoCompactRatio: 0.7,
-    cloudMaxOutputTokens: 16_384
+    cloudMaxOutputTokens: 16_384,
+    reasoningEffort: 'default'
   },
   permissions: { defaultMode: 'ask', allowedDirs: [], deniedDirs: [] },
   computerUse: { enabled: false, browser: true, desktop: true, browserChannel: 'msedge', cloudScreenshots: 'ask' },
@@ -239,7 +239,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     priorities: [...DEFAULT_PRIORITIES]
   },
   creative: { disabled: [], manual: {} },
-  terminal: { defaultShell: 'powershell', fontSize: 13 },
+  terminal: { defaultShell: 'powershell', fontSize: 13, environment: 'windows', wslDistro: '' },
   providers: {
     ollama: { enabled: true, baseUrl: 'http://localhost:11434' },
     lmstudio: { enabled: true, baseUrl: 'http://localhost:1234/v1' },
@@ -274,6 +274,12 @@ export class SettingsService {
     const merged = deepMerge(DEFAULT_SETTINGS, stored ?? {})
     const parsed = settingsSchema.safeParse(merged)
     this.cache = parsed.success ? parsed.data : DEFAULT_SETTINGS
+    this.applyWsl()
+  }
+
+  /** Terminal/ajan araçlarının okuduğu çalışma ortamı bilgisini ayarla eşitler */
+  private applyWsl(): void {
+    setWslConfig(this.cache.terminal)
   }
 
   get(): AppSettings {
@@ -284,6 +290,7 @@ export class SettingsService {
     const next = settingsSchema.parse(deepMerge(this.cache, patch))
     this.kv.set(KEY, next)
     this.cache = next
+    this.applyWsl()
     return this.get()
   }
 

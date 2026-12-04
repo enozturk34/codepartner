@@ -151,7 +151,7 @@ export function UsageView() {
             </Card>
             <Card title="OpenRouter" testId="usage-card-openrouter">
               <OpenRouterBalance r={r} />
-              <OpenRouterPanel or={r.openrouter} />
+              <OpenRouterPanel or={r.openrouter} freeQuota={r.freeQuota} />
               <div className="mt-2 rounded-md border border-border bg-panel-2 p-2.5">
                 <div className="mb-1 text-[12px] font-semibold">CodePartner'ın OpenRouter harcaması</div>
                 <SpendTable w={r.spend.openrouter} testId="usage-or-spend" costNote="Sağlayıcının bildirdiği ya da fiyat tablosundan hesaplanan maliyet; ücretsiz modeller $0." />

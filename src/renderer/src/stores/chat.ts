@@ -176,9 +176,15 @@ export const useChat = create<ChatState>((set, get) => ({
 
   async cancel(sessionId) {
     const st = get().streams[sessionId]
-    if (!st) return
     try {
-      await call('chat:cancel', { requestId: st.requestId })
+      const r = await call('chat:cancel', { ...(st ? { requestId: st.requestId } : {}), sessionId })
+      // Ana süreçte çalışan iş yoksa arayüzde takılı kalmış akış kaydını temizle
+      if (!r.cancelled && st) {
+        set((s) => {
+          const { [sessionId]: _drop, ...rest } = s.streams
+          return { streams: rest }
+        })
+      }
     } catch (err) {
       toast.error(errorMessage(err))
     }

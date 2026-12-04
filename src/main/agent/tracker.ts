@@ -66,7 +66,55 @@ export function buildAgentViews(repos: Repos, records: AgentRecord[], plans: (se
     subtreeCache.set(id, t)
     return t
   }
+  // Gruplama bilgisi: proje adı/yolu, oturum başlığı ve oturumu başlatan ilk prompt (bulunamazsa güvenli varsayılan)
+  const projCache = new Map<string, { name: string; path: string | null }>()
+  const projectOf = (id: string | null): { name: string; path: string | null } => {
+    if (!id) return { name: '', path: null }
+    let p = projCache.get(id)
+    if (!p) {
+      try {
+        const pr = repos.projects.get(id)
+        p = { name: pr.name, path: pr.path }
+      } catch {
+        p = { name: '', path: null }
+      }
+      projCache.set(id, p)
+    }
+    return p
+  }
+  const titleCache = new Map<string, string>()
+  const titleOf = (sid: string): string => {
+    let t = titleCache.get(sid)
+    if (t === undefined) {
+      try {
+        t = repos.sessions.get(sid).title
+      } catch {
+        t = ''
+      }
+      titleCache.set(sid, t)
+    }
+    return t
+  }
+  const firstPrompt = new Map<string, AgentRecord>()
+  for (const a of all) {
+    if (a.parentAgentId) continue
+    const cur = firstPrompt.get(a.rootSessionId)
+    if (!cur || a.createdAt < cur.createdAt) firstPrompt.set(a.rootSessionId, a)
+  }
   return records.map((r) => {
+    // Eski kayıtlarda projectId yoksa oturumdan türet
+    let effProjectId = r.projectId
+    if (!effProjectId) {
+      for (const sid of [r.rootSessionId, r.sessionId]) {
+        try {
+          effProjectId = repos.sessions.get(sid).projectId ?? null
+        } catch {
+          effProjectId = null
+        }
+        if (effProjectId) break
+      }
+    }
+    const proj = projectOf(effProjectId)
     const active = !FINAL_AGENT_STATUSES.includes(r.status)
     let nextAction: string | null = null
     if (active && r.role === 'main') {
@@ -76,6 +124,11 @@ export function buildAgentViews(repos: Repos, records: AgentRecord[], plans: (se
     const rt = routing.get(r.id)
     return {
       ...r,
+      projectId: effProjectId,
+      projectName: proj.name,
+      projectPath: proj.path,
+      sessionTitle: titleOf(r.rootSessionId) || 'Bilinmeyen oturum',
+      sessionPrompt: (firstPrompt.get(r.rootSessionId)?.task ?? r.task).replace(/\s+/g, ' ').trim().slice(0, 200),
       nextAction,
       usage: totals.get(r.id) ?? { ...EMPTY_TOTALS },
       subtreeUsage: subtree(r.id),

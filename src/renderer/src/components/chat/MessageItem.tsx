@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { AlertTriangle, Check, ChevronRight, Copy, GitBranch, Loader2, Square, Volume2 } from 'lucide-react'
@@ -12,23 +12,63 @@ import { useChat } from '../../stores/chat'
 import { useSpeech } from '../../stores/speech'
 import { AttachmentChip } from './AttachmentChip'
 
+/** Panoya yazar; Clipboard API reddedilirse (izin/odak) gizli textarea + execCommand ile yeniden dener. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.setAttribute('readonly', '')
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    ta.style.pointerEvents = 'none'
+    document.body.appendChild(ta)
+    const prev = document.activeElement as HTMLElement | null
+    ta.select()
+    let ok = false
+    try {
+      ok = document.execCommand('copy')
+    } catch {
+      ok = false
+    }
+    ta.remove()
+    prev?.focus?.()
+    return ok
+  }
+}
+
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
-  const [copied, setCopied] = useState(false)
+  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current)
+  }, [])
+  const onCopy = async (): Promise<void> => {
+    const ok = await copyText(code)
+    setState(ok ? 'copied' : 'failed')
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => setState('idle'), 1500)
+  }
   return (
     <div className="overflow-hidden rounded-md border border-border bg-[#0a0c0f]">
       <div className="flex items-center justify-between border-b border-border bg-panel-2 px-3 py-1 text-[11px] text-subtle">
         <span className="font-mono">{lang || 'metin'}</span>
         <button
-          className="flex items-center gap-1 hover:text-fg"
-          onClick={() => {
-            void navigator.clipboard.writeText(code).then(() => {
-              setCopied(true)
-              setTimeout(() => setCopied(false), 1500)
-            })
-          }}
+          type="button"
+          data-testid="code-copy"
+          data-state={state}
+          title="Kodu panoya kopyala"
+          className={cn(
+            'flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-elevated hover:text-fg active:scale-95',
+            state === 'copied' && 'text-success',
+            state === 'failed' && 'text-danger'
+          )}
+          onClick={() => void onCopy()}
         >
-          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-          {copied ? 'Kopyalandı' : 'Kopyala'}
+          {state === 'copied' ? <Check className="size-3" /> : <Copy className="size-3" />}
+          {state === 'copied' ? 'Kopyalandı' : state === 'failed' ? 'Kopyalanamadı' : 'Kopyala'}
         </button>
       </div>
       <pre className="overflow-x-auto p-3 font-mono text-[12.5px] leading-relaxed">

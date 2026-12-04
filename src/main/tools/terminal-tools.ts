@@ -5,7 +5,9 @@ import { z } from 'zod'
 import type { TerminalInfo, ToolRisk } from '@shared/types'
 import { resolveWithinRoot } from '../security/paths'
 import { classifyCommand } from '../permissions/command-risk'
+import os from 'node:os'
 import { getShell } from '../terminal/shells'
+import { buildWslCommandArgs, getWslConfig, isWslUncPath, prepareWslCwd } from '../wsl'
 import { childEnv, stripAnsi } from '../terminal/pty-manager'
 import { defineTool, ToolError, type ToolContext, type ToolDefinition } from './types'
 
@@ -56,11 +58,23 @@ export interface CommandResult {
  */
 export function runShellCommand(opts: { command: string; cwd: string; shell: 'powershell' | 'cmd'; timeoutMs: number; signal: AbortSignal; onData?: (chunk: string) => void }): Promise<CommandResult> {
   const started = Date.now()
+  const wslCfg = getWslConfig()
+  // WSL: cwd'nin wslpath çevirisini önceden hazırla (başarısızsa saf çeviri kullanılır)
+  const ready = wslCfg.enabled ? prepareWslCwd(opts.cwd, wslCfg.distro || null).catch(() => {}) : Promise.resolve()
+  return ready.then(() => runShellCommandNow(opts, started))
+}
+
+function runShellCommandNow(opts: { command: string; cwd: string; shell: 'powershell' | 'cmd'; timeoutMs: number; signal: AbortSignal; onData?: (chunk: string) => void }, started: number): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
     let file: string
     let args: string[]
     let verbatim = false
-    if (opts.shell === 'cmd') {
+    const wsl = getWslConfig()
+    if (wsl.enabled) {
+      // WSL ortamı: komut bash -lc ile Linux tarafında çalışır; cwd --cd ile çevrilir
+      file = getShell('wsl').file
+      args = buildWslCommandArgs(opts.command, opts.cwd, wsl.distro || null)
+    } else if (opts.shell === 'cmd') {
       file = getShell('cmd').file
       // cmd /s /c "…" : dış tırnaklar cmd tarafından kaldırılır (Node'un shell:true davranışıyla aynı)
       args = ['/d', '/s', '/c', `"${opts.command}"`]
@@ -78,7 +92,7 @@ export function runShellCommand(opts: { command: string; cwd: string; shell: 'po
       args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script]
     }
     const child = spawn(file, args, {
-      cwd: opts.cwd,
+      cwd: wsl.enabled && isWslUncPath(opts.cwd) ? os.homedir() : opts.cwd,
       env: childEnv({ NO_COLOR: '1', FORCE_COLOR: '0', CI: '1' }),
       windowsHide: true,
       windowsVerbatimArguments: verbatim,
@@ -129,7 +143,7 @@ function resolveCwd(root: string, cwd?: string): string {
 const runCommand = defineTool({
   name: 'run_command',
   description:
-    'Proje klasöründe tek seferlik bir kabuk komutu çalıştırır, bitmesini bekler ve çıktı + çıkış kodunu döndürür (varsayılan PowerShell). Sunucu gibi sürekli çalışan işlemler için start_terminal_session kullanın. Etkileşimli girdi bekleyen komutlar çalıştırmayın.',
+    'Proje klasöründe tek seferlik bir kabuk komutu çalıştırır, bitmesini bekler ve çıktı + çıkış kodunu döndürür (varsayılan PowerShell; ayarlarda WSL ortamı seçiliyse bash ile Linux tarafında çalışır ve "shell" yok sayılır). Sunucu gibi sürekli çalışan işlemler için start_terminal_session kullanın. Etkileşimli girdi bekleyen komutlar çalıştırmayın.',
   category: 'terminal',
   schema: z.object({
     command: z.string().min(1).max(20_000),

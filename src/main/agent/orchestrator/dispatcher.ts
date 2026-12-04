@@ -28,6 +28,8 @@ export interface DispatchHooks {
 
 const FAILED: readonly PlanTaskStatus[] = ['failed', 'cancelled', 'skipped', 'unsupported']
 const PRIORITY = { high: 0, medium: 1, low: 2 } as const
+/** İptalde uçuştaki görevler için azami bekleme (ms) */
+const ABORT_GRACE_MS = 5000
 const WRITERS = new Set(['code'])
 /** Başarısızlığı bağımlı görevleri durdurmayan roller */
 const SOFT = new Set(['creative', 'research'])
@@ -108,7 +110,19 @@ export async function dispatch(tasks: PlanTask[], h: DispatchHooks): Promise<voi
       }
       deriveGroupStatus(tasks)
       h.onChange()
-      await Promise.allSettled(running.values())
+      // Uçuştaki görevlerin sonlanması için kısa süre beklenir; sinyale bağlı olmayan bir iş planı asılı bırakmaz
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([Promise.allSettled(running.values()), new Promise<void>((r) => (timer = setTimeout(r, ABORT_GRACE_MS)))])
+      clearTimeout(timer)
+      for (const t of tasks) {
+        if (t.status === 'running' && !isGroupTask(tasks, t.id)) {
+          t.status = 'cancelled'
+          t.error = 'Görev iptal edildi'
+          t.finishedAt = Date.now()
+        }
+      }
+      deriveGroupStatus(tasks)
+      h.onChange()
       break
     }
     for (const t of ready()) {

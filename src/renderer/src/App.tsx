@@ -13,6 +13,7 @@ import { useToasts } from './stores/toast'
 import { Sidebar } from './components/layout/Sidebar'
 import { Header } from './components/layout/Header'
 import { Welcome } from './components/layout/Welcome'
+import { NewChatView } from './components/chat/NewChatView'
 import { ChatView } from './components/chat/ChatView'
 import { SettingsView } from './components/settings/SettingsView'
 import { TerminalPanel } from './components/terminal/TerminalPanel'
@@ -32,6 +33,7 @@ export function App() {
   const ready = useApp((s) => s.ready)
   const view = useApp((s) => s.view)
   const project = useApp(selectActiveProject)
+  const draft = useApp((s) => s.draft)
   const terminalOpen = useApp((s) => s.terminalOpen)
   const fontSize = useApp((s) => s.settings?.ui.fontSize ?? 14)
   const editorOpen = useEditor((s) => s.open)
@@ -102,6 +104,8 @@ export function App() {
           <UsageView />
         ) : view === 'setup' ? (
           <SetupView />
+        ) : draft ? (
+          <NewChatView />
         ) : project ? (
           <div className="flex min-h-0 flex-1">
             <ChatView />

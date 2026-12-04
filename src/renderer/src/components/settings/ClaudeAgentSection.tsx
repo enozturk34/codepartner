@@ -452,13 +452,10 @@ export function ClaudeAgentSection() {
           <Input defaultValue={cfg.model} className="h-8 w-40" onBlur={(e) => e.target.value !== cfg.model && void updateSettings({ claudeAgent: { model: e.target.value.trim() } })} />
         </Row>
         <Row
-          label="Efor (ana görev)"
-          desc="Claude'un ne kadar düşüneceği (CLI --effort). Yüksek efor daha iyi sonuç ama daha çok token/kota harcar. Varsayılan: Claude Code'daki /effort ayarın ya da modelin varsayılanı."
+          label="Efor"
+          desc="Claude'un ne kadar düşüneceği (CLI --effort); alt ajanlar da aynı eforla çalışır. Sohbetteki model seçiciden de değiştirilebilir. Yüksek efor daha iyi sonuç ama daha çok token/kota harcar. Varsayılan: Claude Code'daki /effort ayarın ya da modelin varsayılanı."
         >
           <EffortSelect testid="claude-effort" value={cfg.effort} supported={st?.cli.supportsEffort} onChange={(v) => void updateSettings({ claudeAgent: { effort: v } })} />
-        </Row>
-        <Row label="Efor (alt ajanlar ve plan)" desc="Orchestrator alt ajanları, plan görevleri ve plan çıkarma için. Orta, küçük işlerde gereksiz token harcamasını önler.">
-          <EffortSelect testid="claude-subagent-effort" value={cfg.subagentEffort} supported={st?.cli.supportsEffort} onChange={(v) => void updateSettings({ claudeAgent: { subagentEffort: v } })} />
         </Row>
         <Row
           label="Yanıtsız kalma sınırı (dk)"
@@ -476,9 +473,6 @@ export function ClaudeAgentSection() {
               if (v >= 1 && v <= 120 && v !== cfg.idleTimeoutMin) void updateSettings({ claudeAgent: { idleTimeoutMin: v } })
             }}
           />
-        </Row>
-        <Row label="En fazla tur" desc="CLI --max-turns">
-          <Input type="number" defaultValue={cfg.maxTurns} className="h-8 w-20" onBlur={(e) => Number(e.target.value) !== cfg.maxTurns && void updateSettings({ claudeAgent: { maxTurns: Number(e.target.value) } })} />
         </Row>
       </Card>
       <ConfirmDialog

@@ -14,6 +14,9 @@ import { dispatch, isGroupTask, type TaskOutcome } from './dispatcher'
 import { isProviderFailure } from '../routing/fallback'
 import { ROLE_LABEL } from '../subagents'
 
+/** Bir görevde art arda en fazla kaç yedek modele geçilir */
+const MAX_FALLBACK_HOPS = 4
+
 export class OrchestratorError extends Error {
   constructor(
     message: string,
@@ -109,10 +112,17 @@ export function clipTokens(s: string, maxTokens: number): string {
 
 const FINAL: readonly OrchestrationRecord['status'][] = ['completed', 'failed', 'cancelled', 'rejected']
 
-const CONTEXT_ERR = /context (length|window)|maximum context|too many tokens|prompt is too long|exceeds? (the )?(model'?s? )?context|n_ctx/i
+const CONTEXT_ERR = /context (length|window)|maximum context|too many tokens|prompt is too long|exceeds? (the )?(available |model'?s? )?context|context size|n_ctx|increasing it/i
 
 export function isContextError(msg: string): boolean {
   return CONTEXT_ERR.test(msg)
+}
+
+/** "exceeds the available context size (4096 tokens)" gibi hatalardan gerçek pencereyi çıkarır */
+export function parseContextWindow(msg: string): number | null {
+  const m = /context size \((\d+) tokens?\)|n_ctx[^\d]{0,5}(\d+)|maximum context length is (\d+)/i.exec(msg)
+  const n = Number(m?.[1] ?? m?.[2] ?? m?.[3])
+  return Number.isFinite(n) && n >= 256 ? n : null
 }
 
 export class Orchestrator {
@@ -361,16 +371,22 @@ export class Orchestrator {
         }
         let r = await h.runAgent({ role: t.role, task: t.description, instruction }, { model, reuseSessionId: reuse, onAgent })
         // Sağlayıcı hatası: yalnızca kurallara uyan yedek modele (aynı gizlilik sınıfı, daha pahalı değil, yetenekleri karşılayan) bir kez geçilir
-        if (r.isError && !r.cancelled && h.routeFallback && isProviderFailure(r.output)) {
-          const fb = h.routeFallback(t, model, r.output)
+        // Yedek de sağlayıcı hatası verirse sıradaki uygun yedeğe geçilir (en fazla MAX_FALLBACK_HOPS kez; denenenler atlanır)
+        let current: ModelRef | null = model
+        for (let hop = 0; hop < MAX_FALLBACK_HOPS && r.isError && !r.cancelled && h.routeFallback && isProviderFailure(r.output); hop++) {
+          const fb = h.routeFallback(t, current, r.output)
           if (fb && 'model' in fb) {
-            h.mainEvent('ModelFallback', { orchestrationId: rec.id, taskId: t.id, from: model ? `${model.providerId}/${model.modelId}` : null, to: `${fb.model.providerId}/${fb.model.modelId}`, reason: fb.note })
+            h.mainEvent('ModelFallback', { orchestrationId: rec.id, taskId: t.id, from: current ? `${current.providerId}/${current.modelId}` : null, to: `${fb.model.providerId}/${fb.model.modelId}`, reason: fb.note })
             t.preferredModel = fb.model
+            current = fb.model
             save()
             r = await h.runAgent({ role: t.role, task: t.description, instruction }, { model: fb.model, reuseSessionId: null, onAgent })
-          } else if (fb && 'stop' in fb) {
-            h.mainEvent('ModelFallbackStopped', { orchestrationId: rec.id, taskId: t.id, reason: fb.stop.split('\n')[0] })
-            r = { ...r, output: `${r.output}\n\n${fb.stop}` }
+          } else {
+            if (fb && 'stop' in fb) {
+              h.mainEvent('ModelFallbackStopped', { orchestrationId: rec.id, taskId: t.id, reason: fb.stop.split('\n')[0] })
+              r = { ...r, output: `${r.output}\n\n${fb.stop}` }
+            }
+            break
           }
         }
         agentSessions.set(t.assignedAgent, r.childSessionId)

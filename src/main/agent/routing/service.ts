@@ -10,6 +10,7 @@ import { buildRegistry, type RegistrySources } from './registry'
 import { analyzeTask } from './analyze'
 import { selectModel } from './select'
 import { pinFor, profileFor } from './profiles'
+import { formatResetTime, parseDailyQuota, type DailyQuotaInfo } from './fallback'
 
 export interface RouterDeps {
   repos: Repos
@@ -60,6 +61,8 @@ export class ModelRouter {
   private readonly freeBlocked = new Map<string, { reason: string; at: number }>()
   /** Yanıt vermeyen bulut modelleri (bağlantı kurulamadı veya akış koptu); yalnızca bulut kayıt girdilerine uygulanır */
   private readonly unresponsive = new Map<string, { reason: string; at: number }>()
+  /** Günlük ücretsiz kotası tükenen sağlayıcılar (sıfırlanma zamanına kadar) */
+  private readonly freeQuota = new Map<string, { resetAt: number }>()
 
   constructor(private readonly d: RouterDeps) {}
 
@@ -120,6 +123,36 @@ export class ModelRouter {
     return true
   }
 
+  /**
+   * Günlük ücretsiz kota tükendi (ör. OpenRouter free-models-per-day): kota hesap bazlı olduğundan sağlayıcının TÜM ücretsiz
+   * (:free / $0 bulut) modelleri sıfırlanma zamanına kadar seçilmez. Döndürür: tanındı mı.
+   */
+  markDailyQuota(ref: ModelRef, message: string): DailyQuotaInfo | null {
+    const q = parseDailyQuota(message)
+    if (!q) return null
+    this.freeQuota.set(ref.providerId, { resetAt: q.resetAt })
+    this.cache = null
+    return q
+  }
+
+  /** Sağlayıcının günlük ücretsiz kotası tükenmişse sıfırlanma zamanı (yoksa null) */
+  freeQuotaResetAt(providerId: string): number | null {
+    const q = this.freeQuota.get(providerId)
+    if (!q) return null
+    if (q.resetAt <= Date.now()) {
+      this.freeQuota.delete(providerId)
+      return null
+    }
+    return q.resetAt
+  }
+
+  /** Ücretsiz modelin günlük kota engeli (yoksa null) */
+  quotaReason(ref: ModelRef, free: boolean): string | null {
+    if (!free && !/:free$/i.test(ref.modelId)) return null
+    const at = this.freeQuotaResetAt(ref.providerId)
+    return at ? `Günlük ücretsiz model kotası doldu; ${formatResetTime(at)} civarında sıfırlanır` : null
+  }
+
   /** Yanıt vermeme engeli (yoksa null) */
   unresponsiveReason(ref: ModelRef): string | null {
     const m = this.unresponsive.get(`${ref.providerId}/${ref.modelId}`)
@@ -137,9 +170,11 @@ export class ModelRouter {
   }
 
   private applyAccountBlocks(list: RegistryEntry[]): RegistryEntry[] {
-    if (!this.accountBlocked.size && !this.freeBlocked.size && !this.unresponsive.size) return list
+    if (!this.accountBlocked.size && !this.freeBlocked.size && !this.unresponsive.size && !this.freeQuota.size) return list
     return list.map((e) => {
-      const r = e.available ? (this.accountBlockReason(e.ref, e.free) ?? (e.locality === 'cloud' ? this.unresponsiveReason(e.ref) : null)) : null
+      const r = e.available
+        ? (this.accountBlockReason(e.ref, e.free) ?? (e.locality === 'cloud' ? (this.quotaReason(e.ref, e.free) ?? this.unresponsiveReason(e.ref)) : null))
+        : null
       return r ? { ...e, available: false, availabilityReason: r } : e
     })
   }

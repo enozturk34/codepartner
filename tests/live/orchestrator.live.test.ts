@@ -56,7 +56,7 @@ const target: ModelInfo | undefined = (wanted ? all.find((m) => m.id === wanted)
 console.log(target ? `[orchestrator canlı] merkezi model: ${target.providerId}/${target.id} (bağlam ${target.capabilities.contextLength ?? '?'})` : '[orchestrator canlı] yerel model yok — atlanıyor')
 
 // Ortak ayarlar (her madde tek başına da çalıştırılabilsin diye üst düzeyde)
-settings.update({ permissions: { defaultMode: 'auto' }, orchestrator: { enabled: true, centralModel: null, planApproval: 'auto', maxTasks: 4, maxAgents: 4, maxConcurrent: 2 }, agent: { subagentMaxSteps: 8, maxSteps: 10 } })
+settings.update({ permissions: { defaultMode: 'auto' }, orchestrator: { enabled: true, centralModel: null, planApproval: 'auto', maxTasks: 4, maxAgents: 4, maxConcurrent: 2 } })
 
 const ptys = new PtyManager({ onData: () => {}, onExit: () => {} })
 /** Gerçek akış; yalnızca gözlem için istekler kaydedilir */

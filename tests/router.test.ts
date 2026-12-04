@@ -80,6 +80,56 @@ describe('Yönlendirici kriterleri', () => {
   })
 })
 
+describe('Yetkinlik eşiği ve akıllı öneri', () => {
+  const big = (id: string, pricing?: ModelInfo['pricing']): ModelInfo => ({ ...info('openrouter', id, { contextLength: 128000 }, pricing), ...(pricing ? {} : { free: true }) })
+  const freeStrong = big('deepseek/deepseek-r1:free')
+  const freeStrong2 = big('moonshotai/kimi-k2:free')
+  const freeWeak = big('google/gemma-3-4b-it:free')
+  const paidStrong = big('anthropic/claude-sonnet-4', { prompt: 3e-6, completion: 15e-6 })
+  const paidMini = big('openai/gpt-4o-mini', { prompt: 1.5e-7, completion: 6e-7 })
+  const base = { category: 'codegen' as TaskCategory, needsTools: true, needsVision: false, estimatedTokens: 5000, perf: emptyPerf }
+  const cloud = (m: ModelInfo) => cand(m, 'cloud')
+  const ref = (m: ModelInfo) => ({ providerId: m.providerId, modelId: m.id })
+
+  it('ücretsiz→ücretsiz: yalnızca "ücretsiz" olduğu için öneri çıkmaz (mevcut model döner)', () => {
+    const d = routeModel({ ...base, complexity: 'moderate', current: ref(freeStrong), currentLocality: 'cloud', candidates: [cloud(freeStrong), cloud(freeStrong2)], prefs: prefs() })
+    expect(d.recommended).toEqual(ref(freeStrong))
+    expect(d.switchAllowed).toBe(false)
+  })
+
+  it('ücretsiz→ücretsiz: daha yetkin model veya belirgin geçmiş başarı farkı varsa önerilir', () => {
+    const mid = big('mistralai/devstral-medium:free')
+    const d = routeModel({ ...base, complexity: 'moderate', current: ref(mid), currentLocality: 'cloud', candidates: [cloud(mid), cloud(freeStrong)], prefs: prefs() })
+    expect(d.recommended).toEqual(ref(freeStrong))
+    // aynı yetkinlik, belirgin başarı farkı
+    const row = (m: ModelInfo, rate: number) => ({ providerId: m.providerId, modelId: m.id, category: 'codegen' as TaskCategory, tasks: 5, completed: 5, failed: 0, cancelled: 0, successRate: rate, testRuns: 0, testSuccessRate: null, toolCalls: 0, toolSuccessRate: null, avgDurationMs: null, avgInputTokens: null, avgOutputTokens: null, cacheHitRate: null, avgCostUsd: 0, costPerCompletedTask: null, costUnknownTasks: 0, retries: 0, locality: 'cloud' as const })
+    const perf: PerformanceReport = { ...emptyPerf, byCategory: [row(freeStrong, 0.4), row(freeStrong2, 0.95)] }
+    const d2 = routeModel({ ...base, perf, complexity: 'moderate', current: ref(freeStrong), currentLocality: 'cloud', candidates: [cloud(freeStrong), cloud(freeStrong2)], prefs: prefs() })
+    expect(d2.recommended).toEqual(ref(freeStrong2))
+  })
+
+  it('complex iş için yetersiz (küçük/zayıf) model asla önerilmez', () => {
+    const d = routeModel({ ...base, complexity: 'complex', current: null, currentLocality: null, candidates: [cloud(freeWeak), cloud(paidMini), cloud(paidStrong)], prefs: prefs() })
+    expect(d.recommended).toEqual(ref(paidStrong))
+    expect(d.scores.find((s) => s.ref.modelId === freeWeak.id)!.excluded).toMatch(/Yetkinlik yetersiz/)
+    expect(d.scores.find((s) => s.ref.modelId === paidMini.id)!.excluded).toMatch(/Yetkinlik yetersiz/)
+    // yalnızca zayıf modeller varsa öneri yok
+    const none = routeModel({ ...base, complexity: 'complex', current: null, currentLocality: null, candidates: [cloud(freeWeak), cloud(paidMini)], prefs: prefs() })
+    expect(none.recommended).toBeNull()
+  })
+
+  it('pahalı model seçiliyken yeterli ucuz/ücretsiz alternatif gerekçe ve tasarrufla önerilir', () => {
+    const d = routeModel({ ...base, complexity: 'moderate', current: ref(paidStrong), currentLocality: 'cloud', candidates: [cloud(paidStrong), cloud(paidMini), cloud(freeWeak)], prefs: prefs() })
+    expect(d.recommended).toEqual(ref(paidMini)) // freeWeak orta işte yetersiz
+    expect(d.savingsUsd).toBeGreaterThan(0)
+    expect(d.reason).toMatch(/Bu iş için yeterli, tahmini tasarruf \$/)
+    // complex işte ucuz alternatifler yetersiz → öneri yok (mevcut model kalır)
+    const c = routeModel({ ...base, complexity: 'complex', current: ref(paidStrong), currentLocality: 'cloud', candidates: [cloud(paidStrong), cloud(paidMini), cloud(freeWeak)], prefs: prefs() })
+    expect(c.recommended).toEqual(ref(paidStrong))
+    expect(c.savingsUsd).toBeUndefined()
+  })
+})
+
 describe('Otomatik mod (runtime)', () => {
   let dir: string
   let ptys: PtyManager

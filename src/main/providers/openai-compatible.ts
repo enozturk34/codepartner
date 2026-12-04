@@ -252,8 +252,10 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
             ' Ayarı https://openrouter.ai/settings/privacy adresinden değiştirebilir ya da yerel veya ücretli bir model seçebilirsiniz.'
         )
       }
-      const hint = res.status === 401 ? ' — API anahtarı geçersiz veya eksik.' : res.status === 402 ? ' — Hesap bakiyesi yetersiz.' : res.status === 429 ? ' — Hız sınırı aşıldı, biraz sonra tekrar deneyin.' : ''
-      throw new ProviderHttpError(res.status, `Sağlayıcı hatası (HTTP ${res.status})${hint}: ${safeBody(text, opts.apiKey)}`)
+      const hint = res.status === 401 ? ' — API anahtarı geçersiz veya eksik.' : res.status === 402 ? ' — Hesap bakiyesi yetersiz.' : res.status === 429 ? (/free-models-per-day|openrouter_free_tier_daily/i.test(text) ? ' — Günlük ücretsiz model kotası doldu (tüm :free modeller için ortak); kredi ekleyin veya sıfırlanmayı bekleyin.' : ' — Hız sınırı aşıldı, biraz sonra tekrar deneyin.') : ''
+      // Gövde kısaltılsa da sıfırlanma zamanı korunur (yedek mantığı X-RateLimit-Reset'i buradan okur)
+      const reset = res.status === 429 ? (/X-RateLimit-Reset"?\s*[:=]\s*"?(\d{9,16})/i.exec(text)?.[1] ?? res.headers.get('x-ratelimit-reset')) : null
+      throw new ProviderHttpError(res.status, `Sağlayıcı hatası (HTTP ${res.status})${hint}: ${safeBody(text, opts.apiKey)}${reset ? ` [X-RateLimit-Reset=${reset}]` : ''}`)
     }
 
     if (!streaming) {

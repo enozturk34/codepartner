@@ -5,6 +5,7 @@ import type { ProjectFiles } from '../tools/project-files'
 import { resolveWithinRoot } from '../security/paths'
 import type { MemoryItem } from '@shared/types'
 import type { RelevantFile } from './retrieval'
+import { getWslConfig, windowsToWslPath } from '../wsl'
 
 export const CHAT_ONLY_PROMPT = [
   'Sen CodePartner adlı masaüstü kodlama asistanısın. Kullanıcıyla Türkçe konuş.',
@@ -116,7 +117,9 @@ export async function buildAgentPrompt(opts: {
     'Sen CodePartner adlı, Windows üzerinde çalışan otonom bir yazılım geliştirme ajanısın. Kullanıcıyla Türkçe konuş; kod, komut ve teknik çıktılar orijinal dilinde kalabilir.',
     '',
     '# Ortam',
-    `- İşletim sistemi: Windows (${os.release()}), kabuk: PowerShell`,
+    getWslConfig().enabled
+      ? `- İşletim sistemi: Windows (${os.release()}); komutlar (run_command ve terminal oturumları) WSL (Linux${getWslConfig().distro ? `, ${getWslConfig().distro}` : ''}) içinde bash ile çalışır. Proje, Linux tarafında ${windowsToWslPath(opts.files.root)} yolunda görünür; komutlarda Linux sözdizimi ve / yol ayracı kullan (PowerShell/CMD değil). Dosya ve git araçlarının yolları yine proje köküne göre göreli kalır.`
+      : `- İşletim sistemi: Windows (${os.release()}), kabuk: PowerShell`,
     `- Proje: ${opts.projectName}`,
     `- Proje kökü: ${opts.files.root} (tüm dosya yolları bu köke göre GÖRELİ verilmelidir)`,
     `- Tarih: ${new Date().toISOString().slice(0, 10)}`,

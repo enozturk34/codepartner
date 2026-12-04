@@ -4,7 +4,11 @@
 // - Yerelden buluta OTOMATİK geçiş yok: bulut aday yalnızca öneri olur, geçiş mevcut `cloudAck` onay akışından geçer.
 // - Kullanıcının maliyet sınırı aşılamaz; fiyatı bilinmeyen bulut model maliyet sınırı varken elenir.
 // - Bağlam penceresi mevcut geçmişi + görevi sığdıramayan model elenir (model değişiminde bağlam kaybı olmaz).
+// - Yetkinlik eşiği: görev kategorisi + karmaşıklıktan gereken minimum seviye çıkar; yetersiz model asla önerilmez.
+// - Öneri gürültüsü yok: ücretsiz→ücretsiz yalnızca belirgin üstünlükte; pahalı model seçiliyse yalnızca yeterli ve ucuz alternatif;
+//   uygun alternatif yoksa mevcut model döner (öneri çubuğu gösterilmez).
 import type { ModelInfo, ModelRef, PerformanceReport, RouteDecision, RouterSettings, TaskCategory } from '@shared/types'
+import { tierRank, tierShortfall, type Complexity, type TierRule } from './model-tiers'
 
 export interface RouteCandidate {
   ref: ModelRef
@@ -24,7 +28,16 @@ export interface RouteInput {
   candidates: RouteCandidate[]
   perf: PerformanceReport
   prefs: RouterSettings
+  /** Görev karmaşıklığı (verilmezse 'simple'); bkz. inferComplexity */
+  complexity?: Complexity
+  /** Yetkinlik tablosu (verilmezse varsayılan MODEL_TIER_RULES) */
+  tiers?: TierRule[]
 }
+
+/** Başarı farkı bu eşiği aşmadıkça iki model "aynı yetkinlikte" sayılıp öneri yapılmaz */
+const SUCCESS_MARGIN = 0.15
+/** Pahalı modelde alternatif en az bu oranda ucuz olmalı */
+const CHEAPER_RATIO = 0.8
 
 const W = { success: 0.35, tools: 0.15, cost: 0.2, latency: 0.1, pref: 0.1, capability: 0.1 }
 const DEFAULT_OUTPUT_TOKENS = 1000
@@ -47,7 +60,8 @@ export function switchNeedsConsent(current: ModelRef | null, currentLocality: 'l
 
 export function routeModel(i: RouteInput): RouteDecision {
   const scores: RouteDecision['scores'] = []
-  const viable: Array<{ c: RouteCandidate; cost: number | null; reasons: string[]; parts: Record<keyof typeof W, number> }> = []
+  const complexity: Complexity = i.complexity ?? 'simple'
+  const viable: Array<{ c: RouteCandidate; cost: number | null; reasons: string[]; parts: Record<keyof typeof W, number>; successKnown: boolean }> = []
   for (const c of i.candidates) {
     const reasons: string[] = []
     const rowCat = i.perf.byCategory.find((r) => r.providerId === c.ref.providerId && r.modelId === c.ref.modelId && r.category === i.category)
@@ -55,9 +69,11 @@ export function routeModel(i: RouteInput): RouteDecision {
     const outTokens = rowCat?.avgOutputTokens ?? row?.avgOutputTokens ?? DEFAULT_OUTPUT_TOKENS
     const cost = estimateTaskCost(c, i.estimatedTokens, outTokens)
     let excluded: string | undefined
+    let short: string | null
     if (!c.available) excluded = 'Sağlayıcı bağlı değil veya devre dışı'
     else if (i.needsTools && c.info.capabilities.tools === 'no') excluded = 'Tool calling desteklemiyor'
     else if (i.needsVision && c.info.capabilities.vision !== 'yes') excluded = 'Görsel (vision) desteği yok'
+    else if ((short = tierShortfall(c.info, i.category, complexity, i.tiers))) excluded = short
     else if (c.info.capabilities.contextLength && i.estimatedTokens > c.info.capabilities.contextLength * 0.75) excluded = `Bağlam penceresi yetersiz (${c.info.capabilities.contextLength} token)`
     else if (i.prefs.preferLocal && c.locality === 'cloud') excluded = 'Gizlilik tercihi: yalnızca yerel modeller'
     else if (i.prefs.maxCostPerTaskUsd !== null && c.locality === 'cloud' && cost === null) excluded = 'Fiyat bilinmiyor; maliyet sınırı doğrulanamaz'
@@ -68,13 +84,17 @@ export function routeModel(i: RouteInput): RouteDecision {
     }
     // Geçmiş başarı: önce görev türü (≥2 görev), sonra genel (≥3 görev); yoksa nötr
     let success = 0.5
+    let successKnown = true
     if (rowCat && rowCat.tasks >= i.perf.thresholds.minCategoryTasks && rowCat.successRate !== null) {
       success = rowCat.successRate
       reasons.push(`Bu görev türünde başarı %${Math.round(success * 100)} (${rowCat.tasks} görev)`)
     } else if (row && row.tasks >= i.perf.thresholds.minTasks && row.successRate !== null) {
       success = row.successRate
       reasons.push(`Genel başarı %${Math.round(success * 100)} (${row.tasks} görev)`)
-    } else reasons.push('Geçmiş başarı verisi yok (nötr)')
+    } else {
+      successKnown = false
+      reasons.push('Geçmiş başarı verisi yok (nötr)')
+    }
     let tools = 0.5
     if (i.needsTools && row && row.toolCalls >= i.perf.thresholds.minToolCalls && row.toolSuccessRate !== null) {
       tools = row.toolSuccessRate
@@ -86,7 +106,7 @@ export function routeModel(i: RouteInput): RouteDecision {
     if (same(i.current, c.ref)) reasons.push('Mevcut model (bağlam sürekliliği)')
     if (i.prefs.preferredModels.some((p) => same(p, c.ref))) reasons.push('Tercih edilen model')
     reasons.push(cost === null ? 'Maliyet bilinmiyor' : cost === 0 ? (c.locality === 'local' ? 'Yerel: API maliyeti $0' : 'Ücretsiz model') : `Tahmini maliyet $${cost.toFixed(4)}`)
-    viable.push({ c, cost, reasons, parts: { success, tools, cost: 0, latency: 0.5, pref, capability } })
+    viable.push({ c, cost, reasons, parts: { success, tools, cost: 0, latency: 0.5, pref, capability }, successKnown })
   }
   // Maliyet ve gecikme adaylar arasında göreli normalleştirilir
   const known = viable.filter((v) => v.cost !== null).map((v) => v.cost!)
@@ -106,14 +126,44 @@ export function routeModel(i: RouteInput): RouteDecision {
   scores.sort((a, b) => (b.excluded ? -1 : 0) - (a.excluded ? -1 : 0) || b.score - a.score)
   const best = scores.find((s) => !s.excluded) ?? null
   if (!best) return { recommended: null, scores, requiresConsent: false, switchAllowed: false, reason: 'Kriterlere uyan kullanılabilir model yok.' }
-  const cand = i.candidates.find((c) => same(best.ref, c.ref))!
-  const needsConsent = switchNeedsConsent(i.current, i.currentLocality, cand)
-  const isCurrent = same(i.current, best.ref)
-  return {
-    recommended: best.ref,
-    scores,
-    requiresConsent: !isCurrent && needsConsent,
-    switchAllowed: !isCurrent && !needsConsent,
-    reason: isCurrent ? 'Mevcut model en uygun.' : needsConsent ? 'Önerilen model bulutta: geçiş için veri paylaşımı onayınız gerekir (otomatik geçilmez).' : 'Önerilen model aynı gizlilik sınıfında; otomatik geçilebilir.'
+  // Mevcut model yetkinlik eşiğini karşılıyorsa yalnızca belirgin kazanç sağlayan öneri yapılır
+  const curV = i.current ? viable.find((v) => same(i.current, v.c.ref)) : undefined
+  let pick = best.ref
+  let savingsUsd: number | undefined
+  if (curV) {
+    if (curV.cost !== null && curV.cost > 0) {
+      // Pahalı model: yalnızca yeterli (eşiği geçen) ve belirgin biçimde ucuz/ücretsiz alternatif
+      const curCost = curV.cost
+      const alt = scores
+        .filter((s) => !s.excluded)
+        .map((s) => viable.find((v) => same(s.ref, v.c.ref))!)
+        .find((v) => v !== curV && v.cost !== null && v.cost <= curCost * CHEAPER_RATIO && (!v.successKnown || !curV.successKnown || v.parts.success >= curV.parts.success - 0.1))
+      if (alt) {
+        pick = alt.c.ref
+        savingsUsd = curCost - alt.cost!
+      } else pick = i.current!
+    } else {
+      // Ücretsiz/yerel (veya maliyeti bilinmeyen) model: yalnızca daha yetkin ya da aynı yetkinlikte belirgin daha başarılı model
+      const ct = tierRank(curV.c.info, i.tiers)
+      const better = scores
+        .filter((s) => !s.excluded)
+        .map((s) => viable.find((v) => same(s.ref, v.c.ref))!)
+        .find((v) => {
+          if (v === curV) return false
+          const vt = tierRank(v.c.info, i.tiers)
+          return vt > ct || (vt === ct && v.successKnown && v.parts.success - curV.parts.success >= SUCCESS_MARGIN)
+        })
+      pick = better ? better.c.ref : i.current!
+    }
   }
+  const cand = i.candidates.find((c) => same(pick, c.ref))!
+  const needsConsent = switchNeedsConsent(i.current, i.currentLocality, cand)
+  const isCurrent = same(i.current, pick)
+  let reason = isCurrent ? 'Mevcut model en uygun.' : needsConsent ? 'Önerilen model bulutta: geçiş için veri paylaşımı onayınız gerekir (otomatik geçilmez).' : 'Önerilen model aynı gizlilik sınıfında; otomatik geçilebilir.'
+  if (savingsUsd !== undefined) {
+    const note = `Bu iş için yeterli, tahmini tasarruf $${savingsUsd >= 0.01 ? savingsUsd.toFixed(2) : savingsUsd.toFixed(4)}`
+    scores.find((s) => same(pick, s.ref))?.reasons.unshift(note)
+    reason = `${note}. ${reason}`
+  }
+  return { recommended: pick, scores, requiresConsent: !isCurrent && needsConsent, switchAllowed: !isCurrent && !needsConsent, reason, ...(savingsUsd !== undefined ? { savingsUsd } : {}) }
 }

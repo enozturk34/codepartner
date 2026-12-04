@@ -41,13 +41,20 @@ function hardenSession(): void {
   // YALNIZCA mikrofon (ses) isteyebilir; kamera/ekran yakalama yine reddedilir.
   const audioOnly = (wc: Electron.WebContents | null, perm: string, mediaTypes: string[] | undefined, url: string): boolean =>
     perm === 'media' && !!wc && wc === getMainWindow()?.webContents && isAppUrl(url) && !!mediaTypes?.length && mediaTypes.every((t) => t === 'audio')
+  // Panoya YAZMA (kod bloğu "Kopyala" düğmesi, terminal seçimi) yalnızca ana pencerenin uygulama sayfasına açıktır.
+  // Panodan okuma ('clipboard-read') yine reddedilir.
+  // file:// kökenli sayfada istek adresi yalnızca "file://" olabileceğinden pencerenin kendi adresi de kabul edilir.
+  const clipboardWrite = (wc: Electron.WebContents | null, perm: string, url: string): boolean =>
+    perm === 'clipboard-sanitized-write' && !!wc && wc === getMainWindow()?.webContents && (isAppUrl(url) || isAppUrl(wc.getURL()))
   ses.setPermissionRequestHandler((wc, perm, cb, details) => {
     const d = details as { mediaTypes?: string[]; requestingUrl?: string }
-    cb(audioOnly(wc, perm, d.mediaTypes, d.requestingUrl ?? ''))
+    const url = d.requestingUrl ?? ''
+    cb(audioOnly(wc, perm, d.mediaTypes, url) || clipboardWrite(wc, perm, url))
   })
   ses.setPermissionCheckHandler((wc, perm, origin, details) => {
     const d = details as { mediaType?: string; requestingUrl?: string }
-    return audioOnly(wc, perm, d.mediaType ? [d.mediaType] : undefined, d.requestingUrl ?? origin)
+    const url = d.requestingUrl ?? origin
+    return audioOnly(wc, perm, d.mediaType ? [d.mediaType] : undefined, url) || clipboardWrite(wc, perm, url)
   })
   if (DEV_URL) {
     // Geliştirmede Vite HMR için inline script ve websocket gerekir. Üretim CSP'si index.html'e build sırasında eklenir.

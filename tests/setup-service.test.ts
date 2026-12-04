@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { SetupService, ollamaAppPath, type SetupDeps } from '../src/main/setup/setup-service'
+import { SetupService, ollamaAppPath, ollamaServeCommand, type SetupDeps } from '../src/main/setup/setup-service'
 import { recommendedModel } from '../src/main/setup/manifest'
 import { extractZip, singleRoot, systemTar, runProcess } from '../src/main/setup/helpers'
 import type { GpuInfo, OllamaPullProgress, SetupEvent } from '../src/shared/types'
@@ -268,5 +268,15 @@ describe.skipIf(process.platform !== 'win32')('FFmpeg kurulumu (gerçek zip, Win
     const out = path.join(base, 'out')
     await extractZip(zip, out, { env })
     expect(readFileSync(path.join(singleRoot(out), 'a.txt'), 'utf8')).toBe('merhaba')
+  })
+})
+
+describe('1.0.10: Ollama başlatma', () => {
+  it('sunucu doğrudan "ollama.exe serve" ile başlatılır; yoksa masaüstü uygulamasına düşülür', () => {
+    const app = path.join('C:', 'Ollama', 'ollama app.exe')
+    const serve = path.join('C:', 'Ollama', 'ollama.exe')
+    expect(ollamaServeCommand(app, (p) => p === serve || p === app)).toEqual({ file: serve, args: ['serve'] })
+    expect(ollamaServeCommand(app, (p) => p === app)).toEqual({ file: app, args: [] })
+    expect(ollamaServeCommand(app, () => false)).toBeNull()
   })
 })

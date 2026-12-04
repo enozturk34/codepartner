@@ -40,6 +40,7 @@ import type {
   ToolStatus
 } from '@shared/types'
 import type { Repos } from '../persistence/repositories'
+import { distroOfUncPath, toWslPath, wslCanReach, wslHostAddress, wslPromptNote } from '../wsl'
 import type { SettingsService } from '../settings'
 import type { ModelCatalog } from '../providers/catalog'
 import type { ToolRegistry } from '../tools/registry'
@@ -51,6 +52,7 @@ import { fetchJson, streamChat } from '../providers/openai-compatible'
 import { estimateCost } from '../providers/openrouter'
 import type { ProviderRegistry, ResolvedProvider } from '../providers/registry'
 import type { ChatMessageIn, ProviderChatEvent } from '../providers/openai-compatible'
+import { DEFAULT_VISION_FALLBACK_MODEL, pickVisionDescriber, supportsVision } from './vision-fallback'
 import { buildHistory, compactionCandidates, IMAGE_DESCRIBE_PROMPT, imageDescriptionsBlock } from './history'
 import { claudePlannerModel, claudeTierFor } from './routing/claude-tier'
 import { findRelevantFiles } from './retrieval'
@@ -60,6 +62,7 @@ import { buildAgentPrompt, CHAT_ONLY_PROMPT, contextForRequest, memorySection } 
 import { planCache, type CachePlan } from '../providers/prompt-cache'
 import { freshReplay, projectSnapshot, responseCacheEligible, responseCacheKey } from './response-cache'
 import { routeModel, type RouteCandidate } from './router'
+import { inferComplexity } from './model-tiers'
 import { computePerformance } from '../usage/performance'
 import type { RouteDecision, WorkloadPriority } from '@shared/types'
 import { buildTextProtocolPrompt, parseTextToolCalls } from './text-protocol'
@@ -86,6 +89,8 @@ import {
   type ClaudeImage,
   buildClaudeEnv,
   CLAUDE_INSTALL_URL,
+  currentClaudeWsl,
+  prepareClaudeWslLaunch,
   startClaudeProcess,
   subscriptionCompliance,
   type ClaudeCliStatus,
@@ -98,11 +103,12 @@ import os from 'node:os'
 import { saveClaudeRateLimit } from '../usage/accounts'
 import { estimateTextTokens } from '@shared/token-estimate'
 import { rowTotals } from '../persistence/agent-repos'
-import { Orchestrator, isContextError, type CentralModel, type OrchestrationRecord } from './orchestrator/engine'
+import { Orchestrator, isContextError, parseContextWindow, type CentralModel, type OrchestrationRecord } from './orchestrator/engine'
 import { capabilityStatus } from './orchestrator/capabilities'
 import type { ModelCandidate } from './orchestrator/plan'
 import { EMPTY_TOTALS, addTotals } from '@shared/types'
 import { ModelRouter } from './routing/service'
+import { formatResetTime } from './routing/fallback'
 import { autoCloudFor, createRoutingHooks, summarizeDecision } from './routing/orchestrator-hooks'
 import { estimateComplexity, matchCategories } from './orchestrator/classify'
 import type { RegistryEntry, RoutingDecision, RoutingDecisionRecord } from '@shared/routing-types'
@@ -467,6 +473,15 @@ export class AgentRuntime {
       const cap = await this.outputCap(ref)
       if (cap) opts = { ...opts, maxTokens: cap }
     }
+    // OpenRouter: seçili akıl yürütme eforu (ana ajan ve alt ajanlar aynı değeri kullanır); yalnızca reasoning destekleyen modele
+    if (ref.providerId === 'openrouter') {
+      const eff = this.d.settings.get().agent.reasoningEffort
+      if (eff && eff !== 'default') {
+        const m = await this.d.catalog.find(ref).catch(() => null)
+        // Claude modelleri (anthropic/claude-*) katalog bilgisi eksik olsa da reasoning destekler
+        if (m?.capabilities.reasoning === 'yes' || /^anthropic\/claude/i.test(ref.modelId)) opts = { ...opts, extraBody: { ...(opts.extraBody ?? {}), reasoning: { effort: eff } } }
+      }
+    }
     const free = run.mode === 'free'
     const ctx = this.guardCtx(run, h, ref)
     if (free) {
@@ -749,7 +764,7 @@ export class AgentRuntime {
       resumeWaiters: [],
       approvals: new Map(),
       step: 0,
-      maxSteps: this.d.settings.get().agent.maxSteps,
+      maxSteps: 0,
       checkpointTried: false,
       cloud: false,
       partial: '',
@@ -802,6 +817,15 @@ export class AgentRuntime {
     if (provider.requiresKey && !this.d.providers.hasKey(provider.id)) {
       throw new AgentError(`${provider.name} API anahtarı ayarlanmamış. Ayarlar → ${provider.name} bölümünden ekleyin.`, 'NO_KEY')
     }
+  }
+
+  /** Oturuma ait tüm çalışan işleri iptal eder (arayüzdeki istek kimliği eskimişse de çalışır). */
+  cancelSession(sessionId: string): boolean {
+    let any = false
+    for (const run of [...this.runs.values()]) {
+      if (run.sessionId === sessionId && this.cancel(run.requestId)) any = true
+    }
+    return any
   }
 
   cancel(requestId: string): boolean {
@@ -1144,12 +1168,14 @@ export class AgentRuntime {
       const lastUser = [...repos.messages.list(sessionId)].reverse().find((m) => m.role === 'user')
       // Aşama 10.6: görevin çalışma modu uygulanır (Manual: seçili model; Free: doğrulanmış $0 model; Intelligent: yönlendirici)
       await this.applyMode(run, h, lastUser?.content ?? '')
+      signal.throwIfAborted()
       // Merkezi AI Orchestrator (Aşama 10.4): açıksa görev önce analiz edilir; basit iş yine aynı döngüyle yapılır
       if (settings.get().orchestrator.enabled && settings.get().agent.toolsEnabled) {
         // Orchestrator görevi alt ajanlara metin olarak dağıtır: ekli resimler yerel görsel modelle açıklanıp göreve eklenir
         let orchTask = lastUser?.content ?? ''
         if (lastUser?.meta?.userAttachments?.some((a) => a.kind === 'image')) {
           await this.describeUserImages(run, h, [lastUser], null)
+          signal.throwIfAborted()
           orchTask = `${orchTask}${imageDescriptionsBlock(lastUser, (id) => this.d.chatAttachments?.description(id) ?? null)}`
         }
         const r = await this.orchestrate(run, h, orchTask, owner)
@@ -1168,7 +1194,7 @@ export class AgentRuntime {
         const { final } = await this.claudeLoop(run, h, { role: null, task: lastUser?.content ?? '', instruction: this.recentContext(sessionId), images: this.userImages(lastUser) }, sessionId, {
           lockOwner: owner,
           parentToolCallId: null,
-          maxSteps: settings.get().claudeAgent.maxTurns,
+          maxSteps: 0,
           model: claudeModel
         })
         const maxed = final?.meta?.finishReason === 'max_steps'
@@ -1182,7 +1208,7 @@ export class AgentRuntime {
         historySessionId: sessionId,
         recordSessionId: sessionId,
         role: null,
-        maxSteps: settings.get().agent.maxSteps,
+        maxSteps: 0,
         task: lastUser?.content ?? '',
         lockOwner: owner,
         agent: h,
@@ -1238,15 +1264,16 @@ export class AgentRuntime {
       throw new AgentError(`Proje klasörüne erişilemiyor: ${project.path}`, 'PROJECT_MISSING')
     }
     // Orchestrator merkezi modeli oturum modelini yalnızca bu görev için geçersiz kılar (oturum ayarı değişmez)
-    const providerId = scope.model?.providerId ?? session.providerId!
-    const modelId = scope.model?.modelId ?? session.modelId!
-    const provider = this.d.providers.resolve(providerId)
-    const model = await catalog.find({ providerId, modelId }).catch(() => null)
+    // (let: günlük ücretsiz kota tükenirse görev ortasında yedek modele geçilir)
+    let providerId = scope.model?.providerId ?? session.providerId!
+    let modelId = scope.model?.modelId ?? session.modelId!
+    let provider = this.d.providers.resolve(providerId)
+    let model = await catalog.find({ providerId, modelId }).catch(() => null)
     const files = new ProjectFiles(root)
     const cu = settings.get().computerUse
     const computerOn = main && cu.enabled && !!this.d.computer
     const specs = registry.toOpenAI((t) => this.toolAvailable(t, scope.role, h.depth) && this.modeAllowsTool(run, t))
-    const vision = model?.capabilities.vision === 'yes'
+    const vision = supportsVision(model)
     if (main) run.cloud = provider.locality === 'cloud'
     // 1.0.4: resim okuyamayan modelde ekli resimler yerel görsel modelle (ör. gemma4:12b) açıklanır ve metin olarak eklenir
     if (main && !vision) await this.describeUserImages(run, h, repos.messages.list(sid), { providerId, modelId })
@@ -1303,7 +1330,11 @@ export class AgentRuntime {
         ]
       })
     }
-    const budget = Math.floor((model?.capabilities.contextLength ?? DEFAULT_CONTEXT) * 0.75)
+    // Araç tanımları istekte ayrıca gönderilir; bütçeden düşülür
+    const toolsOverhead = protocol === 'native' ? estimateTextTokens(JSON.stringify(specs)) : 0
+    let contextWindow = model?.capabilities.contextLength ?? DEFAULT_CONTEXT
+    let budget = Math.max(512, Math.floor(contextWindow * 0.75) - toolsOverhead)
+    let contextRetries = 0
     const imageOpts = {
       vision,
       loadImage: (id: string) => this.d.computer?.attachments.read(id)?.toString('base64') ?? null,
@@ -1319,7 +1350,8 @@ export class AgentRuntime {
     for (step = 1; ; step++) {
       if (signal.aborted) break
       if (main) run.step = step
-      if (step > scope.maxSteps) {
+      // maxSteps <= 0: sınırsız (iptal sinyali ve bütçe denetimi yine geçerli)
+      if (scope.maxSteps > 0 && step > scope.maxSteps) {
         final = repos.messages.add(
           sid,
           'assistant',
@@ -1463,6 +1495,54 @@ export class AgentRuntime {
           system = await systemFor()
           step--
           continue
+        }
+        if (!signal.aborted && !text && isContextError(msg) && contextRetries < 2) {
+          // Sağlayıcının bildirdiği gerçek pencereyle (yoksa mevcut pencerenin yarısıyla) bütçeyi küçültüp yeniden dene
+          const real = parseContextWindow(msg)
+          const next = real && real < contextWindow ? real : Math.floor(contextWindow / 2)
+          if (next >= 1024 && next < contextWindow) {
+            contextRetries++
+            contextWindow = next
+            budget = Math.max(512, Math.floor(next * 0.75) - toolsOverhead)
+            log.warn(`bağlam aşımı, ${next} token pencereyle yeniden deneniyor: ${modelId}`)
+            this.tracker.event(h.id, 'ContextLimitReached', { model: modelId, window: next, retry: true })
+            step--
+            continue
+          }
+        }
+        // Günlük ücretsiz model kotası (hesap bazlı, tüm :free modeller ortak): aynı modelle/bekleyerek tekrar denemenin anlamı yok →
+        // kota sıfırlanana kadar bu sağlayıcının :free modelleri elenir ve yerel yedek modele geçilir
+        if (!signal.aborted && !text && !calls.length) {
+          const quota = this.router.markDailyQuota({ providerId, modelId }, msg)
+          if (quota) {
+            const alt = await this.quotaFallbackModel(providerId, modelId)
+            if (alt) {
+              const from = { providerId, modelId }
+              providerId = alt.ref.providerId
+              modelId = alt.ref.modelId
+              provider = this.d.providers.resolve(providerId)
+              model = await catalog.find(alt.ref).catch(() => null)
+              imageOpts.vision = supportsVision(model)
+              protocol = !agent.toolsEnabled ? 'none' : agent.protocol === 'native' ? 'native' : agent.protocol === 'text' ? 'text' : model?.capabilities.tools === 'yes' ? 'native' : 'text'
+              system = await systemFor()
+              contextWindow = model?.capabilities.contextLength ?? DEFAULT_CONTEXT
+              budget = Math.max(512, Math.floor(contextWindow * 0.75) - toolsOverhead)
+              if (main) run.cloud = provider.locality === 'cloud'
+              this.tracker.update(h.id, { providerId, modelId })
+              const reason = `Günlük ücretsiz model kotası doldu (${from.providerId}/${from.modelId}; sıfırlanma: ${formatResetTime(quota.resetAt)}). Yerel yedek model ${alt.label} (${providerId}/${modelId}) ile devam ediliyor.`
+              log.warn(reason)
+              this.tracker.event(h.id, 'ModelFallback' as AgentEventType, { from: `${from.providerId}/${from.modelId}`, to: `${providerId}/${modelId}`, reason })
+              this.d.emit({ type: 'route', sessionId: run.sessionId, requestId: run.requestId, from, to: alt.ref, applied: true, reason })
+              step--
+              continue
+            }
+            throw new AgentError(
+              `${providerId} günlük ücretsiz model kotası doldu (tüm :free modeller için ortak) ve geçilebilecek uygun bir yedek model bulunamadı. ` +
+                `Kota yaklaşık ${formatResetTime(quota.resetAt)} tarihinde sıfırlanır. Seçenekler: OpenRouter hesabına kredi ekleyip ücretli bir model seçin, ` +
+                `Ollama'ya yerel bir model (ör. gemma4:12b) kurup seçin ya da sıfırlanmayı bekleyin.`,
+              'FREE_QUOTA_EXHAUSTED'
+            )
+          }
         }
         if (!signal.aborted && isContextError(msg)) {
           this.tracker.event(h.id, 'ContextLimitReached', { model: modelId, error: msg.slice(0, 500) })
@@ -1825,7 +1905,7 @@ export class AgentRuntime {
     let failure: string | null = null
     this.tracker.start(h.id)
     try {
-      const maxSteps = backend === 'claude-agent' ? settings.get().claudeAgent.maxTurns : settings.get().agent.subagentMaxSteps
+      const maxSteps = 0 // sınırsız
       const { final, steps } =
         backend === 'claude-agent'
           ? await this.claudeLoop(run, h, a, child.id, { lockOwner: owner, parentToolCallId: o.toolCallId, maxSteps, model: claudeModel })
@@ -1887,17 +1967,33 @@ export class AgentRuntime {
     }
     const current = session.providerId && session.modelId ? { providerId: session.providerId, modelId: session.modelId } : null
     const history = repos.messages.list(sessionId).reduce((n, m) => n + estimateTextTokens(m.content), 0)
+    const category = categorize(task, 'main')
+    const estimatedTokens = history + estimateTextTokens(task) + 3000
     return routeModel({
-      category: categorize(task, 'main'),
+      category,
+      complexity: inferComplexity(category, task, estimatedTokens),
       needsTools: settings.get().agent.toolsEnabled,
       needsVision: false,
-      estimatedTokens: history + estimateTextTokens(task) + 3000,
+      estimatedTokens,
       current,
       currentLocality: current ? (providers.isCloud(current.providerId) ? 'cloud' : 'local') : null,
       candidates,
       perf: computePerformance(repos, {}, (p) => (providers.isCloud(p) ? 'cloud' : 'local')),
       prefs: settings.get().router
     })
+  }
+
+  /**
+   * Günlük ücretsiz kota tükendiğinde kullanılacak yedek: kullanılabilir yerel LLM (kota/ücret yok, veri dışarı çıkmaz).
+   * Tercih: gemma4:12b → araç çağırma destekleyen → ilk uygun. Bulut/ücretli modele onaysız geçilmez.
+   */
+  private async quotaFallbackModel(failedProvider: string, failedModel: string): Promise<{ ref: ModelRef; label: string } | null> {
+    const reg = await this.router.registry(true).catch(() => [] as RegistryEntry[])
+    const locals = reg.filter((e) => e.kind === 'llm' && e.locality === 'local' && e.available && e.executable && !(e.ref.providerId === failedProvider && e.ref.modelId === failedModel))
+    if (!locals.length) return null
+    const rank = (e: RegistryEntry): number => (/gemma4:12b/i.test(e.ref.modelId) ? 0 : e.capabilities.tool_calling.value === 'yes' ? 1 : 2)
+    const best = [...locals].sort((a, b) => rank(a) - rank(b))[0]!
+    return { ref: best.ref, label: best.displayName }
   }
 
   /**
@@ -1939,7 +2035,15 @@ export class AgentRuntime {
     if (!cfg.dataAck) throw new AgentError(`Claude'a veri gönderme onayı verilmemiş. Ayarlar → Claude Agent → "Claude'a veri gönderme onayı" anahtarını açın ya da model seçiciden Claude modelini yeniden seçip onaylayın.`, 'CLOUD_ACK_REQUIRED')
     if (!claude) throw new AgentError('Claude Agent arka ucu bu kurulumda kullanılamıyor.', 'NO_CLAUDE')
     const st = await claude.status()
-    if (!st.installed || !st.path) throw new AgentError(`Claude Code CLI bulunamadı. Resmi kurulum: ${CLAUDE_INSTALL_URL}`, 'NO_CLI')
+    const wsl = claude.command ? null : currentClaudeWsl()
+    if (!st.installed || !st.path) {
+      throw new AgentError(
+        wsl
+          ? `Claude Code CLI WSL'de bulunamadı${wsl.distro ? ` (${wsl.distro})` : ''}. Çalışma ortamı WSL olduğundan Linux sürümü dağıtımın içine kurulmalı: WSL terminalinde "curl -fsSL https://claude.ai/install.sh | bash" çalıştırın (${CLAUDE_INSTALL_URL}); ardından Ayarlar → Claude Agent'tan WSL tarafında giriş yapın. Ya da çalışma ortamını Windows seçin.`
+          : `Claude Code CLI bulunamadı. Resmi kurulum: ${CLAUDE_INSTALL_URL}`,
+        'NO_CLI'
+      )
+    }
     const auth = cfg.authMode
     let key: string | null = null
     if (auth === 'api_key') {
@@ -1953,6 +2057,27 @@ export class AgentRuntime {
       if (!c.allowed) throw new AgentError(`Abonelik modu uygunluk kontrolünden geçmedi: ${c.checks.filter((x) => !x.pass).map((x) => x.label).join('; ')}. API anahtarıyla çalıştırmak için model seçicinin Claude Code bölümünde "API"yi seçin.`, 'SUBSCRIPTION_NOT_PERMITTED')
     }
     return { claude, st: st as ClaudeCliStatus & { path: string }, auth, key }
+  }
+
+  /** Çalışma ortamı WSL ise Claude Code'un çalışacağı dağıtım (proje \\wsl$\X altındaysa X); Windows'ta null */
+  private claudeWslTarget(root: string): { distro: string } | null {
+    const t = currentClaudeWsl()
+    return t ? { distro: distroOfUncPath(root) ?? t.distro } : null
+  }
+
+  /** CLI başlatma belirtimi: WSL'de wsl.exe + başlatıcı betik, Windows'ta (veya sahte test CLI'ında) doğrudan çalıştırma */
+  private async claudeSpawnSpec(
+    claude: NonNullable<AgentDeps['claude']>,
+    cliPath: string,
+    wsl: { distro: string } | null,
+    args: string[],
+    root: string,
+    env: NodeJS.ProcessEnv,
+    forwardEnv: string[],
+    dir: string
+  ): Promise<{ command: string; prefixArgs?: string[]; args: string[]; cwd: string; env: NodeJS.ProcessEnv }> {
+    if (!wsl) return { command: claude.command?.command ?? cliPath, prefixArgs: claude.command?.prefixArgs, args, cwd: root, env }
+    return prepareClaudeWslLaunch({ distro: wsl.distro, cliPath, args, cwd: root, env, forwardEnv: [...forwardEnv, ...Object.keys(claude.env?.() ?? {})], dir })
   }
 
   /** Yerel (Ollama / LM Studio) görsel okuyabilen model: tercihen Gemma; yoksa null */
@@ -1977,11 +2102,39 @@ export class AgentRuntime {
       .slice(-3)
       .flatMap((m) => (m.meta?.userAttachments ?? []).filter((a) => a.kind === 'image' && !store.description(a.id)))
     if (!pending.length) return
-    const ref = await this.localVisionModel()
-    if (!ref || (current && ref.providerId === current.providerId && ref.modelId === current.modelId)) return
-    const provider = this.d.providers.resolve(ref.providerId)
-    const { Authorization: _a, ...headers } = provider.authHeaders()
-    this.setStatus(h, 'running', { currentAction: `Görsel yerel modelle açıklanıyor (${ref.modelId})` })
+    const warn = (message: string): void => {
+      if (run.sessionId && run.requestId) this.d.emit({ type: 'resource', sessionId: run.sessionId, requestId: run.requestId, message, queued: false })
+    }
+    const fb = DEFAULT_VISION_FALLBACK_MODEL
+    let fbReason: string | undefined
+    let fbOk = false
+    try {
+      const fp = this.d.providers.resolve(fb.providerId)
+      if (!fp.enabled) fbReason = 'OpenRouter devre dışı'
+      else if (fp.requiresKey && !this.d.providers.hasKey(fp.id)) fbReason = 'OpenRouter API anahtarı ayarlanmamış'
+      else fbOk = true
+    } catch (err) {
+      fbReason = err instanceof Error ? err.message : String(err)
+    }
+    const pick = pickVisionDescriber({ local: await this.localVisionModel(), fallbackAvailable: fbOk, fallbackUnavailableReason: fbReason })
+    if (pick.kind === 'none') {
+      warn(`Seçili model görsel okuyamıyor ve görsel analizi yapılamadı (${pick.reason}); görselsiz devam ediliyor.`)
+      return
+    }
+    const ref = pick.ref
+    if (current && ref.providerId === current.providerId && ref.modelId === current.modelId) return
+    let provider: ResolvedProvider
+    let headers: Record<string, string>
+    try {
+      provider = this.d.providers.resolve(ref.providerId)
+      const { Authorization: _a, ...rest } = provider.authHeaders()
+      headers = rest
+    } catch (err) {
+      warn(`Görsel analizi başlatılamadı: ${err instanceof Error ? err.message : String(err)}; görselsiz devam ediliyor.`)
+      return
+    }
+    this.setStatus(h, 'running', { currentAction: `Görsel ${pick.kind === 'local' ? 'yerel' : 'ücretsiz bulut'} modelle açıklanıyor (${ref.modelId})` })
+    let failed = false
     for (const a of pending) {
       const img = store.image(a.id)
       if (!img || h.signal.aborted) continue
@@ -2006,6 +2159,12 @@ export class AgentRuntime {
         if (text.trim()) store.setDescription(a.id, text.trim(), ref.modelId)
       } catch (err) {
         log.warn(`görsel açıklanamadı (${a.name}): ${err instanceof Error ? err.message : String(err)}`)
+        if (h.signal.aborted) break
+        if (!failed) {
+          failed = true
+          const why = (err instanceof Error ? err.message : String(err)).slice(0, 160)
+          warn(`Görsel analizi başarısız oldu (${ref.modelId}: ${why}); görselsiz devam ediliyor.`)
+        }
       }
     }
     this.setStatus(h, 'running', { currentAction: null })
@@ -2069,6 +2228,9 @@ export class AgentRuntime {
     const base = this.toolContextFor(run, scope, project, root, files, { computerOn: false, vision: false })
     const specs = registry.toOpenAI((x) => this.toolAvailable(x, a.role, h.depth) && this.modeAllowsTool(run, x))
     const live = { lastEventAt: Date.now(), bridgeActive: 0, stalled: false, action: '' }
+    // WSL: Claude Code Linux tarafında çalışır; köprü (Windows'ta) WSL'nin ulaşabildiği adreste de dinler
+    const wslTarget = claude.command ? null : this.claudeWslTarget(root)
+    const wslHost = wslTarget ? await wslHostAddress(wslTarget.distro) : undefined
     const reg = await this.bridge.register({
       tools: specs.map((x) => ({ name: x.function.name, description: x.function.description, inputSchema: x.function.parameters as Record<string, unknown> })),
       call: async (name, args) => {
@@ -2083,23 +2245,39 @@ export class AgentRuntime {
           live.lastEventAt = Date.now()
         }
       }
-    })
+    }, wslHost ? { host: wslHost } : undefined)
     const cfgDir = mkdtempSync(path.join(os.tmpdir(), 'cp-claude-'))
     const mcpConfigPath = path.join(cfgDir, 'mcp.json')
     writeFileSync(mcpConfigPath, bridgeMcpConfig(reg.url, reg.token), { encoding: 'utf8', mode: 0o600 })
+    let mcpArgPath = mcpConfigPath
+    if (wslTarget) {
+      try {
+        if (!(await wslCanReach(reg.host, reg.port, wslTarget.distro))) {
+          throw new AgentError(
+            `WSL içinden CodePartner köprüsüne (${reg.host}:${reg.port}) bağlanılamıyor. Windows güvenlik duvarı WSL ağını (vEthernet (WSL)) engelliyor olabilir; Windows Güvenlik Duvarı'nda CodePartner için özel ağ girişine izin verin ya da %UserProfile%\\.wslconfig dosyasına "[wsl2] networkingMode=mirrored" ekleyip "wsl --shutdown" çalıştırın. Alternatif: Çalışma ortamını Windows seçin.`,
+            'WSL_BRIDGE_UNREACHABLE'
+          )
+        }
+        mcpArgPath = await toWslPath(mcpConfigPath, wslTarget.distro)
+      } catch (err) {
+        reg.dispose()
+        rmSync(cfgDir, { recursive: true, force: true })
+        throw err
+      }
+    }
 
     const prompt = [a.task, a.instruction].filter(Boolean).join('\n\n')
     const args = buildClaudeArgs({
       prompt,
-      mcpConfigPath,
+      mcpConfigPath: mcpArgPath,
       auth,
       model: cfg.model || null,
-      maxTurns: cfg.maxTurns,
-      appendSystemPrompt: `CodePartner adlı uygulamanın ${label.toLocaleLowerCase('tr-TR')} olarak çalışıyorsun. Dosya, terminal ve Git işlemleri için YALNIZCA codepartner MCP araçlarını kullan (yollar proje köküne göre göreli). Yalnızca verilen görevi yap; bitince ana ajana yönelik kısa bir Türkçe rapor yaz (Özet, Bulgular/Yapılanlar, Kalan sorunlar).`,
+      maxTurns: null,
+      appendSystemPrompt: `CodePartner adlı uygulamanın ${label.toLocaleLowerCase('tr-TR')} olarak çalışıyorsun. Dosya, terminal ve Git işlemleri için YALNIZCA codepartner MCP araçlarını kullan (yollar proje köküne göre göreli). Yalnızca verilen görevi yap; bitince ana ajana yönelik kısa bir Türkçe rapor yaz (Özet, Bulgular/Yapılanlar, Kalan sorunlar).${wslPromptNote(root) ? ` ${wslPromptNote(root)}` : ''}`,
       maxBudgetUsd: auth === 'api_key' && remaining.length ? Math.min(...remaining) : null,
       version: st.version,
-      // 1.0.7: ana ajan/doğrudan iş → effort; alt ajan ve plan görevleri → subagentEffort (varsayılan orta)
-      effort: a.role ? cfg.subagentEffort : cfg.effort,
+      // Alt ajanlar ve plan görevleri de ana ajanın o an kullandığı eforla (cfg.effort) çalışır
+      effort: cfg.effort,
       supportsEffort: st.supportsEffort,
       images: a.images
     })
@@ -2120,10 +2298,18 @@ export class AgentRuntime {
     }
     const env = buildClaudeEnv(process.env, auth === 'api_key' ? key : null, claude.env?.() ?? {})
     const requestedAt = Date.now()
-    const effortUsed = st.supportsEffort && (a.role ? cfg.subagentEffort : cfg.effort) !== 'default' ? (a.role ? cfg.subagentEffort : cfg.effort) : null
+    const effortUsed = st.supportsEffort && cfg.effort !== 'default' ? cfg.effort : null
     this.setStatus(h, 'planning', { currentAction: `Claude Agent çalışıyor${effortUsed ? ` · efor ${effortUsed}` : ''}` }, 'PlanningStarted', { step: 1, model: cfg.model || 'CLI varsayılanı', backend: 'claude-agent', auth, effort: effortUsed })
     const stdin = claudeUsesStdin({ prompt, images: a.images }) ? claudeStdinMessage({ prompt, images: a.images }) : undefined
-    const proc = startClaudeProcess({ command: claude.command?.command ?? st.path, prefixArgs: claude.command?.prefixArgs, args, cwd: root, env, signal: h.signal, stdin })
+    let spawnSpec: { command: string; prefixArgs?: string[]; args: string[]; cwd: string; env: NodeJS.ProcessEnv }
+    try {
+      spawnSpec = await this.claudeSpawnSpec(claude, st.path, wslTarget, args, root, env, auth === 'api_key' && key ? ['ANTHROPIC_API_KEY'] : [], cfgDir)
+    } catch (err) {
+      reg.dispose()
+      rmSync(cfgDir, { recursive: true, force: true })
+      throw err
+    }
+    const proc = startClaudeProcess({ ...spawnSpec, signal: h.signal, stdin })
     let text = ''
     let sawPartial = false
     let result: Extract<ClaudeEvent, { type: 'result' }> | null = null
@@ -2650,11 +2836,20 @@ export class AgentRuntime {
     const mcpConfigPath = path.join(cfgDir, 'mcp.json')
     writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: {} }), { encoding: 'utf8', mode: 0o600 })
     const cliModel = modelOverride && modelOverride !== 'default' ? modelOverride : cfg.model || null
-    const args = buildClaudeArgs({ prompt: user, mcpConfigPath, auth, model: cliModel, maxTurns: 1, appendSystemPrompt: system, maxBudgetUsd: null, version: st.version, effort: settings.get().claudeAgent.subagentEffort, supportsEffort: st.supportsEffort })
+    const wslTarget = claude.command ? null : this.claudeWslTarget(root)
+    const mcpArgPath = wslTarget ? await toWslPath(mcpConfigPath, wslTarget.distro).catch(() => mcpConfigPath) : mcpConfigPath
+    const args = buildClaudeArgs({ prompt: user, mcpConfigPath: mcpArgPath, auth, model: cliModel, maxTurns: 1, appendSystemPrompt: system, maxBudgetUsd: null, version: st.version, effort: cfg.effort, supportsEffort: st.supportsEffort })
     const env = buildClaudeEnv(process.env, auth === 'api_key' ? key : null, claude.env?.() ?? {})
     const requestedAt = Date.now()
     const stdin = claudeUsesStdin({ prompt: user }) ? claudeStdinMessage({ prompt: user }) : undefined
-    const proc = startClaudeProcess({ command: claude.command?.command ?? st.path, prefixArgs: claude.command?.prefixArgs, args, cwd: root, env, signal: h.signal, stdin })
+    let spawnSpec: { command: string; prefixArgs?: string[]; args: string[]; cwd: string; env: NodeJS.ProcessEnv }
+    try {
+      spawnSpec = await this.claudeSpawnSpec(claude, st.path, wslTarget, args, root, env, auth === 'api_key' && key ? ['ANTHROPIC_API_KEY'] : [], cfgDir)
+    } catch (err) {
+      rmSync(cfgDir, { recursive: true, force: true })
+      throw err
+    }
+    const proc = startClaudeProcess({ ...spawnSpec, signal: h.signal, stdin })
     let text = ''
     let sawPartial = false
     let result: Extract<ClaudeEvent, { type: 'result' }> | null = null
@@ -2728,9 +2923,11 @@ export class AgentRuntime {
     // Claude oturumunda model seçimi Claude kademesine bırakılır (Haiku/Sonnet/seçilen); eski yönlendirici Claude'u
     // aday olarak görmediği için oturumu yerel modele çevirmesin
     if (run.mode === 'intelligent' && !cfg.centralModel && before.providerId !== 'claude-agent') await this.autoRoute(run, task)
+    h.signal.throwIfAborted()
     const after = repos.sessions.get(run.sessionId)
     const autoSwitched = before.providerId !== after.providerId || before.modelId !== after.modelId
     const central = await this.resolveCentral(run.sessionId, run)
+    h.signal.throwIfAborted()
     if (central.kind === 'native') run.model = central.ref
     run.cloud = central.locality === 'cloud'
     this.tracker.update(h.id, central.kind === 'claude' ? { providerId: 'anthropic', modelId: central.ref.modelId !== 'default' ? central.ref.modelId : settings.get().claudeAgent.model || null, backend: 'claude-agent' } : { providerId: central.ref.providerId, modelId: central.ref.modelId })
@@ -2774,6 +2971,7 @@ export class AgentRuntime {
       log.warn(`merkezi model kararı kaydedilemedi: ${err instanceof Error ? err.message : String(err)}`)
       return null
     })
+    h.signal.throwIfAborted()
     let mainLinked = false
     const engine = new Orchestrator({
       messages: (sid) => repos.messages.list(sid),
@@ -2832,12 +3030,12 @@ export class AgentRuntime {
           const { final } = await this.claudeLoop(run, h, { role: null, task, instruction: this.recentContext(run.sessionId), images: this.userImages(lastUserMsg) }, run.sessionId, {
             lockOwner: owner,
             parentToolCallId: null,
-            maxSteps: settings.get().claudeAgent.maxTurns,
+            maxSteps: 0, // orkestrasyon/planlama ajanı adım sınırından muaf
             model
           })
           return final
         }
-        const { final } = await this.agentLoop(run, { historySessionId: run.sessionId, recordSessionId: run.sessionId, role: null, maxSteps: settings.get().agent.maxSteps, task, lockOwner: owner, agent: h, model: run.model })
+        const { final } = await this.agentLoop(run, { historySessionId: run.sessionId, recordSessionId: run.sessionId, role: null, maxSteps: 0, task, lockOwner: owner, agent: h, model: run.model })
         return final
       },
       runAgent: (a, o) => this.runSubagentCore(run, a, { parentAgentId: h.id, toolCallId: null, retryOf: null, parentDepth: 0, model: o.model, reuseSessionId: o.reuseSessionId, onAgent: o.onAgent }),

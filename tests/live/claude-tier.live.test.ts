@@ -43,7 +43,7 @@ describe.skipIf(!comp.allowed)('gerçek Claude kademesi (Intelligent, abonelik)'
       permissions: { defaultMode: 'auto' },
       modes: { default: 'intelligent' },
       orchestrator: { enabled: true, planApproval: 'auto' },
-      claudeAgent: { dataAck: true, maxTurns: 4, authMode: 'subscription', subscriptionAttest: { commercialTerms: true, ownAccount: true, at: Date.now() } }
+      claudeAgent: { dataAck: true, authMode: 'subscription', subscriptionAttest: { commercialTerms: true, ownAccount: true, at: Date.now() } }
     })
     const agent = new AgentRuntime({
       repos,

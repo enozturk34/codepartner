@@ -49,7 +49,7 @@ settings.update({
   modes: { default: 'intelligent' },
   orchestrator: { enabled: true, centralModel: null, planApproval: 'auto', maxTasks: 4, maxAgents: 4, maxConcurrent: 2 },
   routing: { enabled: true },
-  agent: { subagentMaxSteps: 8, maxSteps: 10 }
+  
 })
 const ptys = new PtyManager({ onData: () => {}, onExit: () => {} })
 const requests: Array<{ model: string; system: string }> = []

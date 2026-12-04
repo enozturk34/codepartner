@@ -8,11 +8,26 @@ import type { RoutingDecision } from '@shared/routing-types'
 import type { RoutingRow } from '../../persistence/routing-repo'
 import type { OrchestrationRecord } from '../orchestrator/engine'
 import type { DecideInput, ModelRouter } from './service'
-import { pickFallback } from './fallback'
+import { formatResetTime, pickFallback } from './fallback'
 import { sameRef } from './select'
 import { claudeTierFor } from './claude-tier'
 
 export const CLAUDE_AGENT_REF: ModelRef = { providerId: 'claude-agent', modelId: 'default' }
+
+// Hız sınırı (429) bekleme süresi: süre dolana kadar model yedek adayı sayılmaz
+const RATE_LIMIT = /HTTP\s*429|rate.?limit|too many requests/i
+const RATE_LIMIT_COOLDOWN_MS = 2 * 60_000
+const rateLimitedUntil = new Map<string, number>()
+const refKey = (r: ModelRef): string => `${r.providerId}/${r.modelId}`
+const isCoolingDown = (r: ModelRef): boolean => {
+  const until = rateLimitedUntil.get(refKey(r))
+  if (until === undefined) return false
+  if (until <= Date.now()) {
+    rateLimitedUntil.delete(refKey(r))
+    return false
+  }
+  return true
+}
 
 /** Kararın görev kartında gösterilen özeti */
 export function summarizeDecision(d: RoutingDecision, decisionId: string, blocked: boolean, fallbacks: PlanTaskRouting['fallbacks'] = []): PlanTaskRouting {
@@ -205,10 +220,18 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
       // 1.0.6: Claude Code görevi başka sağlayıcıya (ör. ücretli OpenRouter) kendiliğinden aktarılmaz
       if (failed.providerId === 'claude-agent') return null
       // Aşama 10.7: hesap politikası engeli tanınır; engellenen modeller yedek olarak seçilmez
-      const accountBlocked = c.router.markAccountBlocked(failed, error)
+      // Günlük ücretsiz kota (hesap bazlı): sağlayıcının TÜM :free modelleri sıfırlanmaya kadar elenir; bekleme/tekrar yok
+      const quota = c.router.markDailyQuota(failed, error)
+      const accountBlocked = c.router.markAccountBlocked(failed, error) || !!quota
+      // Geçici hız sınırına takılan model kısa süre yedek adayı olmaz (aynı modele geri dönülmez)
+      if (!quota && RATE_LIMIT.test(error)) rateLimitedUntil.set(refKey(failed), Date.now() + RATE_LIMIT_COOLDOWN_MS)
       const cands = row.decision.candidates
-      const isAvailable = (r: ModelRef): boolean => (!c.fallbackAllowed || c.fallbackAllowed(r)) && !c.router.accountBlockReason(r, cands.find((x) => sameRef(x.ref, r))?.estimatedCostUsd === 0)
+      const isFree = (r: ModelRef): boolean => cands.find((x) => sameRef(x.ref, r))?.estimatedCostUsd === 0
+      const isAvailable = (r: ModelRef): boolean =>
+        !isCoolingDown(r) && (!c.fallbackAllowed || c.fallbackAllowed(r)) && !c.router.accountBlockReason(r, isFree(r)) && !c.router.quotaReason(r, isFree(r) && r.providerId === failed.providerId)
       const fb = pickFallback(row.decision, failed, { tried: row.fallbacks.map((f) => f.from), isAvailable, accountBlocked })
+      if (quota && fb.action === 'stop') fb.reason = `${failed.providerId} günlük ücretsiz model kotası doldu (sıfırlanma: ${formatResetTime(quota.resetAt)}); kuralara uyan başka yedek model yok. Kredi ekleyin, yerel bir model (Ollama) kurup seçin veya sıfırlanmayı bekleyin.`
+      else if (quota && fb.action === 'switch') fb.reason = `Günlük ücretsiz kota doldu (${failed.providerId}/${failed.modelId}); ${fb.to.label} modeline geçildi.`
       const ev = { from: failed, to: fb.action === 'switch' ? fb.to.ref : null, reason: fb.reason, at: Date.now() }
       c.router.update(row.id, { fallback: ev, ...(fb.action === 'switch' ? { chosen: fb.to.ref, estimatedCostUsd: fb.to.estimatedCostUsd } : {}) })
       t.routing = { ...t.routing!, fallbacks: [...t.routing!.fallbacks, ev] }

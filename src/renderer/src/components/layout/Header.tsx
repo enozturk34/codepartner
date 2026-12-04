@@ -82,7 +82,7 @@ export function Header() {
           data-testid="computer-stop"
           onClick={() => void stopComputer()}
           className="flex h-7 shrink-0 animate-pulse items-center gap-1.5 whitespace-nowrap rounded-md border border-danger/60 bg-danger/20 px-2 text-[12px] font-semibold text-danger"
-          title="Ajan şu anda tarayıcı veya masaüstü üzerinde işlem yapıyor. Durdurmak için tıklayın ya da Ctrl+Alt+Q'ya basın (CodePartner arka plandayken de çalışır)."
+          title="Ajan şu anda tarayıcı veya masaüstü üzerinde işlem yapıyor. Durdurmak için tıklayın ya da Ctrl+Shift+Q'ya basın (CodePartner arka plandayken de çalışır)."
         >
           <OctagonX className="size-3.5" /> Bilgisayar kontrolü çalışıyor · Durdur
         </button>
@@ -90,7 +90,7 @@ export function Header() {
         <button
           onClick={() => openSettings('computer')}
           className="shrink-0"
-          title="Bilgisayar kontrolü açık: ajan izin moduna göre tarayıcı ve masaüstü uygulamalarını kullanabilir. Acil durdurma: Ctrl+Alt+Q"
+          title="Bilgisayar kontrolü açık: ajan izin moduna göre tarayıcı ve masaüstü uygulamalarını kullanabilir. Acil durdurma: Ctrl+Shift+Q"
         >
           <Badge tone="warn">
             <Monitor className="size-3" /> <span className="hidden 2xl:inline">Bilgisayar kontrolü açık</span>

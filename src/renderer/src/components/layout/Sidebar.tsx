@@ -35,7 +35,6 @@ import { Button } from '../ui/button'
 import { ConfirmDialog, Dialog, Input, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../ui/primitives'
 import { groupSessions, type SessionItem } from '@shared/session-order'
 import { Logo } from './Logo'
-import { NewChatMenu } from './NewChatMenu'
 import { RemoveProjectDialog } from './RemoveProjectDialog'
 
 export function Sidebar() {
@@ -65,7 +64,9 @@ export function Sidebar() {
       </div>
 
       <div className="px-3 pb-2">
-        <NewChatMenu />
+        <Button variant="primary" className="w-full justify-start" data-testid="new-chat" title="Yeni sohbet (Ctrl+N)" onClick={() => app.startNewChat()}>
+          <Plus /> Yeni sohbet
+        </Button>
       </div>
 
       <div className="px-3 pb-3">
@@ -412,8 +413,13 @@ function ProjectSwitcher() {
 function ProjectRow({ project, active }: { project: Project; active: boolean }) {
   const app = useApp()
   const [confirm, setConfirm] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   return (
     <div
+      onContextMenu={(e) => {
+        e.preventDefault()
+        setMenuOpen(true)
+      }}
       className={cn(
         'group flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] hover:bg-hover',
         active ? 'bg-hover text-fg' : 'text-muted'
@@ -423,7 +429,7 @@ function ProjectRow({ project, active }: { project: Project; active: boolean }) 
         <FolderOpen className="size-4 shrink-0" />
         <span className="truncate">{project.name}</span>
       </button>
-      <Menu>
+      <Menu open={menuOpen} onOpenChange={setMenuOpen}>
         <MenuTrigger asChild>
           <button className="opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100" aria-label="Proje işlemleri">
             <MoreHorizontal className="size-4" />
@@ -494,6 +500,8 @@ function SessionRow({ item, active, onOpen }: { item: SessionItem; active: boole
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(session.title)
   const [confirm, setConfirm] = useState(false)
+  // 1.0.10: sağ tıklayınca da aynı menü açılır (üç nokta düğmesiyle aynı işlemler)
+  const [menuOpen, setMenuOpen] = useState(false)
 
   // Enter ya da kutudan çıkınca kaydedilir (yazılan ad kaybolmaz); Esc vazgeçer
   const commit = (): void => {
@@ -538,6 +546,10 @@ function SessionRow({ item, active, onOpen }: { item: SessionItem; active: boole
       data-pinned={session.pinnedAt ? 'true' : 'false'}
       data-archived={session.archivedAt ? 'true' : 'false'}
       title={sourceTitle ? `Dal: ${sourceTitle}` : undefined}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        setMenuOpen(true)
+      }}
       className={cn(
         'group flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] hover:bg-hover',
         depth === 1 && 'ml-4',
@@ -556,7 +568,7 @@ function SessionRow({ item, active, onOpen }: { item: SessionItem; active: boole
         <SessionStatus sessionId={session.id} />
         <span className="shrink-0 text-[11px] text-subtle group-hover:hidden">{relativeTime(session.updatedAt)}</span>
       </button>
-      <Menu>
+      <Menu open={menuOpen} onOpenChange={setMenuOpen}>
         <MenuTrigger asChild>
           <button className="hidden group-hover:block data-[state=open]:block" aria-label="Sohbet işlemleri" data-testid="session-menu">
             <MoreHorizontal className="size-4" />

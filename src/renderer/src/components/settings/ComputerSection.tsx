@@ -45,7 +45,7 @@ function EnableDialog({ open, onOpenChange, onConfirm }: { open: boolean; onOpen
           <li>Parola/kart alanları, güvenlik ve parola yöneticisi uygulamaları ile CodePartner'ın kendi penceresi her zaman engellidir.</li>
           <li>Ekran görüntüleri bulut modele gönderilmeden önce onayınız istenir.</li>
           <li>
-            Acil durdurma: <kbd className="rounded border border-border px-1 font-mono">Ctrl+Alt+Q</kbd> — CodePartner arka plandayken bile tüm görevleri durdurur.
+            Acil durdurma: <kbd className="rounded border border-border px-1 font-mono">Ctrl+Shift+Q</kbd> — CodePartner arka plandayken bile tüm görevleri durdurur.
           </li>
         </ul>
         <label className="flex cursor-pointer items-start gap-2 rounded-md border border-warning/30 bg-warning/5 p-2.5 text-fg">

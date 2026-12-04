@@ -59,10 +59,28 @@ function Row({ label, value, testId }: { label: string; value: string; testId?: 
 const totals = (t: UsageWindowTotals) => (t.runs ? `${t.runs} çalıştırma · ${formatTokens(t.inputTokens + t.outputTokens)} token` : 'yok')
 const usd = (v: number | null) => (v === null ? 'bildirilmedi' : formatCost(v))
 
-export function OpenRouterPanel({ or }: { or: AccountUsageReport['openrouter'] }) {
+/** Türkiye saati (UTC+3): bilgisayarın saat diliminden bağımsız */
+export function fmtTr(ms: number): string {
+  const d = new Date(ms)
+  const fmt = (o: Intl.DateTimeFormatOptions) => d.toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', ...o })
+  const isToday = fmt({ dateStyle: 'short' }) === new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', dateStyle: 'short' })
+  return `${isToday ? 'bugün' : fmt({ day: 'numeric', month: 'long' })} ${fmt({ hour: '2-digit', minute: '2-digit' })} (TR saati)`
+}
+
+function untilText(ms: number): string {
+  const m = Math.max(1, Math.round((ms - Date.now()) / 60_000))
+  return m < 60 ? `${m} dk` : `${Math.floor(m / 60)} sa ${m % 60} dk`
+}
+
+export function OpenRouterPanel({ or, freeQuota }: { or: AccountUsageReport['openrouter']; freeQuota?: AccountUsageReport['freeQuota'] }) {
   return (
     <div data-testid="account-openrouter" data-status={or.status} className="rounded-md border border-border bg-panel-2 p-2.5">
       <div className="mb-1 text-[12px] font-semibold">OpenRouter</div>
+      {freeQuota?.exhausted && (
+        <div data-testid="or-free-quota-exhausted" className="mb-1.5 rounded-md border border-danger/40 bg-danger/10 p-2 text-[12px] text-danger">
+          Günlük ücretsiz model kotası doldu (tüm :free modeller ortak). {freeQuota.resetAt ? `Yeniden kullanılabilir: ${fmtTr(freeQuota.resetAt)} · ${untilText(freeQuota.resetAt)} sonra sıfırlanır.` : 'Sıfırlanma zamanı bilinmiyor.'}
+        </div>
+      )}
       {or.status === 'no_key' && <div className="text-[12px] text-muted">API anahtarı yok (Ayarlar → Sağlayıcılar).</div>}
       {or.status === 'error' && <div className="text-[12px] text-danger">Kullanım alınamadı: {or.error}</div>}
       {or.status === 'ok' && (
@@ -166,7 +184,7 @@ export function AccountUsage() {
       {r ? (
         <div className="grid gap-2 md:grid-cols-2">
           <ClaudePanel c={r.claude} />
-          <OpenRouterPanel or={r.openrouter} />
+          <OpenRouterPanel or={r.openrouter} freeQuota={r.freeQuota} />
         </div>
       ) : (
         <div className="text-[12px] text-muted">{loading ? 'Yükleniyor…' : 'Hesap kullanımı alınamadı.'}</div>

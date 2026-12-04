@@ -166,6 +166,7 @@ const askE2E = (b: Body): ScriptedTurn => {
 }
 const orchRoute = (b: Body): ScriptedTurn | null => {
   const sys = String(b.messages?.[0]?.content ?? '')
+  if (JSON.stringify(b.messages ?? []).includes('KLASORSUZ-E2E')) return { text: 'KLASORSUZ-E2E yanıtı: klasör seçmeden sohbet çalışıyor.' }
   // Yalnızca son kullanıcı isteği ASK-E2E ise (sonraki adımların sohbetleri betikten yürür)
   const lastUser = [...(b.messages ?? [])].reverse().find((m) => m.role === 'user')
   if (lastUser && JSON.stringify(lastUser.content).includes('ASK-E2E') && !sys.startsWith('Sen bir konuşma özetleyicisisin')) return askE2E(b)
@@ -1000,8 +1001,8 @@ try {
     const main = page.locator('main')
     assert.equal(/claude auth login/.test(await main.innerText()), false, 'kullanıcıdan komut yazması istenmemeli')
     const txt = await auth.innerText()
-    // 1.0.7: efor seçimi (ana görev / alt ajanlar); alt ajan varsayılanı orta
-    assert.equal(await page.getByTestId('claude-subagent-effort').inputValue(), 'medium')
+    // 1.0.7: efor seçimi (alt ajanlar ana ajanın eforunu kullanır)
+    assert.equal(await page.getByTestId('claude-subagent-effort').count(), 0)
     assert.equal(await page.getByTestId('claude-effort').inputValue(), 'default')
     await page.getByTestId('claude-effort').selectOption('high')
     await page.waitForFunction(async () => {
@@ -1935,7 +1936,7 @@ try {
     assert.equal(r!.bad, false)
   })
 
-  await step('Yeni sohbet önce klasör sorar: arama, son kullanılanlar (mevcut işaretli), Klasör aç…; Ctrl+N aynı menüyü açar', async () => {
+  await step('Yeni sohbet ekranı (1.0.10): menü/soru yok; son klasörler ve Klasör seç…; klasör seçilmezse klasörsüz; oturum ilk mesajla oluşur; Ctrl+N; sohbete sağ tık menüsü', async () => {
     const count = async (): Promise<number> =>
       page.evaluate(async () => {
         const p = await window.codepartner.invoke('projects:list')
@@ -1943,29 +1944,32 @@ try {
         return s && s.ok ? s.data.length : -1
       })
     const before = await count()
-    await page.getByTestId('new-chat').click()
-    await page.getByTestId('new-chat-search').waitFor()
-    await page.getByTestId('new-chat-open-folder').waitFor()
-    // Menü açılınca oturum oluşturulmaz (klasör seçilmeden)
-    assert.equal(await count(), before)
-    const folders = page.getByTestId('new-chat-folder')
-    assert.ok((await folders.count()) >= 1)
-    assert.match(await folders.first().innerText(), /demo-proje/)
-    await page.getByTestId('new-chat-search').fill('yok-boyle-klasor')
-    await page.getByText('Eşleşen klasör yok.').waitFor()
-    await page.getByTestId('new-chat-search').fill('demo')
-    await page.screenshot({ path: path.join(shots, '55-new-chat-folder.png') })
-    await folders.first().click()
-    await page.getByTestId('new-chat-search').waitFor({ state: 'detached' })
-    const t0 = Date.now()
-    while ((await count()) !== before + 1 && Date.now() - t0 < 5000) await page.waitForTimeout(100)
-    assert.equal(await count(), before + 1)
-    // Ctrl+N: aynı menü; Enter mevcut aramanın ilk sonucunu seçer, Escape kapatır
-    await page.keyboard.press('Control+n')
-    await page.getByTestId('new-chat-search').waitFor()
+    // Sağ tık: üç nokta menüsüyle aynı işlemler
+    await page.getByTestId('session-row').first().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Yeniden adlandır' }).waitFor()
+    await page.getByRole('menuitem', { name: 'Sil' }).waitFor()
     await page.keyboard.press('Escape')
-    await page.getByTestId('new-chat-search').waitFor({ state: 'detached' })
-    assert.equal(await count(), before + 1)
+    await page.getByRole('menuitem', { name: 'Yeniden adlandır' }).waitFor({ state: 'detached' })
+    // Yeni sohbet: doğrudan yazma ekranı, klasör seçili değil
+    await page.getByTestId('new-chat').click()
+    await page.getByTestId('new-chat-view').waitFor()
+    await page.getByTestId('new-chat-no-folder').waitFor()
+    await page.getByTestId('new-chat-pick-folder').waitFor()
+    assert.equal(await count(), before, 'ekran açılınca oturum oluşturulmaz')
+    const recent = page.getByTestId('new-chat-recent').filter({ hasText: 'demo-proje' })
+    await recent.first().click()
+    assert.match(await page.getByTestId('new-chat-chosen').innerText(), /demo-proje/)
+    await page.screenshot({ path: path.join(shots, '55-new-chat.png') })
+    await page.getByTestId('new-chat-clear-folder').click()
+    await page.getByTestId('new-chat-no-folder').waitFor()
+    // Ctrl+N aynı ekranı açar; bir sohbete tıklayınca ekran kapanır
+    await page.getByTestId('session-row').first().click()
+    await page.getByTestId('new-chat-view').waitFor({ state: 'detached' })
+    await page.keyboard.press('Control+n')
+    await page.getByTestId('new-chat-view').waitFor()
+    await page.getByTestId('session-row').first().click()
+    await page.getByTestId('new-chat-view').waitFor({ state: 'detached' })
+    assert.equal(await count(), before)
     // Sonraki adımlar (yeniden başlatma) önceki sohbeti bekler: test için oluşturulan boş sohbet silinir
     await page.evaluate(async () => {
       const p = await window.codepartner.invoke('projects:list')
@@ -2409,11 +2413,14 @@ try {
     assert.equal(await rowById(forkId).count(), 0)
   })
 
-  await step('Klasörsüz sohbet (1.0.9): "Yeni sohbet" menüsünden klasör seçmeden sohbet açılır; uygulamanın genel çalışma klasörü kullanılır; sürüm kenar çubuğunda görünür', async () => {
+  await step('Klasörsüz sohbet (1.0.9/1.0.10): yeni sohbet ekranında klasör seçmeden yazınca sohbet açılır; uygulamanın genel çalışma klasörü kullanılır; sürüm kenar çubuğunda görünür', async () => {
     assert.match(await page.getByTestId('app-version').innerText(), /CodePartner \d+\.\d+\.\d+/)
     await page.getByTestId('new-chat').click()
-    await page.getByTestId('new-chat-general').click()
-    await page.getByPlaceholder(/CodePartner'a bir görev verin/).waitFor({ timeout: 10000 })
+    await page.getByTestId('new-chat-view').waitFor()
+    const box = page.getByTestId('new-chat-view').getByPlaceholder(/CodePartner'a bir görev verin/)
+    await box.fill('KLASORSUZ-E2E: merhaba')
+    await box.press('Enter')
+    await page.getByText('KLASORSUZ-E2E yanıtı: klasör seçmeden sohbet çalışıyor.').first().waitFor({ timeout: 20000 })
     const info = await page.evaluate(async () => {
       const list = await window.codepartner.invoke('projects:list')
       const p = list.ok ? list.data.find((x) => x.name === 'Genel sohbetler') : undefined

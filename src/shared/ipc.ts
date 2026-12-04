@@ -156,7 +156,7 @@ export interface InvokeMap {
   /** 1.0.2: sesli mesaj — yerel Whisper durumu ve kaydı yazıya çevirme */
   'voice:sttStatus': { in: { refresh?: boolean }; out: { available: boolean; python: string | null; model: string; reason: string | null } }
   'voice:transcribe': { in: { audioBase64: string; mime: string; language?: string }; out: { text: string; seconds: number; language: string; elapsed: number } }
-  'chat:cancel': { in: { requestId: string }; out: { cancelled: boolean } }
+  'chat:cancel': { in: { requestId?: string; sessionId?: string }; out: { cancelled: boolean } }
 
   'agent:approve': { in: { toolCallId: string; decision: ApprovalDecision }; out: { ok: boolean } }
   /** ask_user sorusunun yanıtı (seçenek etiketi ya da serbest metin) */
@@ -245,6 +245,7 @@ export interface InvokeMap {
   }
   'terminal:kill': { in: { id: string }; out: void }
   'terminal:list': { in: void; out: TerminalInfo[] }
+  'wsl:status': { in: { refresh?: boolean }; out: { available: boolean; version: number | null; defaultDistro: string | null; distros: Array<{ name: string; default: boolean; version: number; state: string }> } }
 
   // ---------- Ajan Yönetim Merkezi (Aşama 9.0) ----------
   'agents:list': { in: { filters: UsageFilters; limit?: number }; out: AgentView[] }
@@ -401,7 +402,7 @@ export interface EventMap {
   'terminal:exit': { id: string; exitCode: number }
   'terminal:created': TerminalInfo
   'chat:event': ChatStreamEvent
-  /** Genel kısayolla (Ctrl+Alt+Q) acil durdurma yapıldı */
+  /** Genel kısayolla (Ctrl+Shift+Q) acil durdurma yapıldı */
   'computer:stopped': { stopped: number }
   /** Ajan durum/olay güncellemesi (canlı aktarım) */
   'agents:event': AgentLiveEvent
@@ -519,6 +520,7 @@ export const INVOKE_CHANNELS = [
   'terminal:create',
   'terminal:kill',
   'terminal:list',
+  'wsl:status',
   'agents:list',
   'agents:get',
   'agents:control',

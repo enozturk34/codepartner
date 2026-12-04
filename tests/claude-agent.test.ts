@@ -434,7 +434,7 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     const e = setup({ mode: 'auto', cli: { supportsEffort: true } })
     const settings = (e.agent as unknown as { d: { settings: SettingsService } }).d.settings
     expect(settings.get().claudeAgent.effort).toBe('default')
-    expect(settings.get().claudeAgent.subagentEffort).toBe('medium')
+    expect((settings.get().claudeAgent as unknown as Record<string, unknown>).subagentEffort).toBeUndefined()
     settings.update({ modes: { default: 'manual' }, claudeAgent: { effort: 'high' } })
     const pid = e.repos.sessions.get(e.sessionId).projectId!
     const s = e.repos.sessions.create(pid, 'claude-effort', 'claude-agent', 'opus')

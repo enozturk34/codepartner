@@ -235,6 +235,13 @@ export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBa
     conv = build()
     compacted = true
   }
+  // 3) Hâlâ sığmıyorsa son turdakiler dahil tüm araç çıktılarını giderek daha sert kırp
+  for (const limit of [4000, 1500, 500]) {
+    if (sysTokens + size(conv) <= budgetTokens) break
+    msgs = msgs.map((m) => (m.role === 'tool' && m.content.length > limit ? { ...m, content: `${m.content.slice(0, limit)}\n… (araç çıktısı bağlam sınırı nedeniyle kısaltıldı)` } : m))
+    conv = build()
+    compacted = true
+  }
   const sys = compacted ? `${system}\n\n(Not: Önceki konuşmanın bir kısmı bağlam sınırı nedeniyle kısaltıldı veya çıkarıldı.)` : system
   return { messages: [{ role: 'system', content: sys }, ...conv], estimatedTokens: estimateTokens(sys) + size(conv), compacted }
 }

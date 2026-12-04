@@ -87,8 +87,7 @@ describe('Gerçek Claude Code CLI', () => {
         backends: { research: 'native', code: 'claude-agent', test: 'native', review: 'native' },
         dataAck: true,
         model: env('CP_CLAUDE_MODEL') ?? '',
-        maxTurns: 6,
-        authMode: AUTH,
+            authMode: AUTH,
         subscriptionAttest: { commercialTerms: env('CP_ATTEST_COMMERCIAL') === '1', ownAccount: env('CP_ATTEST_OWN') === '1', at: Date.now() }
       }
     })

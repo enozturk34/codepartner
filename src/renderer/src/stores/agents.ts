@@ -25,7 +25,20 @@ export function toUsageFilters(f: AgentFilterState): UsageFilters {
   return from ? { ...clean, from } : clean
 }
 
+export type AgentGroupBy = 'none' | 'project' | 'session'
+const GROUP_KEY = 'codepartner.agents.groupBy'
+function loadGroupBy(): AgentGroupBy {
+  try {
+    const v = localStorage.getItem(GROUP_KEY)
+    return v === 'none' || v === 'session' ? v : 'project'
+  } catch {
+    return 'project'
+  }
+}
+
 interface AgentsState {
+  groupBy: AgentGroupBy
+  setGroupBy(g: AgentGroupBy): void
   tab: AgentsTab
   filters: AgentFilterState
   agents: AgentView[]
@@ -51,6 +64,15 @@ let detailTimer: ReturnType<typeof setTimeout> | null = null
 let summaryTimer: ReturnType<typeof setTimeout> | null = null
 
 export const useAgents = create<AgentsState>((set, get) => ({
+  groupBy: loadGroupBy(),
+  setGroupBy(groupBy) {
+    set({ groupBy })
+    try {
+      localStorage.setItem(GROUP_KEY, groupBy)
+    } catch {
+      /* yoksay */
+    }
+  },
   tab: 'agents',
   filters: { range: 'all' },
   agents: [],

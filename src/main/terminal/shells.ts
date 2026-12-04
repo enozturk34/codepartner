@@ -38,7 +38,7 @@ export function detectShells(): ShellSpec[] {
     { id: 'powershell', label: 'Windows PowerShell', file: winPs, args: ['-NoLogo'] },
     { id: 'pwsh', label: 'PowerShell 7', file: findOnPath('pwsh.exe'), args: ['-NoLogo'] },
     { id: 'cmd', label: 'Komut İstemi (CMD)', file: process.env.ComSpec ?? sys32('cmd.exe'), args: [] },
-    { id: 'wsl', label: 'WSL', file: sys32('wsl.exe'), args: [] }
+    { id: 'wsl', label: 'WSL (Linux)', file: sys32('wsl.exe'), args: [] }
   ]
   return cache
 }

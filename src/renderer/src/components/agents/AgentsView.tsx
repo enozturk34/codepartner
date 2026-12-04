@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Bot, Pause, Play, RefreshCw, RotateCcw, Square, Eye, Trash2, Wallet, AlertTriangle } from 'lucide-react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Bot, ChevronDown, ChevronRight, Pause, Play, RefreshCw, RotateCcw, Square, Eye, Trash2, Wallet, AlertTriangle } from 'lucide-react'
 import type { AgentEventRecord, AgentRoleId, AgentStatus, AgentView, BudgetScope, TokenTotals, UsageRecordView } from '@shared/types'
-import { ACTIVE_AGENT_STATUSES } from '@shared/types'
-import { useAgents, type AgentsTab, type DateRange } from '../../stores/agents'
+import { ACTIVE_AGENT_STATUSES, EMPTY_TOTALS, addTotals } from '@shared/types'
+import { useAgents, type AgentGroupBy, type AgentsTab, type DateRange } from '../../stores/agents'
 import { CreativeCapabilitiesTable } from '../creative/CreativeStudioView'
 import { useApp } from '../../stores/app'
 import { formatCost } from '../../stores/models'
@@ -291,10 +291,53 @@ function AgentsTabView() {
     return out
   }, [visible])
 
+  const groupBy = useAgents((s) => s.groupBy)
+  const setGroupBy = useAgents((s) => s.setGroupBy)
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const toggle = (key: string): void =>
+    setCollapsed((c) => {
+      const n = new Set(c)
+      if (!n.delete(key)) n.add(key)
+      return n
+    })
+  const sections = useMemo(() => {
+    type Section = { key: string; title: string; subtitle?: string; header: boolean; rows: typeof ordered; totals: TokenTotals }
+    if (groupBy === 'none') return [{ key: '__all', title: '', header: false, rows: ordered, totals: { ...EMPTY_TOTALS } }] as Section[]
+    const map = new Map<string, Section>()
+    for (const row of ordered) {
+      const a = row.a
+      let key: string
+      let title: string
+      let subtitle: string | undefined
+      if (groupBy === 'project') {
+        const name = a.projectName?.trim()
+        if (name || a.projectPath) {
+          key = `p:${a.projectPath ?? a.projectId ?? name}`
+          title = name || a.projectPath!.split(/[\\/]/).filter(Boolean).pop() || a.projectPath!
+          subtitle = a.projectPath ?? undefined
+        } else {
+          key = 'p:__other'
+          title = 'Diğer'
+          subtitle = 'Projesi bilinmeyen kayıtlar'
+        }
+      } else {
+        key = `s:${a.rootSessionId}`
+        title = a.sessionPrompt || a.sessionTitle || 'Bilinmeyen oturum'
+        title = title.length > 80 ? `${title.slice(0, 80)}…` : title
+        subtitle = [a.sessionTitle && a.sessionTitle !== title ? a.sessionTitle : '', a.projectName ?? ''].filter(Boolean).join(' · ') || undefined
+      }
+      let s = map.get(key)
+      if (!s) map.set(key, (s = { key, title, subtitle, header: true, rows: [], totals: { ...EMPTY_TOTALS } }))
+      s.rows.push(row)
+      s.totals = addTotals(s.totals, a.usage)
+    }
+    return [...map.values()].sort((x, y) => (x.key === 'p:__other' ? 1 : 0) - (y.key === 'p:__other' ? 1 : 0))
+  }, [ordered, groupBy])
+
   return (
     <div className="flex h-full min-h-0">
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex flex-wrap gap-1.5 px-4 py-2">
+        <div className="flex flex-wrap items-center gap-1.5 px-4 py-2">
           <button onClick={() => setGroup(null)} className={cn('rounded-full border px-2.5 py-0.5 text-[12px]', !group ? 'border-accent text-accent' : 'border-border text-muted')}>
             Tümü {agents.length}
           </button>
@@ -308,6 +351,18 @@ function AgentsTabView() {
               {g} {agents.filter((a) => st.includes(a.status)).length}
             </button>
           ))}
+          <div className="ml-auto flex items-center gap-1.5 text-[12px] text-muted">
+            <label className="flex cursor-pointer items-center gap-1">
+              <input data-testid="agents-group-toggle" type="checkbox" checked={groupBy !== 'none'} onChange={(e) => setGroupBy(e.target.checked ? 'project' : 'none')} />
+              Projeye göre grupla
+            </label>
+            {groupBy !== 'none' && (
+              <Select testId="agents-group-by" title="Gruplandır" value={groupBy} onChange={(v) => setGroupBy(v as AgentGroupBy)}>
+                <option value="project">Proje / Klasör</option>
+                <option value="session">Oturum</option>
+              </Select>
+            )}
+          </div>
         </div>
         <div className="min-h-0 flex-1 overflow-auto px-4 pb-4">
           {ordered.length === 0 ? (
@@ -329,7 +384,30 @@ function AgentsTabView() {
                 </tr>
               </thead>
               <tbody>
-                {ordered.map(({ a, depth }) => (
+                {sections.map((sec) => (
+                  <Fragment key={sec.key}>
+                    {sec.header && (
+                      <tr data-testid="agent-group-header" data-group-key={sec.key} onClick={() => toggle(sec.key)} className="cursor-pointer bg-panel-2 hover:bg-hover">
+                        <td colSpan={8} className="border-b border-border px-1 py-1.5">
+                          <div className="flex items-center gap-2">
+                            {collapsed.has(sec.key) ? <ChevronRight className="size-3.5 shrink-0 text-muted" /> : <ChevronDown className="size-3.5 shrink-0 text-muted" />}
+                            <span className="min-w-0 truncate text-[12px] font-medium" title={sec.title + (sec.subtitle ? `\n${sec.subtitle}` : '')}>
+                              {sec.title}
+                            </span>
+                            {sec.subtitle && (
+                              <span className="min-w-0 max-w-[320px] truncate text-[11px] text-subtle" title={sec.subtitle}>
+                                {sec.subtitle}
+                              </span>
+                            )}
+                            <span className="flex-1" />
+                            <span className="whitespace-nowrap text-[11px] text-muted">
+                              {sec.rows.length} kayıt · {tokenText(sec.totals)} token · {costText(sec.totals)}
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    {!collapsed.has(sec.key) && sec.rows.map(({ a, depth }) => (
                   <tr
                     key={a.id}
                     data-testid="agent-row"
@@ -374,6 +452,8 @@ function AgentsTabView() {
                       <AgentControls a={a} compact />
                     </td>
                   </tr>
+                    ))}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

@@ -22,11 +22,13 @@ import { UiaHost } from './computer/uia-host'
 import { BrowserManager } from './computer/browser'
 import { AttachmentStore } from './computer/attachments'
 import { McpManager } from './mcp/manager'
-import { claudeCliStatus, readSignature, type ClaudeCliStatus, type SignatureInfo } from './providers/claude-agent'
+import { claudeCliStatus, currentClaudeWsl, readSignature, type ClaudeCliStatus, type SignatureInfo } from './providers/claude-agent'
 import { secretNameFor } from './providers/registry'
 
-const STOP_SHORTCUT = 'CommandOrControl+Alt+Q'
-const STOP_SHORTCUT_LABEL = 'Ctrl+Alt+Q'
+// Not: Ctrl+Alt kombinasyonları kullanılmamalı. Windows'ta AltGr = Ctrl+Alt olduğundan
+// genel kısayol AltGr ile yazılan karakterleri (ör. Türkçe Q klavyede AltGr+Q = @) sistem genelinde yutar.
+const STOP_SHORTCUT = 'CommandOrControl+Shift+Q'
+const STOP_SHORTCUT_LABEL = 'Ctrl+Shift+Q'
 import { IpcRouter } from './ipc/router'
 import { registerIpc } from './ipc/register'
 import { registerUpdateIpc } from './ipc/update'
@@ -129,10 +131,13 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     })
     const providers = new ProviderRegistry(settings, secrets, repos.customProviders)
     // Claude Code CLI durumu (kurulum/sürüm/giriş) — 60 sn önbellek
-    let cliCache: { at: number; value: ClaudeCliStatus } | null = null
+    // Çalışma ortamı WSL ise CLI durumu seçili dağıtımdaki Linux claude'dan okunur; önbellek ortama göre ayrılır
+    let cliCache: { at: number; env: string; value: ClaudeCliStatus } | null = null
     const claudeCli = async (refresh = false): Promise<ClaudeCliStatus> => {
-      if (!refresh && cliCache && Date.now() - cliCache.at < 60_000) return cliCache.value
-      cliCache = { at: Date.now(), value: await claudeCliStatus() }
+      const wsl = currentClaudeWsl()
+      const env = wsl ? `wsl:${wsl.distro}` : 'windows'
+      if (!refresh && cliCache && cliCache.env === env && Date.now() - cliCache.at < 60_000) return cliCache.value
+      cliCache = { at: Date.now(), env, value: await claudeCliStatus(undefined, null, wsl) }
       return cliCache.value
     }
     // İkili dosya imzası (yol değişmedikçe 10 dk önbellek)
@@ -361,7 +366,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
       }),
       getWindow: getMainWindow,
       appInfo: () => ({
-        version: app.getVersion(),
+        version: app.isPackaged ? app.getVersion() : devPackageVersion(),
         electron: process.versions.electron,
         node: process.versions.node,
         sqlite,
