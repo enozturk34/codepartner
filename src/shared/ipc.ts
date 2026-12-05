@@ -84,6 +84,7 @@ import type { EffectiveMode, FreeCatalogView, GuardEventView, ModeUsageReport, M
 import type { ResourceEvent, ResourceSettings, ResourceStatus, VramAdvice, VramEstimate } from './resource-types'
 import type { CreativeHealth, CreativeRouteDecision, CreativeStatus, CreativeTask } from './creative-types'
 import type { PMActionResult, PMChange, PMChangesPreview, PMFileContent, PMFileDiff, PMFilePreview, PMHistoryDetail, PMOverview } from './project-memory-types'
+import type { ReleaseNote } from './release-notes'
 
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string }
 
@@ -378,6 +379,8 @@ export interface InvokeMap {
   'update:check': { in: undefined; out: UpdateState }
   'update:download': { in: undefined; out: UpdateState }
   'update:install': { in: undefined; out: boolean }
+  /** GitHub sürüm notları; ağ yoksa null */
+  'update:releaseNotes': { in: undefined; out: ReleaseNote[] | null }
   'voice:status': { in: { health?: boolean }; out: VoiceStatus }
   'voice:install': { in: undefined; out: { started: boolean } }
   /** Sohbette sesli okuma: tek bir konuşma parçası (renderer parçalara böler) */
@@ -620,6 +623,7 @@ export const INVOKE_CHANNELS = [
   'update:check',
   'update:download',
   'update:install',
+  'update:releaseNotes',
   'voice:status',
   'voice:install',
   'voice:read',

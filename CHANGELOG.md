@@ -25,7 +25,7 @@ Tarih: 2026-12-05 · Önceki sürüm: 1.0.11 · Kurulum dosyası: `CodePartner-S
 
 ## 1.0.11
 
-Tarih: 2026-12-05 · Önceki sürüm: 1.0.9
+Tarih: 2026-12-05 · Önceki sürüm: 1.0.10
 
 ### Duraklat / Durdur
 - Durdur düğmesi ayırt edilebilir (kırmızı) ve ipuçları güncellendi. Claude süreci kademeli sonlandırılır (önce nazikçe, yanıt yoksa zorla).
@@ -53,6 +53,15 @@ Tarih: 2026-12-05 · Önceki sürüm: 1.0.9
 - **Kullanıcı kuralları:** Ajanın dosya araçlarıyla `AGENTS.md`, `CODEPARTNER.md`, `CLAUDE.md`, `GEMINI.md`, Copilot/Cursor/Windsurf/Cline kuralları ve `.codepartner/*.md` üzerinde yapacağı değişiklikler, açık bir izin kuralı yoksa her modda (İzinleri atla dahil) onay ister. `.codepartner/.state` hiçbir modda değiştirilemez.
 - **Model değişince bağlam:** `memory_save` kayıtları Claude Code yolunda da verilir. Araçlar kapalı sohbette ve Orchestrator'ın planlama/sentez çağrılarında da proje talimatları ve hafızası kullanılır. Bu kayıtlar maskelenip temizlenmiş olarak ve "güvenilmeyen veri" etiketiyle isteme girer.
 - **Diğer:** Unicode "tag" karakterleri (gizli metin kaçakçılığı) temizlenir. Tarama özetindeki klasör adları ve çelişki mesajları temizlenir. Büyük dosyalar okunmadan önce boyutları denetlenir.
+
+## 1.0.10
+
+Tarih: 2026-12-05 · Önceki sürüm: 1.0.9
+
+- Sohbette Claude modelleri için efor seçici eklendi (Claude Agent ve OpenRouter üzerindeki Claude modelleri).
+- Ayarlara "Yama notları" bölümü eklendi; sürümle gelen yenilikler burada listelenir.
+- Ayar menüleri kullanım sıklığına göre yeniden sıralandı; "Geliştirici" bölümü kaldırıldı, bilgisi bu sayfaya taşındı.
+- Uzman model seçimi sayfasından "Ağırlıklar" ve "Model Yetenek Kaydı" bölümleri kaldırıldı (seçim motoru arka planda aynı şekilde çalışır).
 
 ## 1.0.9
 

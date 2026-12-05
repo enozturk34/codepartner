@@ -421,6 +421,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'update:check': none,
   'update:download': none,
   'update:install': none,
+  'update:releaseNotes': none,
   'voice:status': z.object({ health: z.boolean().optional() }),
   'voice:install': none,
   'voice:read': z.object({ text: z.string().trim().min(1).max(2000) }),
