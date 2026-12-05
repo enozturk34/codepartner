@@ -151,15 +151,6 @@ export function Sidebar() {
         </Button>
         <Button
           variant="ghost"
-          data-testid="nav-creative"
-          className={cn('w-full justify-start', app.view === 'creative' && 'bg-hover text-fg')}
-          onClick={() => app.openView(app.view === 'creative' ? 'chat' : 'creative')}
-          title={t('shell.Sidebar.navCreativeTip')}
-        >
-          <Palette /> Creative Studio
-        </Button>
-        <Button
-          variant="ghost"
           data-testid="nav-usage"
           className={cn('w-full justify-start', app.view === 'usage' && 'bg-hover text-fg')}
           onClick={() => app.openView(app.view === 'usage' ? 'chat' : 'usage')}
@@ -167,7 +158,8 @@ export function Sidebar() {
         >
           <Wallet /> {t('shell.Sidebar.navUsage')}
         </Button>
-        <Button
+        {/* Proje Hafızası Ayarlar'dan açılır; burada yalnızca onay bekleyen öneri varken (ya da açıkken) görünür */}
+        {(pmPending > 0 || app.view === 'memory') && <Button
           variant="ghost"
           data-testid="nav-project-memory"
           className={cn('w-full justify-start', app.view === 'memory' && 'bg-hover text-fg')}
@@ -177,7 +169,7 @@ export function Sidebar() {
         >
           <Brain /> {t('shell.Sidebar.navMemory')}
           {pmPending > 0 && <span className="ml-auto rounded bg-warning/15 px-1.5 text-[10.5px] text-warning">{pmPending}</span>}
-        </Button>
+        </Button>}
         <SetupNavButton />
         <UpdateNavButton />
       </div>
@@ -640,6 +632,9 @@ function SetupNavButton() {
   const app = useApp()
   const missing = useSetup((s) => missingRecommended(s.status).length)
   const running = useSetup((s) => s.running)
+  const dismissed = useApp((s) => !!s.settings?.setup?.promptDismissedAt)
+  // Kurulum bir kez yapılan bir iş: Ayarlar → Kurulum'dan her zaman açılabilir, kenar çubuğunda yalnızca gerekince durur
+  if (!running && app.view !== 'setup' && (missing === 0 || dismissed)) return null
   return (
     <Button
       variant="ghost"

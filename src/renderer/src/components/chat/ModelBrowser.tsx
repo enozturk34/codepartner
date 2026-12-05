@@ -1,40 +1,45 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Brain, Cloud, Eye, Languages, Loader2, RefreshCw, Search, Wrench } from 'lucide-react'
+import { Brain, Cloud, Eye, Loader2, RefreshCw, Search, Wrench } from 'lucide-react'
 import type { ModelInfo, ModelRef, ProviderStatus } from '@shared/types'
 import { classifyModel, USE_CASES, type UseCase } from '@shared/model-use-cases'
+import { inPriceBand, inSizeBand, paramBillions, PRICE_BANDS, SIZE_BANDS, type PriceBand, type SizeBand } from '@shared/model-filters'
 import { call } from '../../lib/api'
-import { useT } from '../../lib/i18n'
+import { useLang, useT } from '../../lib/i18n'
 import { selectActiveSession, useApp } from '../../stores/app'
 import { formatPrice, useModels } from '../../stores/models'
 import { cn, formatTokens } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Dialog, Input } from '../ui/primitives'
 
-type Sort = 'name' | 'price' | 'context'
+type Sort = 'name' | 'price' | 'context' | 'size'
 const MAX_ROWS = 250
-const TR_PREF_KEY = 'cp.catalogTurkish'
 /** Üzerine gelinen modelle birlikte çevrilen sonraki açıklama sayısı (tek yerel model çağrısı) */
 const TR_LOOKAHEAD = 4
 /** Ana süreçteki 240 sn'lik sınırdan biraz uzun; arayüz bu süreden sonra beklemeyi bırakır */
 const TR_CLIENT_TIMEOUT_MS = 250_000
 
-/** Açıklama çevirisi için yerel model: Ollama (tercihen Gemma), yoksa LM Studio. Bulut modeli asla kullanılmaz. */
-export function pickTranslationModel(statuses: ProviderStatus[]): ModelRef | null {
+/** Çeviride tercih edilen ücretsiz bulut model aileleri (Türkçesi iyi olanlar önce) */
+const FREE_PREF = [/gemma/i, /llama-3\.3-70b|llama-4/i, /qwen/i, /deepseek/i, /mistral/i]
+
+/**
+ * Açıklama çevirisi için model: önce yerel (Ollama, tercihen Gemma; sonra LM Studio).
+ * Yerel model yoksa ve OpenRouter bağlıysa ücretsiz (":free") bir OpenRouter modeli. Ücretli model asla seçilmez.
+ */
+export function pickTranslationModel(statuses: ProviderStatus[], catalog: ModelInfo[] | null = null): ModelRef | null {
   for (const pid of ['ollama', 'lmstudio']) {
     const s = statuses.find((x) => x.providerId === pid && x.enabled && x.connected)
     if (!s || s.models.length === 0) continue
     const m = s.models.find((x) => /gemma/i.test(x.id)) ?? s.models[0]!
     return { providerId: pid, modelId: m.id }
   }
-  return null
-}
-
-const readPref = (): boolean => {
-  try {
-    return localStorage.getItem(TR_PREF_KEY) !== '0'
-  } catch {
-    return true
+  const or = statuses.find((x) => x.providerId === 'openrouter' && x.enabled && x.connected)
+  if (!or) return null
+  const free = (catalog ?? []).filter((m) => m.id.endsWith(':free') && !/vision|-vl\b|embed|guard/i.test(m.id))
+  for (const re of FREE_PREF) {
+    const m = free.find((x) => re.test(x.id))
+    if (m) return { providerId: 'openrouter', modelId: m.id }
   }
+  return free[0] ? { providerId: 'openrouter', modelId: free[0].id } : null
 }
 
 /** OpenRouter'ın dinamik kataloğunda arama/filtreleme yapılan model tarayıcısı */
@@ -50,13 +55,15 @@ export function ModelBrowser() {
   const [vision, setVision] = useState(false)
   const [useCase, setUseCase] = useState<UseCase | null>(null)
   const [sort, setSort] = useState<Sort>('name')
-  // Türkçe açıklamalar: yerel modelle çevrilir, ana süreçte önbelleğe alınır
-  const [turkish, setTurkish] = useState(readPref)
+  const [price, setPrice] = useState<PriceBand>('any')
+  const [size, setSize] = useState<SizeBand>('any')
+  // Türkçe arayüzde açıklamalar her zaman Türkçeye çevrilir (yerel model ya da ücretsiz bulut modeli); önbellek ana süreçte
+  const turkish = useLang((s) => s.lang) === 'tr'
   const [tr, setTr] = useState<Record<string, string>>({})
   const [trBusy, setTrBusy] = useState<Set<string>>(new Set())
   const [trError, setTrError] = useState<string | null>(null)
   const [hover, setHover] = useState<ModelInfo | null>(null)
-  const trModel = useMemo(() => pickTranslationModel(statuses), [statuses])
+  const trModel = useMemo(() => pickTranslationModel(statuses, orCatalog), [statuses, orCatalog])
   const queue = useRef<{ running: boolean; next: ModelInfo[] | null }>({ running: false, next: null })
 
   // Kullanım alanı sınıflandırması katalog değişince bir kez hesaplanır
@@ -78,14 +85,16 @@ export function ModelBrowser() {
       if (tools && m.capabilities.tools !== 'yes') return false
       if (vision && m.capabilities.vision !== 'yes') return false
       if (useCase && !cases.get(m.id)?.includes(useCase)) return false
+      if (!inPriceBand(m, price) || !inSizeBand(m, size)) return false
       const hay = `${m.id} ${m.displayName}`.toLowerCase()
       return words.every((w) => hay.includes(w))
     })
     const priceOf = (m: ModelInfo): number => (m.pricing ? m.pricing.prompt + m.pricing.completion : Number.POSITIVE_INFINITY)
+    const sizeOf = (m: ModelInfo): number => paramBillions(m) ?? -1
     return list.sort((a, b) =>
-      sort === 'price' ? priceOf(a) - priceOf(b) : sort === 'context' ? (b.capabilities.contextLength ?? 0) - (a.capabilities.contextLength ?? 0) : a.displayName.localeCompare(b.displayName)
+      sort === 'size' ? sizeOf(b) - sizeOf(a) : sort === 'price' ? priceOf(a) - priceOf(b) : sort === 'context' ? (b.capabilities.contextLength ?? 0) - (a.capabilities.contextLength ?? 0) : a.displayName.localeCompare(b.displayName)
     )
-  }, [orCatalog, cases, q, free, tools, vision, useCase, sort])
+  }, [orCatalog, cases, q, free, tools, vision, useCase, sort, price, size])
 
   // Görünen satırların önbellekteki çevirileri (model çağrısı yapılmaz)
   useEffect(() => {
@@ -149,16 +158,6 @@ export function ModelBrowser() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hover, turkish, trModel])
 
-  const toggleTurkish = (): void => {
-    const v = !turkish
-    setTurkish(v)
-    try {
-      localStorage.setItem(TR_PREF_KEY, v ? '1' : '0')
-    } catch {
-      // tercih yalnızca bu oturumda kalır
-    }
-  }
-
   const chip = (active: boolean, onClick: () => void, children: React.ReactNode, testId?: string) => (
     <button
       data-testid={testId}
@@ -180,7 +179,34 @@ export function ModelBrowser() {
           {chip(free, () => setFree(!free), t('chat2.ModelBrowser.free'), 'filter-free')}
           {chip(tools, () => setTools(!tools), <><Wrench className="size-3" /> {t('chat2.ModelBrowser.tools')}</>)}
           {chip(vision, () => setVision(!vision), <><Eye className="size-3" /> {t('chat2.ModelBrowser.vision')}</>)}
-          {chip(turkish, toggleTurkish, <><Languages className="size-3" /> {t('chat2.ModelBrowser.trDesc')}</>, 'catalog-turkish')}
+          <select
+            value={price}
+            onChange={(e) => setPrice(e.target.value as PriceBand)}
+            className={cn('h-8 rounded-md border border-border bg-panel-2 px-2 text-[12px] text-fg focus:outline-none', price !== 'any' && 'border-accent/50 text-accent')}
+            aria-label={t('chat2.ModelBrowser.price')}
+            title={t('chat2.ModelBrowser.priceHint')}
+            data-testid="filter-price"
+          >
+            {PRICE_BANDS.filter((b) => b.id !== 'free').map((b) => (
+              <option key={b.id} value={b.id}>
+                {t(`chat2.ModelBrowser.price.${b.id as Exclude<PriceBand, 'free'>}`)}
+              </option>
+            ))}
+          </select>
+          <select
+            value={size}
+            onChange={(e) => setSize(e.target.value as SizeBand)}
+            className={cn('h-8 rounded-md border border-border bg-panel-2 px-2 text-[12px] text-fg focus:outline-none', size !== 'any' && 'border-accent/50 text-accent')}
+            aria-label={t('chat2.ModelBrowser.size')}
+            title={t('chat2.ModelBrowser.sizeHint')}
+            data-testid="filter-size"
+          >
+            {SIZE_BANDS.map((b) => (
+              <option key={b.id} value={b.id}>
+                {t(`chat2.ModelBrowser.size.${b.id}`)}
+              </option>
+            ))}
+          </select>
           <select
             value={sort}
             onChange={(e) => setSort(e.target.value as Sort)}
@@ -190,6 +216,7 @@ export function ModelBrowser() {
             <option value="name">{t('chat2.ModelBrowser.sortName')}</option>
             <option value="price">{t('chat2.ModelBrowser.sortPrice')}</option>
             <option value="context">{t('chat2.ModelBrowser.sortContext')}</option>
+            <option value="size">{t('chat2.ModelBrowser.sortSize')}</option>
           </select>
           <Button size="icon-sm" variant="ghost" onClick={() => void loadCatalog(true)} disabled={orLoading} title={t('chat2.ModelBrowser.refresh')}>
             <RefreshCw className={cn(orLoading && 'animate-spin')} />
@@ -248,6 +275,7 @@ export function ModelBrowser() {
                   ))}
                 </div>
               </div>
+              <span className="w-12 shrink-0 text-right text-[11px] text-muted" title={t('chat2.ModelBrowser.size')}>{fmtParams(paramBillions(m))}</span>
               <span className="w-16 shrink-0 text-right text-[11px] text-muted">{m.capabilities.contextLength ? formatTokens(m.capabilities.contextLength) : '—'}</span>
               <span className={cn('w-36 shrink-0 text-right font-mono text-[11px]', m.free ? 'text-ok' : 'text-muted')}>
                 {m.free ? t('chat2.ModelBrowser.priceFree') : m.pricing ? `${formatPrice(m.pricing.prompt)} / ${formatPrice(m.pricing.completion)}` : t('chat2.ModelBrowser.priceVariable')}
@@ -260,6 +288,7 @@ export function ModelBrowser() {
           turkish={turkish}
           text={hover ? tr[hover.id] : undefined}
           busy={!!hover && trBusy.has(hover.id)}
+          cloud={trModel?.providerId === 'openrouter'}
           noModel={!trModel}
           error={trError}
         />
@@ -268,8 +297,11 @@ export function ModelBrowser() {
   )
 }
 
+/** 70 → "70B", 1500 → "1.5T", 0.5 → "500M", bilinmiyorsa — */
+const fmtParams = (b: number | null): string => (b === null ? '—' : b >= 1000 ? `${+(b / 1000).toFixed(1)}T` : b < 1 ? `${Math.round(b * 1000)}M` : `${+b.toFixed(1)}B`)
+
 /** Katalog altındaki açıklama alanı: üzerine gelinen modelin açıklaması (Türkçe çeviri hazırsa Türkçe) */
-function ModelDescription({ m, turkish, text, busy, noModel, error }: { m: ModelInfo | null; turkish: boolean; text?: string; busy: boolean; noModel: boolean; error: string | null }) {
+function ModelDescription({ m, turkish, text, busy, cloud, noModel, error }: { m: ModelInfo | null; turkish: boolean; text?: string; busy: boolean; cloud: boolean; noModel: boolean; error: string | null }) {
   const t = useT()
   // Markdown bağlantıları [metin](adres) yalnızca metin olarak gösterilir
   const plain = (s: string): string => s.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -284,7 +316,7 @@ function ModelDescription({ m, turkish, text, busy, noModel, error }: { m: Model
     note = noModel
       ? t('chat2.ModelBrowser.noTrModel')
       : busy
-        ? t('chat2.ModelBrowser.translating')
+        ? t(cloud ? 'chat2.ModelBrowser.translatingCloud' : 'chat2.ModelBrowser.translating')
         : error
           ? t('chat2.ModelBrowser.trFailed', { error })
           : null

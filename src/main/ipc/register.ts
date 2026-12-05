@@ -41,7 +41,7 @@ import { BENCHMARK_TASKS, BenchmarkRunner } from '../usage/benchmark'
 import type { CreativeRegistry } from '../creative/registry'
 import { CreativeError } from '../creative/adapter'
 import { CLAUDE_INSTALL_URL, subscriptionDisabledReason, claudeLogout, currentClaudeWsl, openOfficialLogin, subscriptionCompliance, type ClaudeCliStatus, type SignatureInfo } from '../providers/claude-agent'
-import type { DescriptionTranslator } from '../providers/description-translator'
+import { isFreeCloudModel, type DescriptionTranslator } from '../providers/description-translator'
 import type { ProjectMemoryService } from '../agent/project-memory'
 import { createLogger } from '../logger'
 import { mt } from '../agent/orchestrator/i18n'
@@ -825,7 +825,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   // Katalog açıklamaları: önbellekteki çeviriler hemen; eksikler yalnızca yerleşik yerel sağlayıcıyla (Ollama / LM Studio) çevrilir
   router.handle('catalog:translateDescriptions', S['catalog:translateDescriptions'], async ({ model, items }) => {
     if (!ctx.translator) return { translations: {}, error: mt('mm5.reg.translatorUnavailable') }
-    if (model && model.providerId !== 'ollama' && model.providerId !== 'lmstudio') {
+    if (model && model.providerId !== 'ollama' && model.providerId !== 'lmstudio' && !isFreeCloudModel(model)) {
       return { translations: ctx.translator.cached(items), error: mt('mm5.reg.translatorLocalOnly') }
     }
     return ctx.translator.translate(model ?? null, items)

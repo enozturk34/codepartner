@@ -27,10 +27,10 @@ import {
   Clapperboard,
   MemoryStick,
   Network,
-  Download
+  Download,
+  PackagePlus
 } from 'lucide-react'
 import { UpdateSection } from './UpdateSection'
-import { PatchNotesSection } from './AboutSections'
 import type { LocalProviderId, ProviderStatus, ShellId } from '@shared/types'
 import { toast } from '../../stores/toast'
 import { useApp, type SettingsSection } from '../../stores/app'
@@ -91,18 +91,19 @@ const NAV: NavItem[] = [
   { id: 'voice', label: 'nav.voice', icon: <AudioLines /> },
   { id: 'image', label: 'nav.image', icon: <ImageIcon /> },
   { id: 'video', label: 'nav.video', icon: <Clapperboard /> },
+  { id: 'creative', label: 'nav.creative', icon: <Palette /> },
   { id: 'computer', label: 'nav.computer', icon: <Monitor /> },
   { id: 'resources', label: 'nav.resources', icon: <MemoryStick /> },
   { id: 'caching', label: 'nav.caching', icon: <Database /> },
   // Seyrek kullanılanlar
   { id: 'notifications', label: 'nav.notifications', icon: <Bell /> },
   { id: 'shortcuts', label: 'nav.shortcuts', icon: <Keyboard /> },
-  { id: 'updates', label: 'nav.updates', icon: <Download /> },
-  { id: 'patchnotes', label: 'nav.patchnotes', icon: <ScrollText /> }
+  { id: 'setup', label: 'nav.setup', icon: <PackagePlus /> },
+  { id: 'updates', label: 'nav.updates', icon: <Download /> }
 ]
 
 export function SettingsView() {
-  const { settingsSection, openSettings, closeSettings } = useApp()
+  const { settingsSection, openSettings, closeSettings, openView } = useApp()
   return (
     <div className="flex min-h-0 flex-1">
       <nav className="w-[220px] shrink-0 overflow-y-auto border-r border-border p-2">
@@ -113,7 +114,7 @@ export function SettingsView() {
           <button
             key={n.id}
             disabled={!!n.phase}
-            onClick={() => openSettings(n.id as SettingsSection)}
+            onClick={() => (n.id === 'setup' || n.id === 'creative' ? openView(n.id) : openSettings(n.id as SettingsSection))}
             title={n.phase ? t('settings.nav.phaseTitle', { phase: n.phase }) : undefined}
             className={cn(
               'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] [&_svg]:size-4',
@@ -155,7 +156,6 @@ export function SettingsView() {
           {settingsSection === 'project' && <ProjectSection />}
           {settingsSection === 'terminal' && <TerminalSection />}
           {settingsSection === 'shortcuts' && <ShortcutsSection />}
-          {settingsSection === 'patchnotes' && <PatchNotesSection />}
         </div>
       </div>
     </div>

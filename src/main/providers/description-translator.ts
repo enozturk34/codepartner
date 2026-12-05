@@ -1,5 +1,6 @@
-// OpenRouter model açıklamalarının Türkçe çevirisi. Yalnızca YEREL bir modelle yapılır (ücretsiz, veri bilgisayardan çıkmaz);
-// sonuçlar açıklama metninin özetiyle önbelleğe alınır, açıklama değişince yeniden çevrilir.
+// OpenRouter model açıklamalarının Türkçe çevirisi. Önce YEREL model (Ollama / LM Studio) kullanılır; yoksa OpenRouter'daki
+// ÜCRETSİZ (":free") bir model. Gönderilen tek veri OpenRouter'ın herkese açık model açıklamalarıdır; ücretli model reddedilir.
+// Sonuçlar açıklama metninin özetiyle önbelleğe alınır, açıklama değişince yeniden çevrilir.
 import { createHash } from 'node:crypto'
 import type { ModelRef } from '@shared/types'
 import { streamChat, type StreamChatOptions } from './openai-compatible'
@@ -39,6 +40,9 @@ const SYSTEM = [
   'Markdown bağlantılarını [metin](adres) biçiminden çıkarıp yalnızca metni yaz. Açıklama ekleme, kısaltma yapma.',
   'Yalnızca aynı anahtarlarla bir JSON nesnesi döndür: {"<kimlik>": "<Türkçe çeviri>"}. JSON dışında hiçbir şey yazma.'
 ].join(' ')
+
+/** Bulutta yalnızca OpenRouter'ın ücretsiz modelleri (kimliği ":free" ile biter) çeviri için kabul edilir */
+export const isFreeCloudModel = (m: ModelRef): boolean => m.providerId === 'openrouter' && /:free$/.test(m.modelId)
 
 export const hashText = (s: string): string => createHash('sha1').update(s).digest('hex').slice(0, 12)
 
@@ -88,7 +92,7 @@ export class DescriptionTranslator {
     const todo = items.filter((it) => !have[it.id] && it.text.trim())
     if (!model || todo.length === 0) return { translations: have, error: null }
     const provider = this.d.resolve(model.providerId)
-    if (provider.locality !== 'local') return { translations: have, error: mt('mm5.prov.tr.localOnly') }
+    if (provider.locality !== 'local' && !isFreeCloudModel(model)) return { translations: have, error: mt('mm5.prov.tr.localOnly') }
     let error: string | null = null
     // Aynı açıklama için eşzamanlı istekler tek çağrıda birleşir
     const waits: Promise<void>[] = []
@@ -144,7 +148,8 @@ export class DescriptionTranslator {
     let lease: { release(outcome?: 'ok' | 'failed' | 'cancelled'): void } | null = null
     let outcome: 'ok' | 'failed' | 'cancelled' = 'ok'
     try {
-      if (this.d.acquire) {
+      // GPU sırası yalnızca yerel model için; bulut modeli bilgisayarın kaynaklarını kullanmaz
+      if (this.d.acquire && provider.locality === 'local') {
         const pending = this.d.acquire(model, `Katalog açıklaması çevirisi · ${model.modelId}`, ac.signal)
         // Zaman aşımı/iptal kazanırsa geç gelen kiralama hemen bırakılır
         pending.then(
@@ -155,7 +160,17 @@ export class DescriptionTranslator {
         )
         lease = await Promise.race([pending, aborted])
       }
-      await Promise.race([this.generate(model, provider, batch, ac.signal), aborted])
+      let missing = await Promise.race([this.generate(model, provider, batch, ac.signal), aborted])
+      // Küçük modeller toplu JSON'u bozabilir ya da bazı anahtarları atlayabilir: eksikler tek tek yeniden denenir
+      if (missing.length && batch.length > 1) {
+        const left: Array<{ id: string; text: string }> = []
+        for (const it of missing) {
+          const r = await Promise.race([this.generate(model, provider, [it], ac.signal).catch(() => [it]), aborted])
+          left.push(...r)
+        }
+        missing = left
+      }
+      if (missing.length === batch.length) throw new Error(mt('mm5.prov.tr.noValid'))
     } catch (err) {
       outcome = ac.signal.aborted && !timedOut ? 'cancelled' : 'failed'
       throw err
@@ -166,7 +181,8 @@ export class DescriptionTranslator {
     }
   }
 
-  private async generate(model: ModelRef, provider: TranslatorProvider, batch: Array<{ id: string; text: string }>, signal: AbortSignal): Promise<void> {
+  /** Çevirir ve önbelleğe yazar; çevrilemeyenleri döndürür */
+  private async generate(model: ModelRef, provider: TranslatorProvider, batch: Array<{ id: string; text: string }>, signal: AbortSignal): Promise<Array<{ id: string; text: string }>> {
     {
       const { Authorization: _a, ...headers } = provider.authHeaders()
       let text = ''
@@ -187,13 +203,14 @@ export class DescriptionTranslator {
         if (ev.type === 'text' && ev.delta) text += ev.delta
       }
       const got = parseTranslations(text, batch.map((it) => it.id))
-      if (Object.keys(got).length === 0) throw new Error(mt('mm5.prov.tr.noValid'))
+      if (Object.keys(got).length === 0) return batch
       const c = this.cache()
       for (const it of batch) if (got[it.id]) c[it.id] = { h: hashText(it.text), t: got[it.id]! }
       // Önbellek sınırı: en eski eklenenler atılır
       const keys = Object.keys(c)
       for (const k of keys.slice(0, Math.max(0, keys.length - MAX_CACHE))) delete c[k]
       this.d.kv.set(CACHE_KEY, c)
+      return batch.filter((it) => !got[it.id])
     }
   }
 }

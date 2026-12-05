@@ -8,6 +8,7 @@ import { useLang, useT } from '../../lib/i18n'
 import { Button } from '../ui/button'
 import { Switch } from '../ui/primitives'
 import { Card, Row, Title } from './parts'
+import { PatchNotes } from './AboutSections'
 
 const mb = (n: number, locale: string): string => `${(n / 1024 / 1024).toLocaleString(locale, { maximumFractionDigits: 1 })} MB`
 
@@ -102,6 +103,7 @@ export function UpdateSection() {
           </pre>
         </div>
       )}
+      <PatchNotes />
     </div>
   )
 }

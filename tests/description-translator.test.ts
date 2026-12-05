@@ -61,11 +61,37 @@ describe('katalog açıklaması çevirisi', () => {
     expect(calls).toHaveLength(2)
   })
 
-  it('bulut modeliyle çeviri yapılmaz (ücret ve veri çıkışı yok)', async () => {
+  it('yerel model yoksa OpenRouter ücretsiz (:free) modeliyle çevrilir; GPU sırası kullanılmaz', async () => {
+    const { d, calls, leases } = deps()
+    const r = await new DescriptionTranslator(d).translate({ providerId: 'openrouter', modelId: 'google/gemma-3-27b-it:free' }, [{ id: 'a', text: 'Hello.' }])
+    expect(r).toEqual({ translations: { a: 'TR: Hello.' }, error: null })
+    expect(calls).toHaveLength(1)
+    expect(leases).toHaveLength(0)
+  })
+
+  it('toplu yanıtta eksik/bozuk kalan açıklamalar tek tek yeniden denenir', async () => {
+    let n = 0
+    const { d, calls } = deps({}, (ids) => {
+      n++
+      // İlk (toplu) çağrıda yalnızca ilk anahtar döner; sonraki tekli çağrılar düzgün
+      const keep = n === 1 ? ids.slice(0, 1) : ids
+      return JSON.stringify(Object.fromEntries(keep.map((id) => [id, `TR-${id}`])))
+    })
+    const r = await new DescriptionTranslator(d).translate(local, [
+      { id: 'a', text: 'A.' },
+      { id: 'b', text: 'B.' },
+      { id: 'c', text: 'C.' }
+    ])
+    expect(r.translations).toEqual({ a: 'TR-a', b: 'TR-b', c: 'TR-c' })
+    expect(r.error).toBeNull()
+    expect(calls.map((c) => c.ids)).toEqual([['a', 'b', 'c'], ['b'], ['c']])
+  })
+
+  it('ücretli bulut modeliyle çeviri yapılmaz', async () => {
     const { d, calls } = deps()
     const r = await new DescriptionTranslator(d).translate({ providerId: 'openrouter', modelId: 'x' }, [{ id: 'a', text: 'Hello.' }])
     expect(r.translations).toEqual({})
-    expect(r.error).toMatch(/yerel/)
+    expect(r.error).toMatch(/ücretsiz/)
     expect(calls).toHaveLength(0)
   })
 

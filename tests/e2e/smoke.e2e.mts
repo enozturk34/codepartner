@@ -54,7 +54,7 @@ async function launch(opts: { tts?: boolean; comfy?: boolean; args?: string[] } 
   const app = await electron.launch({
     ...(exe ? { executablePath: path.resolve(exe), args: [...fakeMic, ...(opts.args ?? [])] } : { args: [path.join(root, 'out/main/index.js'), ...fakeMic, ...(opts.args ?? [])] }),
     cwd: root,
-    env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '', CODEPARTNER_DISABLE_NOTIFICATIONS: '1', CODEPARTNER_UPDATE_FEED: updateFeed.url, CODEPARTNER_GENERAL_DIR: path.join(work, 'Genel sohbetler'), ...(opts.tts ? { CODEPARTNER_TTS_RUNTIME: TTS_RUNTIME } : {}), ...(opts.comfy ? { CODEPARTNER_COMFY_RUNTIME: COMFY_RUNTIME } : {}) }
+    env: { ...process.env, CODEPARTNER_USER_DATA: userData, ELECTRON_RENDERER_URL: '', CODEPARTNER_DISABLE_NOTIFICATIONS: '1', CODEPARTNER_UPDATE_FEED: updateFeed.url, CODEPARTNER_GENERAL_DIR: path.join(work, 'Genel sohbetler'), OLLAMA_MODELS: path.join(work, 'ollama-models-bos'), ...(opts.tts ? { CODEPARTNER_TTS_RUNTIME: TTS_RUNTIME } : {}), ...(opts.comfy ? { CODEPARTNER_COMFY_RUNTIME: COMFY_RUNTIME } : {}) }
   })
   const page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
@@ -620,7 +620,7 @@ try {
     assert.match(await page.getByTestId('catalog-description').innerText(), /üzerine gelin/)
     await page.getByTestId('catalog-row').first().hover()
     await page.getByTestId('catalog-description').getByText('Bu model için açıklama yok.').waitFor()
-    assert.equal(await page.getByTestId('catalog-turkish').count(), 1)
+    assert.equal(await page.getByTestId('catalog-turkish').count(), 0)
     await page.screenshot({ path: path.join(shots, '11-catalog.png') })
     await page.getByTestId('catalog-row').filter({ hasText: 'google/gemma-4-31b-it' }).filter({ hasNotText: 'free' }).click()
     await page.getByText('Bulut modeline geçilsin mi?').waitFor()
@@ -644,7 +644,7 @@ try {
     const testApp = await startTestApp()
     try {
       await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
-      await page.getByRole('button', { name: 'Computer Use', exact: true }).click()
+      await page.getByRole('button', { name: 'Bilgisayar kontrolü', exact: true }).click()
       await page.getByRole('switch').first().click()
       await page.getByText('Bilgisayar kontrolü etkinleştirilsin mi?').waitFor()
       assert.equal(await page.getByTestId('computer-enable-confirm').isDisabled(), true)
@@ -944,7 +944,9 @@ try {
     await page.evaluate(async () => {
       await window.codepartner.invoke('settings:update', { providers: { ollama: { baseUrl: 'http://127.0.0.1:9' } }, setup: { promptDismissedAt: null } })
     })
-    await page.getByTestId('nav-setup').click()
+    // Kurulum Ayarlar'dan her zaman açılabilir (kenar çubuğunda yalnızca gerekince görünür)
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'Kurulum', exact: true }).click()
     const view = page.getByTestId('setup-view')
     await view.waitFor({ timeout: 10000 })
     await page.getByTestId('setup-hardware').waitFor({ timeout: 30000 })
@@ -984,6 +986,8 @@ try {
       return r.ok ? r.data.setup.promptDismissedAt : null
     })
     assert.ok(typeof dismissed === 'number' && dismissed > 0)
+    // "Daha sonra" sonrası Kurulum kenar çubuğundan kalkar
+    await page.getByTestId('nav-setup').waitFor({ state: 'detached' })
     // Eski hâline getir
     await page.evaluate(async (url) => {
       await window.codepartner.invoke('settings:update', { providers: { ollama: { baseUrl: url } } })
@@ -1049,6 +1053,9 @@ try {
     await page.locator('[data-testid="update-section"][data-phase="available"]').waitFor({ timeout: 20000 })
     assert.match(await sec.getByTestId('update-status').innerText(), /9\.9\.9 sürümü hazır/)
     assert.match(await sec.getByTestId('update-notes').innerText(), /E2E-GUNCELLEME-NOTU/)
+    // Yama notları ayrı menü değil, Güncellemeler içinde: kurulu sürümün notu görünür
+    await sec.getByTestId('patch-notes').getByText(/Sürüm \d+\.\d+\.\d+/).first().waitFor()
+    assert.equal(await page.getByRole('navigation').getByRole('button', { name: 'Yama notları', exact: true }).count(), 0)
     await sec.getByTestId('update-download').waitFor()
     await page.getByTestId('nav-update').waitFor()
     assert.match(await page.getByTestId('nav-update').innerText(), /9\.9\.9/)
@@ -1678,7 +1685,9 @@ try {
   })
 
   await step('Creative Studio (10.8): gerçek skill keşfi, 6 kategori, durumlar kayıtla tutarlı, gerçek deneme, etkinleştir/kapat, yönlendirme, Manual seçim; Ajan Merkezi sekmesi', async () => {
-    await page.getByTestId('nav-creative').click()
+    // Creative Studio kenar çubuğunda değil, Ayarlar menüsünden açılır
+    await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
+    await page.getByRole('button', { name: 'Creative Studio', exact: true }).click()
     await page.getByTestId('creative-view').waitFor({ timeout: 15000 })
     // page.waitForFunction async yüklemde Promise'i hemen doğru sayar; durum IPC ile Node tarafında yoklanır
     const until = async (what: string, fn: () => Promise<boolean>, timeout = 10000): Promise<void> => {

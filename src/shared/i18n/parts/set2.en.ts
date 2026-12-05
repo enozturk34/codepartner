@@ -47,7 +47,7 @@ export const set2En: Record<keyof typeof set2Tr, string> = {
   'set2.UpdateSection.whatsNew': "What's new in {version}",
   'set2.AboutSections.allReleases': 'All releases',
   'set2.AboutSections.offline': 'Could not reach the releases page; showing the notes bundled with the app.',
-  'set2.AboutSections.titleDesc': 'New features and changes that come with each release.',
+  'set2.AboutSections.older': 'Earlier versions ({n})',
   'set2.AboutSections.title': 'Patch notes',
   'set2.AboutSections.developedBy': 'developed by',
   'set2.AboutSections.versionLabel': 'Version {version}',

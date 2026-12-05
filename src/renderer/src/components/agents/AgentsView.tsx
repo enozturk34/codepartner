@@ -314,13 +314,9 @@ function AgentsTabView() {
 
   const groupBy = useAgents((s) => s.groupBy)
   const setGroupBy = useAgents((s) => s.setGroupBy)
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
-  const toggle = (key: string): void =>
-    setCollapsed((c) => {
-      const n = new Set(c)
-      if (!n.delete(key)) n.add(key)
-      return n
-    })
+  // Klasörler varsayılan olarak kapalı; yalnızca çalışan ajanı olan klasör (ya da tek klasör varsa o) açık gelir.
+  // Kullanıcının elle açtığı/kapattığı klasör, durum değişse de onun seçimiyle kalır.
+  const [openOverride, setOpenOverride] = useState<Map<string, boolean>>(new Map())
   const sections = useMemo(() => {
     type Section = { key: string; title: string; subtitle?: string; header: boolean; rows: typeof ordered; totals: TokenTotals }
     if (groupBy === 'none') return [{ key: '__all', title: '', header: false, rows: ordered, totals: { ...EMPTY_TOTALS } }] as Section[]
@@ -355,6 +351,10 @@ function AgentsTabView() {
     return [...map.values()].sort((x, y) => (x.key === 'p:__other' ? 1 : 0) - (y.key === 'p:__other' ? 1 : 0))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ordered, groupBy, tr])
+  const defaultOpen = (sec: (typeof sections)[number]): boolean => sections.length === 1 || sec.rows.some(({ a }) => ACTIVE_AGENT_STATUSES.includes(a.status) || a.status === 'paused')
+  const isCollapsed = (sec: (typeof sections)[number]): boolean => !(openOverride.get(sec.key) ?? defaultOpen(sec))
+  const toggle = (sec: (typeof sections)[number]): void =>
+    setOpenOverride((m) => new Map(m).set(sec.key, isCollapsed(sec)))
 
   return (
     <div className="flex h-full min-h-0">
@@ -409,10 +409,10 @@ function AgentsTabView() {
                 {sections.map((sec) => (
                   <Fragment key={sec.key}>
                     {sec.header && (
-                      <tr data-testid="agent-group-header" data-group-key={sec.key} onClick={() => toggle(sec.key)} className="cursor-pointer bg-panel-2 hover:bg-hover">
+                      <tr data-testid="agent-group-header" data-group-key={sec.key} data-open={isCollapsed(sec) ? undefined : 'true'} onClick={() => toggle(sec)} className="cursor-pointer bg-panel-2 hover:bg-hover">
                         <td colSpan={8} className="border-b border-border px-1 py-1.5">
                           <div className="flex items-center gap-2">
-                            {collapsed.has(sec.key) ? <ChevronRight className="size-3.5 shrink-0 text-muted" /> : <ChevronDown className="size-3.5 shrink-0 text-muted" />}
+                            {isCollapsed(sec) ? <ChevronRight className="size-3.5 shrink-0 text-muted" /> : <ChevronDown className="size-3.5 shrink-0 text-muted" />}
                             <span className="min-w-0 truncate text-[12px] font-medium" title={sec.title + (sec.subtitle ? `\n${sec.subtitle}` : '')}>
                               {sec.title}
                             </span>
@@ -429,7 +429,7 @@ function AgentsTabView() {
                         </td>
                       </tr>
                     )}
-                    {!collapsed.has(sec.key) && sec.rows.map(({ a, depth }) => (
+                    {!isCollapsed(sec) && sec.rows.map(({ a, depth }) => (
                   <tr
                     key={a.id}
                     data-testid="agent-row"

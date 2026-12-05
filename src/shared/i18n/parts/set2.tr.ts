@@ -46,7 +46,7 @@ export const set2Tr = {
   'set2.UpdateSection.whatsNew': '{version} sürümündeki yenilikler',
   'set2.AboutSections.allReleases': 'Tüm sürümler',
   'set2.AboutSections.offline': 'Sürüm sayfasına ulaşılamadı; uygulamayla gelen notlar gösteriliyor.',
-  'set2.AboutSections.titleDesc': 'Sürümlerle gelen yeni özellikler ve değişiklikler.',
+  'set2.AboutSections.older': 'Önceki sürümler ({n})',
   'set2.AboutSections.title': 'Yama notları',
   'set2.AboutSections.developedBy': 'tarafından geliştirilmiştir',
   'set2.AboutSections.versionLabel': 'Sürüm {version}',
