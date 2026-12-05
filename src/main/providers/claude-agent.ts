@@ -529,17 +529,43 @@ export function startClaudeProcess(p: { command: string; prefixArgs?: string[]; 
   child.stderr?.on('data', (d: Buffer) => {
     stderr = (stderr + d.toString('utf8')).slice(-8000)
   })
+  let killRequested = false
   const kill = (): void => {
-    if (child.exitCode !== null || child.killed) return
+    if (child.exitCode !== null || killRequested) return
+    killRequested = true
     if (process.platform === 'win32' && child.pid) {
       // Alt süreç ağacıyla birlikte (Claude'un başlattığı araçlar dahil)
       execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {})
     } else child.kill('SIGTERM')
+    // Takılan süreç SIGTERM'i yok sayabilir: 4 sn sonra SIGKILL; 2 sn sonra hâlâ kapanmadıysa akışlar
+    // zorla kapatılır, böylece olay döngüsü ve `exit` sonsuza dek beklemez (donmuş "yanıt bekleniyor" durumu).
+    const hard = setTimeout(() => {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      try {
+        child.kill('SIGKILL')
+      } catch {
+        /* süreç zaten yok */
+      }
+      const drop = setTimeout(() => {
+        if (child.exitCode !== null || child.signalCode !== null) return
+        child.stdout?.destroy()
+        child.stderr?.destroy()
+        stderr += '\n[süreç sonlandırılamadı; akışlar zorla kapatıldı]'
+        forceResolve?.()
+      }, 2000)
+      drop.unref?.()
+    }, 4000)
+    hard.unref?.()
   }
+  let forceResolve: (() => void) | undefined
   const onAbort = (): void => kill()
   p.signal.addEventListener('abort', onAbort, { once: true })
   if (p.signal.aborted) onAbort() // sinyal süreç başlamadan önce iptal edildiyse
   const exit = new Promise<{ code: number | null; stderr: string }>((resolve) => {
+    forceResolve = () => {
+      p.signal.removeEventListener('abort', onAbort)
+      resolve({ code: null, stderr })
+    }
     child.on('close', (code) => {
       p.signal.removeEventListener('abort', onAbort)
       resolve({ code, stderr })

@@ -271,7 +271,7 @@ export function Composer(props: {
                   <Pause />
                 </Button>
               )}
-              <Button variant="secondary" size="icon" onClick={props.onStop} title={t('chat1.Composer.stopTitle')} aria-label={t('chat1.Composer.stop')}>
+              <Button variant="danger" size="icon" onClick={props.onStop} title={t('chat1.Composer.stopTitle')} aria-label={t('chat1.Composer.stop')}>
                 <Square className="fill-current" />
               </Button>
             </>
