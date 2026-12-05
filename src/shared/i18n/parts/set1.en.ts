@@ -14,6 +14,8 @@ export const set1En: Record<keyof typeof set1Tr, string> = {
   'set1.Mcp.state.error': 'Error',
   'set1.Mcp.state.connecting': 'Connecting',
   'set1.Mcp.state.disabled': 'Off',
+  'set1.Mcp.state.needs-auth': 'Authorization required',
+  'set1.Mcp.authorize': 'Authorize',
   'set1.Mcp.connected': '{name}: connected, {count} tools.',
   'set1.Mcp.failed': '{name}: {error}',
   'set1.Mcp.couldNotConnect': 'could not connect',

@@ -1,6 +1,6 @@
 // Sohbetten MCP sunucuları: genel (Ayarlar) ve proje (.mcp.json) sunucuları, durum, yeniden bağlan, proje onayı.
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, Check, Loader2, Plug, RefreshCw, ShieldQuestion } from 'lucide-react'
+import { AlertTriangle, Check, Loader2, LogIn, Plug, RefreshCw, ShieldQuestion, Trash2 } from 'lucide-react'
 import type { McpServerStatus, ProjectMcpView } from '@shared/types'
 import { call, errorMessage } from '../../lib/api'
 import { toast } from '../../stores/toast'
@@ -16,7 +16,7 @@ export const useMcpDialog = create<{ open: boolean; setOpen(v: boolean): void }>
 
 const typeLabel = (k: 'stdio' | 'http' | 'sse'): string => t(`chat1.McpDialog.type.${k}` as const)
 
-function StateCell({ s, busy, onReconnect }: { s: McpServerStatus | null; busy: boolean; onReconnect?: () => void }) {
+function StateCell({ s, busy, onReconnect, onAuthorize }: { s: McpServerStatus | null; busy: boolean; onReconnect?: () => void; onAuthorize?: () => void }) {
   const t = useT()
   const state = s?.state ?? 'disabled'
   return (
@@ -27,6 +27,8 @@ function StateCell({ s, busy, onReconnect }: { s: McpServerStatus | null; busy: 
         </span>
       ) : state === 'connecting' ? (
         <Loader2 className="size-3.5 animate-spin text-subtle" />
+      ) : state === 'needs-auth' ? (
+        <span className="text-[12px] text-warning">{t('chat1.McpDialog.needsAuth')}</span>
       ) : state === 'error' ? (
         <AlertTriangle className="size-4 text-warning" aria-label={t('chat1.McpDialog.error')}>
           <title>{s?.error ?? t('chat1.McpDialog.connError')}</title>
@@ -34,20 +36,26 @@ function StateCell({ s, busy, onReconnect }: { s: McpServerStatus | null; busy: 
       ) : (
         <span className="text-[12px] text-subtle">{t('chat1.McpDialog.off')}</span>
       )}
-      {onReconnect && state !== 'disabled' && (
-        <Button size="sm" variant="secondary" disabled={busy} onClick={onReconnect} data-testid="mcp-reconnect">
-          {busy ? <Loader2 className="animate-spin" /> : <RefreshCw />} {t('chat1.McpDialog.reconnect')}
+      {onAuthorize && state === 'needs-auth' ? (
+        <Button size="sm" variant="primary" disabled={busy} onClick={onAuthorize} data-testid="mcp-authorize">
+          {busy ? <Loader2 className="animate-spin" /> : <LogIn />} {t('chat1.McpDialog.authorize')}
         </Button>
+      ) : (
+        onReconnect &&
+        state !== 'disabled' && (
+          <Button size="sm" variant="secondary" disabled={busy} onClick={onReconnect} data-testid="mcp-reconnect">
+            {busy ? <Loader2 className="animate-spin" /> : <RefreshCw />} {t('chat1.McpDialog.reconnect')}
+          </Button>
+        )
       )}
     </span>
   )
 }
-
-function Row({ name, type, scope, children, error }: { name: string; type: string; scope: 'project' | 'global'; children: React.ReactNode; error?: string | null }) {
+function Row({ name, type, scope, children, error, onRemove, busy }: { name: string; type: string; scope: 'project' | 'global'; children: React.ReactNode; error?: string | null; onRemove?: () => void; busy?: boolean }) {
   const t = useT()
   return (
     <div data-testid="mcp-row" className="rounded-md px-2 py-2 hover:bg-hover/50">
-      <div className="grid grid-cols-[1fr_auto_auto] items-center gap-3">
+      <div className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-3">
         <span className="flex min-w-0 items-center gap-2">
           <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-panel-2">
             <Plug className="size-3.5 text-muted" />
@@ -59,6 +67,11 @@ function Row({ name, type, scope, children, error }: { name: string; type: strin
           <span className="rounded border border-border bg-panel-2 px-1.5 py-px text-[10.5px] font-medium">{scope === 'project' ? t('chat1.McpDialog.scopeProject') : t('chat1.McpDialog.scopeGlobal')}</span>
         </span>
         {children}
+        {onRemove ? (
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => { if (window.confirm(t('chat1.McpDialog.removeConfirm', { name }))) onRemove() }} title={t('chat1.McpDialog.remove')} aria-label={t('chat1.McpDialog.remove')} data-testid="mcp-remove">
+            <Trash2 className="text-subtle" />
+          </Button>
+        ) : <span />}
       </div>
       {error && <div className="mt-1 break-words pl-9 text-[11.5px] text-warning">{error}</div>}
     </div>
@@ -153,24 +166,25 @@ export function McpDialog() {
             </div>
           </div>
         )}
-        <div className="grid grid-cols-[1fr_auto_auto] gap-3 px-2 pb-1 text-[11.5px] font-medium text-subtle">
+        <div className="grid grid-cols-[1fr_auto_auto_auto] gap-3 px-2 pb-1 text-[11.5px] font-medium text-subtle">
           <span>{t('chat1.McpDialog.colServer')}</span>
           <span>{t('chat1.McpDialog.colType')}</span>
           <span className="text-right">{t('chat1.McpDialog.colStatus')}</span>
+          <span className="w-8" />
         </div>
         <div className="flex flex-col">
           {proj?.servers.map((s) => (
-            <Row key={`p-${s.name}`} name={s.name} type={typeLabel(s.transport)} scope="project" error={s.status?.state === 'error' ? s.status.error : null}>
+            <Row key={`p-${s.name}`} name={s.name} type={typeLabel(s.transport)} scope="project" error={s.status?.state === 'error' ? s.status.error : null} busy={busy === `p-${s.name}`} onRemove={() => void run(`p-${s.name}`, () => call('mcp:removeProject', { projectId: project!.id, name: s.name }))}>
               {proj.decision === 'approved' ? (
-                <StateCell s={s.status} busy={busy === `p-${s.name}`} onReconnect={() => void run(`p-${s.name}`, () => call('mcp:reconnectProject', { projectId: project!.id, name: s.name }))} />
+                <StateCell s={s.status} busy={busy === `p-${s.name}`} onReconnect={() => void run(`p-${s.name}`, () => call('mcp:reconnectProject', { projectId: project!.id, name: s.name }))} onAuthorize={() => { toast.info(t('chat1.McpDialog.authBrowser')); void run(`p-${s.name}`, () => call('mcp:authorizeProject', { projectId: project!.id, name: s.name })) }} />
               ) : (
                 <span className={cn('text-right text-[12px]', proj.decision === 'denied' ? 'text-subtle' : 'text-warning')}>{proj.decision === 'denied' ? t('chat1.McpDialog.denied') : t('chat1.McpDialog.pendingApproval')}</span>
               )}
             </Row>
           ))}
           {global?.map((s) => (
-            <Row key={s.id} name={s.name} type={typeLabel(s.transport ?? 'stdio')} scope="global" error={s.state === 'error' ? s.error : null}>
-              <StateCell s={s} busy={busy === s.id} onReconnect={() => void run(s.id, () => call('mcp:reconnect', { id: s.id }))} />
+            <Row key={s.id} name={s.name} type={typeLabel(s.transport ?? 'stdio')} scope="global" error={s.state === 'error' ? s.error : null} busy={busy === s.id} onRemove={() => void run(s.id, () => call('mcp:remove', { id: s.id }))}>
+              <StateCell s={s} busy={busy === s.id} onReconnect={() => void run(s.id, () => call('mcp:reconnect', { id: s.id }))} onAuthorize={() => { toast.info(t('chat1.McpDialog.authBrowser')); void run(s.id, () => call('mcp:authorize', { id: s.id })) }} />
             </Row>
           ))}
           {global && !global.length && !proj?.servers.length && (
@@ -204,7 +218,7 @@ export function McpButton() {
         const p = project ? await call('mcp:project', { projectId: project.id }) : null
         const all = [...g.status.filter((s) => s.state !== 'disabled'), ...(p?.decision === 'approved' ? p.servers.map((s) => s.status).filter((s): s is McpServerStatus => !!s) : [])]
         const total = all.length + (p?.decision === 'approved' ? p.servers.filter((s) => !s.status).length : 0)
-        if (alive) setCount({ ok: all.filter((s) => s.state === 'connected').length, total, warn: all.some((s) => s.state === 'error') || p?.decision === 'pending' })
+        if (alive) setCount({ ok: all.filter((s) => s.state === 'connected').length, total, warn: all.some((s) => s.state === 'error' || s.state === 'needs-auth') || p?.decision === 'pending' })
       } catch {
         if (alive) setCount(null)
       }

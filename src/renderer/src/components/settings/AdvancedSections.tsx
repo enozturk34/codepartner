@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Brain, Pencil, Plug, Plus, RefreshCw, ShieldAlert, Trash2, X } from 'lucide-react'
+import { Brain, LogIn, Pencil, Plug, Plus, RefreshCw, ShieldAlert, Trash2, X } from 'lucide-react'
 import type { McpServerConfig, McpServerStatus, MemoryItem } from '@shared/types'
 import { selectActiveProject, useApp } from '../../stores/app'
 import { toast } from '../../stores/toast'
@@ -16,7 +16,8 @@ const STATE: Record<McpServerStatus['state'], { label: MessageKey; tone: 'ok' | 
   connected: { label: 'set1.Mcp.state.connected', tone: 'ok' },
   error: { label: 'set1.Mcp.state.error', tone: 'danger' },
   connecting: { label: 'set1.Mcp.state.connecting', tone: 'warn' },
-  disabled: { label: 'set1.Mcp.state.disabled', tone: 'neutral' }
+  disabled: { label: 'set1.Mcp.state.disabled', tone: 'neutral' },
+  'needs-auth': { label: 'set1.Mcp.state.needs-auth', tone: 'warn' }
 }
 
 interface SecretRow {
@@ -206,6 +207,23 @@ export function McpSection() {
                     void load()
                   }}
                 />
+                {st?.state === 'needs-auth' && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={busy === s.id}
+                    onClick={async () => {
+                      setBusy(s.id)
+                      toast.info(t('chat1.McpDialog.authBrowser'))
+                      await call('mcp:authorize', { id: s.id }).catch((e) => toast.error(errorMessage(e)))
+                      setBusy(null)
+                      void load()
+                    }}
+                    data-testid="mcp-authorize"
+                  >
+                    <LogIn /> {t('set1.Mcp.authorize')}
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="ghost"

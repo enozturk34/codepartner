@@ -23,4 +23,12 @@ Proje Hafızası ve talimat motoru — aşama ilerlemesi. Durumlar: tamamlandı 
   _kaynak: orchestrator-plan, T7 · tarih: 2026-12-05 · id: e-57e373ea00_
 - [doğrulanmış] T8 — Güvenlik incelemesi (T6 yeniden yapıldı) ve düzeltmeler: tamamlandı; 1 kritik (K1) + 4 yüksek (Y1–Y4) + orta O1–O5 + düşük D1–D3 düzeltildi; tests/project-memory-security.test.ts eklendi; tüm paket 57 dosya / 719 test, typecheck + build temiz
   _kaynak: T8 · tarih: 2026-12-05 · id: e-db9204f4ff_
+- [doğrulanmış] Tamamlandı: "önerilen şekilde yap" — 3 dosya (+11 −7): src/renderer/src/components/chat/Composer.tsx, src/shared/i18n/parts/chat1.en.ts, src/shared/i18n/parts/chat1.tr.ts; testler geçti (`npx vitest run 2>&1 | tail -15`)
+  _kaynak: görev:f64b4035, git diff · tarih: 2026-12-05 · id: e-6700d4d563_
+- [doğrulanmış] Yarım kaldı (iptal edildi): "commit et" — dosya değişikliği yok
+  _kaynak: görev:3f855fbf, git diff · tarih: 2026-12-05 · id: e-74fa989441_
+- [varsayım] Tamamlandı: "bu tarz sorunlar olmaması için yazılımsal olarak kontrol edip optimize et" — 1 dosya (+27 −1): src/main/providers/claude-agent.ts; test çalıştırılmadı, doğrulanmadı
+  _kaynak: görev:17286817, git diff · tarih: 2026-12-05 · id: e-e75c21eca4_
+- [varsayım] Tamamlandı: "commit et" — 4 dosya (+38 −8): src/main/providers/claude-agent.ts, src/renderer/src/components/chat/Composer.tsx, src/shared/i18n/parts/chat1.en.ts, src/shared/i18n/parts/chat1.tr.ts; test çalıştırılmadı, doğrulanmadı
+  _kaynak: görev:c1a56fdc, git diff · tarih: 2026-12-05 · id: e-b65d553471_
 <!-- codepartner:end TASKS -->

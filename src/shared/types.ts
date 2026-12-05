@@ -90,7 +90,7 @@ export interface McpToolInfo {
 export interface McpServerStatus {
   id: string
   name: string
-  state: 'disabled' | 'connecting' | 'connected' | 'error'
+  state: 'disabled' | 'connecting' | 'connected' | 'error' | 'needs-auth'
   error?: string
   tools: McpToolInfo[]
   serverVersion?: string

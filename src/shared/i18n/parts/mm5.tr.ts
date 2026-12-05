@@ -129,5 +129,9 @@ export const mm5Tr = {
   'mm5.prov.mcp.closed': 'Bağlantı kapandı',
   'mm5.prov.mcp.root': '(kök)',
   'mm5.prov.mcp.invalid': 'geçersiz',
-  'mm5.prov.mcp.notConnected': 'MCP sunucusu bağlı değil: {name}'
+  'mm5.prov.mcp.notConnected': 'MCP sunucusu bağlı değil: {name}',
+  'mm5.prov.mcp.needsAuth': 'Yetkilendirme gerekli (tarayıcıda giriş yapın)',
+  'mm5.prov.mcp.authStdio': 'Yerel komut sunucuları için OAuth kullanılmaz',
+  'mm5.prov.mcp.dcrRejected': 'Bu sunucu yalnızca onayladığı uygulamaların girişine izin veriyor ve CodePartner\'ı reddetti. Bunun yerine erişim anahtarıyla bağlanın: anahtarı gizli başlık olarak ekleyin (Authorization: Bearer …). Meta Ads için Meta uygulamanızdan ya da sistem kullanıcısından alınan bir anahtar kullanın.',
+  'mm5.prov.mcp.noDcr': 'Bu sunucu otomatik OAuth kaydını desteklemiyor. Sunucunun verdiği erişim anahtarını (ör. Authorization: Bearer …) gizli başlık olarak ekleyin.'
 }

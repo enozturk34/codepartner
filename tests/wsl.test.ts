@@ -6,6 +6,8 @@ import {
   distroOfUncPath,
   wslBaseArgs,
   buildWslCommandArgs,
+  WSL_PATH_PRELUDE,
+  effectiveDistro,
   wslSafeDirectories,
   wslPromptNote,
   setWslConfig,
@@ -52,7 +54,17 @@ describe('wsl.exe argümanları', () => {
   })
 
   it('komut tek argüman olarak bash -lc ile verilir', () => {
-    expect(buildWslCommandArgs('ls -la && echo "x y"', 'C:\\p', 'Ubuntu')).toEqual(['-d', 'Ubuntu', '--cd', '/mnt/c/p', '-e', 'bash', '-lc', 'ls -la && echo "x y"'])
+    expect(buildWslCommandArgs('ls -la && echo "x y"', 'C:\\p', 'Ubuntu')).toEqual(['-d', 'Ubuntu', '--cd', '/mnt/c/p', '-e', 'bash', '-lc', WSL_PATH_PRELUDE + 'ls -la && echo "x y"'])
+    // nvm ve ~/.npm-global/bin, ~/.local/bin kullanıcının terminalindeki gibi görünür
+    expect(WSL_PATH_PRELUDE).toContain('nvm.sh')
+    expect(WSL_PATH_PRELUDE).toContain('.npm-global/bin')
+  })
+
+  it('kayıtlı dağıtım silinmişse varsayılana döner', () => {
+    const info = { distros: [{ name: 'Ubuntu', default: true, version: 2, state: 'Running' }] }
+    expect(effectiveDistro('Ubuntu', info)).toBe('Ubuntu')
+    expect(effectiveDistro('Debian', info)).toBe('')
+    expect(effectiveDistro('', info)).toBe('')
   })
 })
 

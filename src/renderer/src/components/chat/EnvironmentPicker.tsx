@@ -35,7 +35,9 @@ export function EnvironmentPicker() {
   if (!settings) return null
   const env = settings.terminal.environment
   const available = !!status?.available
-  const distro = settings.terminal.wslDistro || status?.defaultDistro || ''
+  // Kaydedilen dağıtım silinmiş/yeniden adlandırılmışsa ana süreç varsayılan dağıtımı kullanır; burada da öyle gösterilir
+  const savedMissing = !!settings.terminal.wslDistro && available && !status!.distros.some((d) => d.name === settings.terminal.wslDistro)
+  const distro = (savedMissing ? '' : settings.terminal.wslDistro) || status?.defaultDistro || ''
 
   return (
     <div data-testid="env-picker" className="mt-3 border-t border-border pt-2.5">
@@ -79,6 +81,11 @@ export function EnvironmentPicker() {
               ? t('chat1.EnvironmentPicker.helpWsl', { distro })
               : t('chat1.EnvironmentPicker.helpWindows')}
       </p>
+      {savedMissing && env === 'wsl' && (
+        <p data-testid="env-distro-missing" className="mt-1 text-[11.5px] text-warning">
+          {t('chat1.EnvironmentPicker.distroMissing', { saved: settings.terminal.wslDistro, distro })}
+        </p>
+      )}
     </div>
   )
 }

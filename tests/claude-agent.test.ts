@@ -216,6 +216,29 @@ describe('MCP köprüsünün kendi güvenliği', () => {
       await bridge.stop()
     }
   })
+
+  it('araç ekran görüntüsü döndürürse Claude\'a görsel (image) içerik olarak iletilir', async () => {
+    const bridge = new ClaudeToolBridge()
+    const reg = await bridge.register({
+      tools: [{ name: 'browser_screenshot', description: 'x', inputSchema: { type: 'object', properties: {} } }],
+      call: async () => ({ output: 'Ekran görüntüsü alındı.', isError: false, images: ['iVBORw0KGgo='] })
+    })
+    try {
+      const r = await fetch(reg.url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${reg.token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'browser_screenshot', arguments: {} } })
+      })
+      const j = (await r.json()) as { result: { content: Array<{ type: string; text?: string; data?: string; mimeType?: string }> } }
+      expect(j.result.content).toEqual([
+        { type: 'text', text: 'Ekran görüntüsü alındı.' },
+        { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' }
+      ])
+    } finally {
+      reg.dispose()
+      await bridge.stop()
+    }
+  })
 })
 
 describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CLI)', () => {

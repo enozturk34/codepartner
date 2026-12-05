@@ -43,11 +43,22 @@ export class BrowserManager {
           headless: false,
           acceptDownloads: false,
           viewport: null,
-          args: ['--no-first-run', '--no-default-browser-check', '--disable-sync']
+          // Korumalı alan açık kalsın (--no-sandbox uyarı çubuğu çıkmasın) ve otomasyon işareti
+          // verilmesin: Google gibi siteler aksi halde girişi "güvenli olmayan tarayıcı" diye reddeder.
+          chromiumSandbox: true,
+          ignoreDefaultArgs: ['--enable-automation'],
+          args: ['--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-blink-features=AutomationControlled']
         })
         ctx.on('close', () => {
           this.ctx = null
           this.current = null
+        })
+        // Site yeni sekme/açılır pencere açarsa (target=_blank, OAuth vb.) etkin sekme o olur
+        ctx.on('page', (p) => {
+          this.current = p
+          p.on('close', () => {
+            if (this.current === p) this.current = null
+          })
         })
         this.ctx = ctx
         log.info(`tarayıcı açıldı (${o.channel}, profil: ${o.profileDir})`)
@@ -67,6 +78,38 @@ export class BrowserManager {
     if (this.current && !this.current.isClosed()) return this.current
     this.current = ctx.pages().find((p) => !p.isClosed()) ?? (await ctx.newPage())
     return this.current
+  }
+
+  /** Açık sekmeler (kapalı olanlar hariç) */
+  async tabs(): Promise<Page[]> {
+    const ctx = await this.context()
+    return ctx.pages().filter((p) => !p.isClosed())
+  }
+
+  /** Yeni sekme açar ve etkin yapar */
+  async newTab(): Promise<Page> {
+    const ctx = await this.context()
+    const p = await ctx.newPage()
+    this.current = p
+    return p
+  }
+
+  /** Sıra numarasıyla (0'dan) sekmeye geçer */
+  async selectTab(index: number): Promise<Page> {
+    const tabs = await this.tabs()
+    const p = tabs[index]
+    if (!p) throw new Error(`Sekme yok: ${index} (açık sekme sayısı: ${tabs.length})`)
+    this.current = p
+    await p.bringToFront().catch(() => {})
+    return p
+  }
+
+  async closeTab(index: number): Promise<void> {
+    const tabs = await this.tabs()
+    const p = tabs[index]
+    if (!p) throw new Error(`Sekme yok: ${index} (açık sekme sayısı: ${tabs.length})`)
+    await p.close()
+    if (this.current === p || this.current?.isClosed()) this.current = (await this.tabs())[0] ?? null
   }
 
   /** Açık sayfa varsa döndürür; tarayıcıyı başlatmaz (izin ön kontrolü için) */

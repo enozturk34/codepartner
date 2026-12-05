@@ -58,7 +58,7 @@ import { claudePlannerModel, claudeTierFor } from './routing/claude-tier'
 import { findRelevantFiles } from './retrieval'
 import { FileLockManager, type LockOwner } from './locks'
 import { NESTING_ROLES, PARALLEL_SAFE, ROLE_LABEL, ROLE_TOOLS, subagentPrompt } from './subagents'
-import { buildAgentPrompt, CHAT_ONLY_PROMPT, contextForRequest, memorySection, projectContextSection, withReplyLanguage } from './prompt'
+import { buildAgentPrompt, CHAT_ONLY_PROMPT, computerSection, contextForRequest, memorySection, projectContextSection, withReplyLanguage } from './prompt'
 import { extractTestRuns, type ProjectMemoryService, type TaskBaseline } from './project-memory'
 import { planCache, type CachePlan } from '../providers/prompt-cache'
 import { freshReplay, projectSnapshot, responseCacheEligible, responseCacheKey } from './response-cache'
@@ -91,6 +91,7 @@ import {
   buildClaudeEnv,
   CLAUDE_INSTALL_URL,
   currentClaudeWsl,
+  findClaudeCliWsl,
   prepareClaudeWslLaunch,
   startClaudeProcess,
   subscriptionCompliance,
@@ -1428,6 +1429,7 @@ export class AgentRuntime {
           files,
           textProtocol,
           computerUse: computerOn ? { browser: cu.browser, desktop: cu.desktop, vision } : null,
+          computerOffNote: main && !computerOn && !!this.d.computer,
           memory,
           relevant,
           subagents: specs.some((s) => s.function.name === 'spawn_subagent'),
@@ -2237,6 +2239,12 @@ export class AgentRuntime {
     dir: string
   ): Promise<{ command: string; prefixArgs?: string[]; args: string[]; cwd: string; env: NodeJS.ProcessEnv }> {
     if (!wsl) return { command: claude.command?.command ?? cliPath, prefixArgs: claude.command?.prefixArgs, args, cwd: root, env }
+    // Proje başka bir dağıtımdaysa (UNC yolu) CLI denetimi ayarlardaki dağıtımda yapılmıştı: yol o dağıtımda yeniden bulunur
+    if (wsl.distro !== (currentClaudeWsl()?.distro ?? wsl.distro)) {
+      const found = await findClaudeCliWsl(wsl.distro)
+      if (!found) throw new AgentError(mt('mm3.err.cliMissingWsl', { distro: ` (${wsl.distro})`, url: CLAUDE_INSTALL_URL }), 'NO_CLI')
+      cliPath = found
+    }
     return prepareClaudeWslLaunch({ distro: wsl.distro, cliPath, args, cwd: root, env, forwardEnv: [...forwardEnv, ...Object.keys(claude.env?.() ?? {})], dir })
   }
 
@@ -2385,7 +2393,11 @@ export class AgentRuntime {
       agent: h
     }
     const files = new ProjectFiles(root)
-    const base = this.toolContextFor(run, scope, project, root, files, { computerOn: false, vision: false })
+    // Tarayıcı/masaüstü kontrolü: yalnızca ana ajanda (rolsüz) ve ayarlarda açıksa. Claude görsel anlayabildiği için
+    // ekran görüntüleri köprüden görsel olarak döner.
+    const cuSet = this.d.settings.get().computerUse
+    const claudeComputer = !a.role && cuSet.enabled && !!this.d.computer
+    const base = this.toolContextFor(run, scope, project, root, files, { computerOn: claudeComputer, vision: true })
     const specs = registry.toOpenAI((x) => this.toolAvailable(x, a.role, h.depth) && this.modeAllowsTool(run, x))
     const live = { lastEventAt: Date.now(), bridgeActive: 0, stalled: false, action: '' }
     // WSL: Claude Code Linux tarafında çalışır; köprü (Windows'ta) WSL'nin ulaşabildiği adreste de dinler
@@ -2399,7 +2411,8 @@ export class AgentRuntime {
         live.bridgeActive++
         try {
           const r = await this.runTool(run, { id: `cb_${randomUUID().slice(0, 12)}`, name, args: JSON.stringify(args ?? {}) }, '', base, scope)
-          return { output: clipForModel(r.output), isError: r.isError }
+          const images = claudeComputer ? (r.attachments ?? []).map((id) => this.d.computer?.attachments.read(id)?.toString('base64') ?? null).filter((x): x is string => !!x) : []
+          return { output: clipForModel(r.output), isError: r.isError, ...(images.length ? { images } : {}) }
         } finally {
           live.bridgeActive--
           live.lastEventAt = Date.now()
@@ -2427,7 +2440,7 @@ export class AgentRuntime {
     }
 
     const prompt = [a.task, a.instruction].filter(Boolean).join('\n\n')
-    const baseSystem = `CodePartner adlı uygulamanın ${label.toLocaleLowerCase('tr-TR')} olarak çalışıyorsun. Dosya, terminal ve Git işlemleri için YALNIZCA codepartner MCP araçlarını kullan (yollar proje köküne göre göreli). Yalnızca verilen görevi yap; bitince ana ajana yönelik kısa bir Türkçe rapor yaz (Özet, Bulgular/Yapılanlar, Kalan sorunlar).${wslPromptNote(root) ? ` ${wslPromptNote(root)}` : ''}${this.d.settings.get().ui.language === 'en' ? ' Write the final report in English instead of Turkish (Summary, Findings/Done, Remaining issues).' : ''}`
+    const baseSystem = `CodePartner adlı uygulamanın ${label.toLocaleLowerCase('tr-TR')} olarak çalışıyorsun. Dosya, terminal ve Git işlemleri için YALNIZCA codepartner MCP araçlarını kullan (yollar proje köküne göre göreli). Yalnızca verilen görevi yap; bitince ana ajana yönelik kısa bir Türkçe rapor yaz (Özet, Bulgular/Yapılanlar, Kalan sorunlar).${wslPromptNote(root) ? ` ${wslPromptNote(root)}` : ''}${claudeComputer && (cuSet.browser || cuSet.desktop) ? `\n\n${computerSection({ browser: cuSet.browser, desktop: cuSet.desktop && process.platform === 'win32', vision: true })}` : ''}${this.d.settings.get().ui.language === 'en' ? ' Write the final report in English instead of Turkish (Summary, Findings/Done, Remaining issues).' : ''}`
     // Proje bağlamı (T3): model değişse de (Claude ↔ yerel) aynı dosya tabanlı talimat/hafıza verilir.
     // CLI --append-system-prompt 8000 karakterle sınırlı → bağlam kalan karaktere sığdırılır; kurallar önce, veri sonra.
     // memory_save kayıtları (veritabanı hafızası) da verilir: model/sağlayıcı değişince kaydedilen bilgi kaybolmasın.

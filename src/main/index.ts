@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, Notification, safeStorage } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, Notification, safeStorage, shell } from 'electron'
 import os from 'node:os'
 import { Notifier } from './notifier'
 import path from 'node:path'
@@ -179,7 +179,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
       }
     })
     // MCP sunucularının araçları kayıt defterine dinamik olarak eklenir
-    mcp = new McpManager(repos.mcpServers, secrets, attachments, repos.kv)
+    mcp = new McpManager(repos.mcpServers, secrets, attachments, repos.kv, (url) => { void shell.openExternal(url) })
     const mcpRef = mcp
     registry.setDynamicSource(() => mcpRef.toolDefinitions())
     // Türkçe ses (Aşama 10.1): yardımcı süreç yalnızca ilk kullanımda başlar

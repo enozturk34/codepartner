@@ -489,9 +489,11 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('mcp:remove', S['mcp:remove'], async ({ id }) => {
     await ctx.mcp.disconnect(id)
     ctx.mcp.updateSecrets(id, Object.fromEntries(ctx.mcp.secretKeys(id).map((k) => [k, null])))
+    ctx.mcp.clearAuth(id)
     repos.mcpServers.remove(id)
   })
   router.handle('mcp:reconnect', S['mcp:reconnect'], ({ id }) => ctx.mcp.connect(id))
+  router.handle('mcp:authorize', S['mcp:authorize'], ({ id }) => ctx.mcp.authorize(id))
   router.handle('providers:accountBlocks', S['providers:accountBlocks'], () => ({ openrouterFree: agent.router.accountBlockReason({ providerId: 'openrouter', modelId: '*' }, true) }))
 
   // ---------- Skills ve özel komutlar (proje + kullanıcı; .claude uyumlu) ----------
@@ -536,6 +538,8 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     return ctx.mcp.approveProject(projectId, approve, hash)
   })
   router.handle('mcp:reconnectProject', S['mcp:reconnectProject'], ({ projectId, name }) => ctx.mcp.reconnectProject(projectId, name))
+  router.handle('mcp:removeProject', S['mcp:removeProject'], ({ projectId, name }) => ctx.mcp.removeProjectServer(projectId, name))
+  router.handle('mcp:authorizeProject', S['mcp:authorizeProject'], ({ projectId, name }) => ctx.mcp.authorizeProject(projectId, name))
 
   // ---------- Bilgisayar kontrolü ----------
   router.handle('computer:setEnabled', S['computer:setEnabled'], async ({ enabled, acknowledged }) => {

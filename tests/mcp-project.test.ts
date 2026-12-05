@@ -125,6 +125,26 @@ describe('Proje MCP sunucuları — onay, bağlantı ve kapsam (gerçek stdio su
     }
   }, 60_000)
 
+  it('proje sunucusu silinir: .mcp.json\'dan çıkar, bağlantı kapanır, kalanların onayı düşmez', async () => {
+    const e = setup()
+    try {
+      const spec = { command: process.execPath, args: [fixture] }
+      writeFileSync(path.join(e.rootA, '.mcp.json'), JSON.stringify({ mcpServers: { 'proje-test': spec, ikinci: spec } }))
+      let v = await e.mgr.syncProject(e.pA.id, e.pA.path)
+      v = await e.mgr.approveProject(e.pA.id, true, v.hash!)
+      expect(v.servers).toHaveLength(2)
+      v = await e.mgr.removeProjectServer(e.pA.id, 'proje-test')
+      expect(v.servers.map((s) => s.name)).toEqual(['ikinci'])
+      expect(v.decision).toBe('approved')
+      expect(v.servers[0]!.status?.state).toBe('connected')
+      expect(e.mgr.toolDefinitions().some((t) => t.name.startsWith('mcp__proje_test__'))).toBe(false)
+      expect(readProjectMcp(e.rootA).servers.map((s) => s.name)).toEqual(['ikinci'])
+      await expect(e.mgr.removeProjectServer(e.pA.id, 'yok')).rejects.toThrow()
+    } finally {
+      await e.mgr.disposeAll()
+    }
+  }, 60_000)
+
   it('denetim run-1: onay gösterilen içeriğe bağlı; dosya inceleme sırasında değişirse onaylanmaz ve hiçbir sunucu başlatılmaz', async () => {
     const e = setup()
     try {

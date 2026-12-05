@@ -2,7 +2,33 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
-## Yayımlanmamış
+## 1.0.12
+
+Tarih: 2026-12-05 · Önceki sürüm: 1.0.11 · Kurulum dosyası: `CodePartner-Setup-1.0.12.exe` · Veritabanı şeması değişmedi (13)
+
+### MCP: tarayıcıyla giriş (OAuth)
+- **Bağla / Yetkilendir:** Giriş isteyen uzak MCP sunucularında artık tarayıcı açılır, giriş yapılınca sunucu bağlanır. Token'lar şifreli saklanır, sonraki açılışlarda sessizce bağlanır.
+- **Açılışta tarayıcı açılmaz:** Uygulama açılırken giriş gereken sunucular "Giriş gerekli" durumunda bekler; tarayıcı yalnızca kullanıcı Bağla/Yetkilendir dediğinde açılır.
+- **Anlaşılır hatalar:** Otomatik kaydı desteklemeyen ya da yalnızca onaylı uygulamalara izin veren sunucularda (ör. Meta Ads) teknik İngilizce hata yerine erişim anahtarıyla bağlanma yolu gösterilir.
+- **Sunucu silme:** MCP penceresinde her sunucunun yanında sil düğmesi var. Proje sunucuları `.mcp.json` dosyasından da çıkarılır; kalan sunucuların onayı düşmez. Kayıtlı giriş bilgisi silinir.
+
+### Tarayıcı kontrolü
+- **Claude ile de çalışır:** Claude Code seçiliyken de ajan tarayıcı araçlarını kullanabilir ve ekran görüntülerini görür.
+- **Yeni araçlar:** Kaydırma, tuş basma, üzerine gelme ve sekme yönetimi (listele/aç/geç/kapat). Tıklama ve yazmadan sonra adres, başlık ve yeni açılan sekme bildirilir; site yeni sekme açarsa ajan ona geçer.
+- **Giriş:** Tarayıcı artık "--no-sandbox" uyarısı göstermez ve kendini otomasyon tarayıcısı olarak tanıtmaz (Google gibi sitelerin girişi reddetmesini önler). Oturumlar kalıcıdır; ajan girişi "açtığım pencerede bir kez" diye ister.
+- **Kapalıyken yönlendirme:** Tarayıcı kontrolü kapalıyken tarayıcı işi istenirse ajan, Ayarlar → Bilgisayar kontrolü → Tarayıcı'nın açılmasını söyler.
+
+### WSL
+- **Okunur hata mesajları:** wsl.exe hataları artık bozuk karakterli görünmez.
+- **nvm / npm-global:** WSL komutları ve Claude Code, kullanıcının terminalindeki node/claude sürümlerini bulur (`~/.nvm`, `~/.npm-global/bin`, `~/.local/bin`).
+- **Dağıtım uyumu:** Claude Code denetimi ve başlatma aynı dağıtımda yapılır. Kayıtlı dağıtım silinmişse varsayılana geçilir ve ortam seçicide uyarı gösterilir.
+
+## 1.0.11
+
+Tarih: 2026-12-05 · Önceki sürüm: 1.0.9
+
+### Duraklat / Durdur
+- Durdur düğmesi ayırt edilebilir (kırmızı) ve ipuçları güncellendi. Claude süreci kademeli sonlandırılır (önce nazikçe, yanıt yoksa zorla).
 
 ### Arayüz dili (Türkçe / English)
 - **Ayarlar → Genel → Dil:** Arayüz dili seçilebilir; kalıcı değer `ui.language`. Varsayılan Türkçe.

@@ -25,7 +25,7 @@ export interface BridgeTool {
 export interface BridgeSessionSpec {
   tools: BridgeTool[]
   /** Araç çağrısını CodePartner'ın denetimli yürütme yoluna verir */
-  call(name: string, args: unknown): Promise<{ output: string; isError: boolean }>
+  call(name: string, args: unknown): Promise<{ output: string; isError: boolean; /** base64 PNG (ekran görüntüsü) */ images?: string[] }>
 }
 
 interface Session extends BridgeSessionSpec {
@@ -136,7 +136,8 @@ export class ClaudeToolBridge {
       if (!session.tools.some((t) => t.name === name)) return { content: [{ type: 'text', text: `Bilinmeyen veya bu ajana kapalı araç: ${name}` }], isError: true }
       try {
         const out = await session.call(name, r.params.arguments ?? {})
-        return { content: [{ type: 'text', text: out.output }], isError: out.isError }
+        const images = (out.images ?? []).slice(0, 4).map((data) => ({ type: 'image' as const, data, mimeType: 'image/png' }))
+        return { content: [{ type: 'text' as const, text: out.output }, ...images], isError: out.isError }
       } catch (err) {
         return { content: [{ type: 'text', text: `Hata: ${err instanceof Error ? err.message : String(err)}` }], isError: true }
       }

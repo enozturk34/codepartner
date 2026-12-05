@@ -304,6 +304,20 @@ function pageHeader(page: Page): string {
   return `Sayfa: ${page.url()}`
 }
 
+/** Eylemden sonra kısa durum: adres, başlık, sekme sayısı (model her seferinde sayfayı yeniden okumak zorunda kalmasın) */
+async function afterAction(ctx: ToolContext, page: Page, lead: string): Promise<string> {
+  const title = await page.title().catch(() => '')
+  const tabs = await needComputer(ctx).browser.tabs().catch(() => [])
+  const now = needComputer(ctx).browser.peek() ?? page
+  const switched = now !== page ? ` Yeni sekme açıldı ve etkin: ${now.url()}` : ''
+  return `${lead} ${pageHeader(now)}${title ? `\nBaşlık: ${title}` : ''}${tabs.length > 1 ? `\nAçık sekme: ${tabs.length}` : ''}${switched}\n(Öğe referansları değişmiş olabilir; gerekirse browser_read_page ile yeniden oku.)`
+}
+
+const KEY = z
+  .string()
+  .max(40)
+  .regex(/^(?:(?:Control|Shift|Alt|Meta)\+)*(?:[A-Za-z0-9]|F\d{1,2}|Enter|Escape|Tab|Backspace|Delete|Space|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Home|End|PageUp|PageDown)$/, 'Geçersiz tuş (ör. Enter, Escape, Tab, ArrowDown, Control+a)')
+
 export const BROWSER_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'open_url',
@@ -369,7 +383,7 @@ export const BROWSER_TOOLS: ToolDefinition[] = [
       const page = await pageOf(ctx)
       await locate(page, a).click({ timeout: 15_000 })
       await page.waitForLoadState('domcontentloaded', { timeout: 10_000 }).catch(() => {})
-      return { output: `Tıklandı. ${pageHeader(page)}` }
+      return { output: await afterAction(ctx, page, 'Tıklandı.') }
     }
   }),
   defineTool({
@@ -398,8 +412,11 @@ export const BROWSER_TOOLS: ToolDefinition[] = [
       const page = await pageOf(ctx)
       const loc = locate(page, a)
       await loc.pressSequentially(a.value, { delay: 15, timeout: 30_000 })
-      if (a.submit) await loc.press('Enter')
-      return { output: `Yazıldı${a.submit ? ' ve gönderildi' : ''}. ${pageHeader(page)}` }
+      if (a.submit) {
+        await loc.press('Enter')
+        await page.waitForLoadState('domcontentloaded', { timeout: 10_000 }).catch(() => {})
+      }
+      return { output: await afterAction(ctx, page, `Yazıldı${a.submit ? ' ve gönderildi' : ''}.`) }
     }
   }),
   defineTool({
@@ -447,6 +464,77 @@ export const BROWSER_TOOLS: ToolDefinition[] = [
         output: `Ekran görüntüsü alındı. ${pageHeader(page)}` + (c.vision ? ' Görüntü modele ekli olarak gönderilecek.' : ' Model görsel anlama desteklemediği için görüntü gönderilmedi; browser_read_page kullanın.'),
         attachments: [id]
       }
+    }
+  }),
+  defineTool({
+    name: 'browser_scroll',
+    description: 'Sayfayı kaydırır (yukarı/aşağı, piksel) ya da verilen öğeyi görünür alana getirir.',
+    category: 'browser',
+    schema: z.object({
+      direction: z.enum(['down', 'up']).default('down'),
+      amount: z.number().int().min(50).max(20_000).default(800).describe('Piksel'),
+      ref: z.string().regex(/^b\d+$/).optional().describe('Görünür alana getirilecek öğe')
+    }),
+    risk: () => ({ kind: 'desktop', scope: 'outside', readOnly: true }),
+    summarize: (a) => (a.ref ? `Kaydır: ${a.ref}` : `Kaydır: ${a.direction} ${a.amount}px`),
+    async execute(a, ctx) {
+      const page = await pageOf(ctx)
+      if (a.ref) await locate(page, { ref: a.ref }).scrollIntoViewIfNeeded({ timeout: 10_000 })
+      else await page.mouse.wheel(0, a.direction === 'down' ? a.amount : -a.amount)
+      await page.waitForTimeout(300)
+      const pos = (await page.evaluate(() => ({ y: Math.round(window.scrollY), h: document.documentElement.scrollHeight, vh: window.innerHeight }))) as { y: number; h: number; vh: number }
+      return { output: `Kaydırıldı. Konum ${pos.y}/${Math.max(0, pos.h - pos.vh)} px. ${pageHeader(page)}` }
+    }
+  }),
+  defineTool({
+    name: 'browser_key',
+    description: 'Klavye tuşuna basar (Enter, Escape, Tab, ArrowDown, PageDown, Control+a …). ref verilirse önce o öğeye odaklanır.',
+    category: 'browser',
+    schema: z.object({ key: KEY, ref: z.string().regex(/^b\d+$/).optional() }),
+    risk: () => pageAct,
+    riskAsync: (a, c) => (a.ref ? inputRisk(c, { ref: a.ref }) : Promise.resolve(pageAct)),
+    summarize: (a) => `Tuş: ${a.key}`,
+    async execute(a, ctx) {
+      const page = await pageOf(ctx)
+      if (a.ref) await locate(page, { ref: a.ref }).press(a.key, { timeout: 15_000 })
+      else await page.keyboard.press(a.key)
+      await page.waitForLoadState('domcontentloaded', { timeout: 5_000 }).catch(() => {})
+      return { output: await afterAction(ctx, page, `Basıldı: ${a.key}.`) }
+    }
+  }),
+  defineTool({
+    name: 'browser_hover',
+    description: 'Fareyi öğenin üzerine getirir (açılır menüler, ipuçları için).',
+    category: 'browser',
+    schema: target,
+    risk: () => ({ kind: 'desktop', scope: 'outside', readOnly: true }),
+    summarize: (a) => `Üzerine gel: ${a.ref ?? a.selector ?? a.text}`,
+    async execute(a, ctx) {
+      const page = await pageOf(ctx)
+      await locate(page, a).hover({ timeout: 15_000 })
+      return { output: `Üzerine gelindi. ${pageHeader(page)}` }
+    }
+  }),
+  defineTool({
+    name: 'browser_tabs',
+    description: 'Tarayıcı sekmeleri: list (listele), new (yeni sekme, isteğe bağlı url), switch (index ile geç), close (index ile kapat).',
+    category: 'browser',
+    schema: z
+      .object({ action: z.enum(['list', 'new', 'switch', 'close']).default('list'), index: z.number().int().min(0).max(50).optional(), url: httpUrl.optional() })
+      .refine((v) => !['switch', 'close'].includes(v.action) || v.index !== undefined, 'switch/close için index gerekli'),
+    risk: (a) => (a.action === 'new' && a.url ? navRisk(a.url) : { kind: 'desktop', scope: 'outside', readOnly: true }),
+    summarize: (a) => `Sekme: ${a.action}${a.index !== undefined ? ` ${a.index}` : ''}${a.url ? ` ${a.url}` : ''}`,
+    async execute(a, ctx) {
+      const b = needComputer(ctx).browser
+      if (a.action === 'new') {
+        const p = await b.newTab()
+        if (a.url) await p.goto(a.url, { waitUntil: 'domcontentloaded', timeout: 45_000 })
+      } else if (a.action === 'switch') await b.selectTab(a.index!)
+      else if (a.action === 'close') await b.closeTab(a.index!)
+      const tabs = await b.tabs()
+      const cur = b.peek()
+      const lines = await Promise.all(tabs.map(async (p, i) => `${p === cur ? '→' : ' '} [${i}] ${(await p.title().catch(() => '')) || '(başlıksız)'} — ${p.url()}`))
+      return { output: `Sekmeler (${tabs.length}):\n${lines.join('\n') || '(yok)'}` }
     }
   }),
   defineTool({

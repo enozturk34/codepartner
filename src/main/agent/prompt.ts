@@ -57,10 +57,17 @@ function skillsSection(skills: Array<{ name: string; description: string }>): st
   ].join('\n')
 }
 
-function computerSection(c: { browser: boolean; desktop: boolean; vision: boolean }): string {
+export function computerSection(c: { browser: boolean; desktop: boolean; vision: boolean }): string {
   return [
     '# Bilgisayar kontrolü (etkin)',
-    ...(c.browser ? ['- Web işleri için browser_* araçlarını kullan: önce browser_read_page ile öğeleri [bN] referanslarıyla al, sonra bu referanslarla tıkla/doldur. Tarayıcı CodePartner\'a ait ayrı bir profildir.'] : []),
+    ...(c.browser
+      ? [
+          '- Kullanıcı "tarayıcıda yap / siteye gir / formu doldur" gibi bir iş istediğinde bunu browser_* araçlarıyla KENDİN yap; kullanıcıya adım listesi verip bırakma. Tarayıcı CodePartner\'a ait ayrı bir profildir.',
+          '- Döngü: open_url / browser_navigate → browser_read_page (öğeler [bN] referanslarıyla) → browser_click / browser_fill / browser_type / browser_select / browser_key ile referansla eylem → sonucu doğrula (çıktıdaki adres/başlık, gerekirse yeniden browser_read_page veya browser_screenshot) → tekrarla.',
+          '- Uzun sayfalarda browser_scroll, açılır menülerde browser_hover, yeni sekme/açılır pencere için browser_tabs kullan. Sayfa değişince eski [bN] referansları geçersiz olabilir; yeniden oku.',
+          '- Giriş (login) gerekiyorsa: bu tarayıcı CodePartner\'ın kendi penceresidir (kullanıcının günlük Chrome\'u değil) ve oturumlar kalıcıdır. Kullanıcıdan giriş sayfasını AÇIK olan bu pencerede bir kez giriş yapmasını iste ("tarayıcınızda" deme, "açtığım pencerede" de); sonraki seferlerde tekrar gerekmez. Giriş bitince browser_snapshot ile kontrol edip kaldığın yerden devam et.'
+        ]
+      : []),
     ...(c.desktop
       ? [
           '- Masaüstü uygulamaları için önce desktop_list_windows, sonra desktop_inspect / desktop_find ile erişilebilirlik ağacını al; desktop_invoke ve desktop_set_value ile UI Automation desenlerini kullan.',
@@ -73,6 +80,10 @@ function computerSection(c: { browser: boolean; desktop: boolean; vision: boolea
     '- Beklenmedik bir pencere/uyarı görürsen dur ve kullanıcıya sor. Her eylemden sonra sonucu doğrula.'
   ].join('\n')
 }
+
+/** Tarayıcı/masaüstü kontrolü kapalıyken: model "yapamam" deyip bırakmasın, nasıl açılacağını söylesin */
+export const COMPUTER_OFF_NOTE =
+  '# Bilgisayar kontrolü (kapalı)\nTarayıcı ve masaüstü kontrol araçları şu an kapalı. Kullanıcı tarayıcıda/masaüstünde bir işi senin yapmanı isterse, bunun için Ayarlar → Bilgisayar kontrolü (Computer Use) bölümünden "Bilgisayar kontrolü" ve "Tarayıcı" seçeneklerini açması gerektiğini kısaca söyle; açtıktan sonra isteği yeniden göndermesini iste. Yapabildiğin kısmı (ör. araştırma, kod) yine de yap.'
 
 const MAX_MEMORY_CHARS = 6000
 
@@ -125,6 +136,8 @@ export async function buildAgentPrompt(opts: {
   files: ProjectFiles
   textProtocol: string | null
   computerUse?: { browser: boolean; desktop: boolean; vision: boolean } | null
+  /** Bilgisayar kontrolü kapalıysa kullanıcıya nasıl açacağını söyleyebilmek için not eklenir */
+  computerOffNote?: boolean
   memory?: MemoryItem[]
   /** @deprecated 9.3: istemde kullanılmaz; contextForRequest ile kullanıcı isteğine eklenir */
   relevant?: RelevantFile[]
@@ -175,7 +188,7 @@ export async function buildAgentPrompt(opts: {
     // güncel kullanıcı isteğine eklenir (contextForRequest).
     ...(opts.subagents ? ['', SUBAGENT_SECTION] : []),
     ...(opts.skills?.length ? ['', skillsSection(opts.skills)] : []),
-    ...(opts.computerUse ? ['', computerSection(opts.computerUse)] : []),
+    ...(opts.computerUse ? ['', computerSection(opts.computerUse)] : opts.computerOffNote ? ['', COMPUTER_OFF_NOTE] : []),
     ...(opts.textProtocol ? ['', opts.textProtocol] : []),
     ...(instr ? ['', instr] : []),
     '',

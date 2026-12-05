@@ -130,5 +130,9 @@ export const mm5En: Record<keyof typeof mm5Tr, string> = {
   'mm5.prov.mcp.closed': 'Connection closed',
   'mm5.prov.mcp.root': '(root)',
   'mm5.prov.mcp.invalid': 'invalid',
-  'mm5.prov.mcp.notConnected': 'MCP server is not connected: {name}'
+  'mm5.prov.mcp.notConnected': 'MCP server is not connected: {name}',
+  'mm5.prov.mcp.needsAuth': 'Authorization required (sign in via browser)',
+  'mm5.prov.mcp.authStdio': 'OAuth is not available for local command servers',
+  'mm5.prov.mcp.dcrRejected': 'This server only allows sign-in from apps it has approved, and it rejected CodePartner. Connect with an access token instead: add it as a secret header (Authorization: Bearer …). For Meta Ads, use a token from your Meta app or a system user.',
+  'mm5.prov.mcp.noDcr': 'This server does not support automatic OAuth registration. Add the access token it provides (e.g. Authorization: Bearer …) as a secret header.'
 }

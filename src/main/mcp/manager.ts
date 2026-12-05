@@ -6,11 +6,14 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport, getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
+import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import Ajv, { type ValidateFunction } from 'ajv'
 import { z } from 'zod'
 import type { McpServerConfig, McpServerStatus, McpToolInfo, ProjectMcpView } from '@shared/types'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { describeServer, readProjectMcp, type ProjectMcpConfig } from './project-config'
+import { McpOAuthProvider, McpOAuthStore, oauthRedirectUrl, startLoopback, type Loopback } from './oauth'
 import type { McpServerRecord, McpServerRepo } from '../persistence/repositories'
 import type { SecretStore } from '../security/secrets'
 import type { AttachmentStore } from '../computer/attachments'
@@ -21,6 +24,14 @@ import { mt } from '../agent/orchestrator/i18n'
 const log = createLogger('mcp')
 const CONNECT_TIMEOUT_MS = 30_000
 const CALL_TIMEOUT_MS = 120_000
+const AUTH_TIMEOUT_MS = 300_000
+
+/** SDK'nın İngilizce OAuth hatalarını kullanıcıya anlaşılır kılar */
+export function authErrorText(msg: string): string {
+  if (/dynamic client registration/i.test(msg)) return mt('mm5.prov.mcp.noDcr')
+  if (/dynamic registration is not available|invalid_client_metadata/i.test(msg)) return mt('mm5.prov.mcp.dcrRejected')
+  return msg
+}
 const MAX_OUTPUT = 30_000
 
 export const mcpSecretName = (id: string): string => `mcp:${id}:secrets`
@@ -81,8 +92,13 @@ export class McpManager {
     private readonly repo: McpServerRepo,
     private readonly secrets: SecretStore,
     private readonly attachments?: AttachmentStore,
-    private readonly kv?: KvLike
+    private readonly kv?: KvLike,
+    /** Sistem tarayıcısında URL açar (OAuth yetkilendirme için). Enjekte edilir; test ortamında opsiyonel. */
+    private readonly openExternal?: (url: string) => void | Promise<void>
   ) {}
+
+  /** Aynı anda tek OAuth girişi (sabit yerel kapı): yenisi başlarsa eskisi kapatılır */
+  private activeLoopback?: Loopback
 
   /** Ortam değişkeni (stdio) veya HTTP başlığı (http) olarak verilecek şifreli değerler */
   private secretValues(id: string): Record<string, string> {
@@ -184,8 +200,33 @@ export class McpManager {
     if (this.decision(p.root, config.hash) !== 'approved') throw new Error(mt('mm5.prov.mcp.notApproved'))
     const spec = config.servers.find((s) => s.name === name)
     if (!spec) throw new Error(mt('mm5.prov.mcp.noServer', { name }))
-    await this.open(projKey(projectId, name), spec, projectId)
+    await this.open(projKey(projectId, name), spec, projectId, true)
     return this.projectView(projectId)
+  }
+
+  /** Proje sunucusunu .mcp.json'dan siler; bağlantısı ve giriş bilgisi de temizlenir.
+   *  Dosya önceden onaylıysa onay yeni özete taşınır (silme yeni bir komut/adres eklemez). */
+  async removeProjectServer(projectId: string, name: string): Promise<ProjectMcpView> {
+    const p = this.projects.get(projectId)
+    if (!p) throw new Error(mt('mm5.prov.mcp.notLoaded'))
+    const before = readProjectMcp(p.root)
+    if (!before.exists) throw new Error(mt('mm5.prov.mcp.noServer', { name }))
+    const j = JSON.parse(readFileSync(before.path, 'utf8')) as { mcpServers?: Record<string, unknown> }
+    if (!j.mcpServers || !Object.prototype.hasOwnProperty.call(j.mcpServers, name)) throw new Error(mt('mm5.prov.mcp.noServer', { name }))
+    const wasApproved = this.decision(p.root, before.hash) === 'approved'
+    delete j.mcpServers[name]
+    writeFileSync(before.path, JSON.stringify(j, null, 2) + '\n', 'utf8')
+    const key = projKey(projectId, name)
+    await this.disconnect(key)
+    this.clearAuth(key)
+    const after = readProjectMcp(p.root)
+    if (wasApproved && after.hash) {
+      const t = this.trust()
+      t[p.root.toLowerCase()] = after.hash
+      this.kv?.set(TRUST_KEY, t)
+    }
+    log.info(`proje MCP sunucusu silindi: ${name} (${p.root})`)
+    return this.syncProject(projectId, p.root)
   }
 
   /** Proje listeden kaldırıldığında: o projenin sunucu bağlantıları kapatılır (onay kaydı klasör yoluna bağlı kalır) */
@@ -228,11 +269,13 @@ export class McpManager {
     }
   }
 
+  /** Açılışta: tarayıcı açılmaz; OAuth isteyen sunucular "Yetkilendirme gerekli" olarak işaretlenir */
   async connectAll(): Promise<void> {
-    await Promise.all(this.repo.list().filter((s) => s.enabled).map((s) => this.connect(s.id).catch(() => {})))
+    await Promise.all(this.repo.list().filter((s) => s.enabled).map((s) => this.connect(s.id, false).catch(() => {})))
   }
 
-  async connect(id: string): Promise<McpServerStatus> {
+  /** Kullanıcı "Bağla / Yeniden bağlan" dediğinde: sunucu OAuth isterse tarayıcıda giriş sayfası açılır */
+  async connect(id: string, interactive = true): Promise<McpServerStatus> {
     const server = this.repo.get(id)
     const secrets = this.secretValues(id)
     const spec: ServerSpec = { name: server.name, transport: server.transport, command: server.command, args: server.args, url: server.url, env: server.transport === 'stdio' ? secrets : {}, headers: server.transport === 'stdio' ? {} : secrets }
@@ -241,45 +284,48 @@ export class McpManager {
       this.conns.set(id, { spec, projectId: null, client: null, transport: null, state: 'disabled', tools: [], stderr: '' })
       return this.status().find((s) => s.id === id)!
     }
-    await this.open(id, spec, null)
+    await this.open(id, spec, null, interactive)
     return this.status().find((s) => s.id === id)!
   }
 
   /** Bağlantıyı açar (genel ve proje sunucuları için ortak) */
-  private async open(key: string, spec: ServerSpec, projectId: string | null): Promise<void> {
+  private async open(key: string, spec: ServerSpec, projectId: string | null, interactive = false): Promise<void> {
     await this.disconnect(key)
     const server = spec
     const conn: Conn = { spec, projectId, client: null, transport: null, state: 'connecting', tools: [], stderr: '' }
     this.conns.set(key, conn)
     const id = key
+    let loopback: Loopback | undefined
     try {
-      let transport: Transport
-      if (server.transport === 'stdio') {
-        if (!server.command) throw new Error(mt('mm5.prov.mcp.noCommand'))
-        const t = new StdioClientTransport({
-          command: server.command,
-          args: server.args,
-          env: { ...getDefaultEnvironment(), ...spec.env },
-          stderr: 'pipe'
-        })
-        t.stderr?.on('data', (d: Buffer) => {
-          conn.stderr = (conn.stderr + d.toString('utf8')).slice(-2000)
-        })
-        transport = t
-      } else {
-        if (!server.url) throw new Error(mt('mm5.prov.mcp.noUrl'))
-        transport =
-          server.transport === 'sse'
-            ? new SSEClientTransport(new URL(server.url), { requestInit: { headers: spec.headers } })
-            : new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: spec.headers } })
-      }
-      const client = new Client({ name: 'CodePartner', version: '0.1.0' })
+      // Yerel geri dönüş sunucusu yalnızca tarayıcı gerçekten açılacaksa (sunucu OAuth istediğinde) başlatılır
+      const provider = this.providerFor(key, server, interactive, async () => {
+        this.activeLoopback?.close()
+        loopback = await startLoopback(provider!.expectedState)
+        this.activeLoopback = loopback
+      })
+      let transport = this.buildTransport(server, conn, provider)
       conn.transport = transport
+      let client: Client
+      try {
+        client = await this.connectClient(transport)
+      } catch (err) {
+        if (!(provider && err instanceof UnauthorizedError)) throw err
+        // Sunucu OAuth istiyor.
+        if (!interactive) {
+          conn.state = 'needs-auth'
+          conn.error = mt('mm5.prov.mcp.needsAuth')
+          log.info(`MCP yetkilendirme gerekli: ${server.name}`)
+          return
+        }
+        // İnteraktif: tarayıcı açıldı; geri dönüş kodunu bekle, token'a çevir, yeniden bağlan.
+        if (!loopback || !provider.redirected) throw err
+        const code = await loopback.waitForCode(AUTH_TIMEOUT_MS)
+        await (transport as StreamableHTTPClientTransport | SSEClientTransport).finishAuth(code)
+        transport = this.buildTransport(server, conn, provider)
+        conn.transport = transport
+        client = await this.connectClient(transport)
+      }
       conn.client = client
-      await Promise.race([
-        client.connect(transport),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error(mt('mm5.prov.mcp.connTimeout', { sec: CONNECT_TIMEOUT_MS / 1000 }))), CONNECT_TIMEOUT_MS))
-      ])
       conn.version = client.getServerVersion()?.version
       const tools: RemoteTool[] = []
       let cursor: string | undefined
@@ -312,12 +358,82 @@ export class McpManager {
       log.info(`MCP bağlandı: ${server.name} (${conn.tools.length} araç)`)
     } catch (err) {
       conn.state = 'error'
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = authErrorText(err instanceof Error ? err.message : String(err))
       conn.error = `${msg}${conn.stderr ? ` — ${conn.stderr.trim().split('\n').slice(-3).join(' ')}` : ''}`
       log.warn(`MCP bağlantı hatası: ${server.name}: ${conn.error}`)
       await conn.client?.close().catch(() => {})
       conn.client = null
+    } finally {
+      loopback?.close()
+      if (this.activeLoopback === loopback) this.activeLoopback = undefined
     }
+  }
+
+  /** Uzak (http/sse) sunucular için OAuth sağlayıcı; stdio için yok. */
+  private providerFor(key: string, spec: ServerSpec, interactive: boolean, beforeRedirect?: () => Promise<void>): McpOAuthProvider | undefined {
+    if (spec.transport === 'stdio') return undefined
+    return new McpOAuthProvider(new McpOAuthStore(this.secrets, key), {
+      interactive,
+      redirectUrl: oauthRedirectUrl(),
+      openExternal: this.openExternal,
+      beforeRedirect
+    })
+  }
+
+  private buildTransport(spec: ServerSpec, conn: Conn, provider?: McpOAuthProvider): Transport {
+    if (spec.transport === 'stdio') {
+      if (!spec.command) throw new Error(mt('mm5.prov.mcp.noCommand'))
+      const t = new StdioClientTransport({
+        command: spec.command,
+        args: spec.args,
+        env: { ...getDefaultEnvironment(), ...spec.env },
+        stderr: 'pipe'
+      })
+      t.stderr?.on('data', (d: Buffer) => {
+        conn.stderr = (conn.stderr + d.toString('utf8')).slice(-2000)
+      })
+      return t
+    }
+    if (!spec.url) throw new Error(mt('mm5.prov.mcp.noUrl'))
+    const opts = { requestInit: { headers: spec.headers }, ...(provider ? { authProvider: provider } : {}) }
+    return spec.transport === 'sse' ? new SSEClientTransport(new URL(spec.url), opts) : new StreamableHTTPClientTransport(new URL(spec.url), opts)
+  }
+
+  private async connectClient(transport: Transport): Promise<Client> {
+    const client = new Client({ name: 'CodePartner', version: '0.1.0' })
+    await Promise.race([
+      client.connect(transport),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(mt('mm5.prov.mcp.connTimeout', { sec: CONNECT_TIMEOUT_MS / 1000 }))), CONNECT_TIMEOUT_MS))
+    ])
+    return client
+  }
+
+  /** Kullanıcı "Yetkilendir" dediğinde: genel sunucu için tarayıcıda OAuth akışını başlatır. */
+  async authorize(id: string): Promise<McpServerStatus> {
+    const server = this.repo.get(id)
+    if (server.transport === 'stdio') throw new Error(mt('mm5.prov.mcp.authStdio'))
+    const spec: ServerSpec = { name: server.name, transport: server.transport, command: server.command, args: server.args, url: server.url, env: {}, headers: this.secretValues(id) }
+    await this.open(id, spec, null, true)
+    return this.status().find((s) => s.id === id)!
+  }
+
+  /** Proje (.mcp.json) sunucusu için tarayıcıda OAuth akışını başlatır. */
+  async authorizeProject(projectId: string, name: string): Promise<ProjectMcpView> {
+    const p = this.projects.get(projectId)
+    if (!p) throw new Error(mt('mm5.prov.mcp.notLoaded'))
+    const config = readProjectMcp(p.root)
+    this.projects.set(projectId, { root: p.root, config })
+    if (this.decision(p.root, config.hash) !== 'approved') throw new Error(mt('mm5.prov.mcp.notApproved'))
+    const spec = config.servers.find((s) => s.name === name)
+    if (!spec) throw new Error(mt('mm5.prov.mcp.noServer', { name }))
+    if (spec.transport === 'stdio') throw new Error(mt('mm5.prov.mcp.authStdio'))
+    await this.open(projKey(projectId, name), spec, projectId, true)
+    return this.projectView(projectId)
+  }
+
+  /** Sunucu silindiğinde saklı OAuth token/istemci kaydını temizler. */
+  clearAuth(key: string): void {
+    new McpOAuthStore(this.secrets, key).clear()
   }
 
   async disconnect(id: string): Promise<void> {

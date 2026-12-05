@@ -234,6 +234,7 @@ export interface InvokeMap {
   }
   'mcp:remove': { in: { id: string }; out: void }
   'mcp:reconnect': { in: { id: string }; out: McpServerStatus }
+  'mcp:authorize': { in: { id: string }; out: McpServerStatus }
   /** Sağlayıcı hesabının engellediği model sınıfları (ör. OpenRouter ücretsiz modeller; gerekçe ya da null) */
   'providers:accountBlocks': { in: void; out: { openrouterFree: string | null } }
   // ---------- Skills ve özel komutlar ----------
@@ -251,6 +252,8 @@ export interface InvokeMap {
   /** Proje sunucularını onayla / reddet (onaysız hiçbir komut çalıştırılmaz) */
   'mcp:approveProject': { in: { projectId: string; approve: boolean; hash: string }; out: ProjectMcpView }
   'mcp:reconnectProject': { in: { projectId: string; name: string }; out: ProjectMcpView }
+  'mcp:removeProject': { in: { projectId: string; name: string }; out: ProjectMcpView }
+  'mcp:authorizeProject': { in: { projectId: string; name: string }; out: ProjectMcpView }
 
   'checkpoints:list': { in: { projectId: string }; out: Checkpoint[] }
   'checkpoints:create': { in: { projectId: string; label?: string }; out: Checkpoint }
@@ -530,6 +533,7 @@ export const INVOKE_CHANNELS = [
   'mcp:save',
   'mcp:remove',
   'mcp:reconnect',
+  'mcp:authorize',
   'providers:accountBlocks',
   'skills:list',
   'skills:setEnabled',
@@ -540,6 +544,8 @@ export const INVOKE_CHANNELS = [
   'mcp:project',
   'mcp:approveProject',
   'mcp:reconnectProject',
+  'mcp:removeProject',
+  'mcp:authorizeProject',
   'computer:setEnabled',
   'computer:status',
   'computer:stop',

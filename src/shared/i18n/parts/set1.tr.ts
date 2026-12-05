@@ -13,6 +13,8 @@ export const set1Tr = {
   'set1.Mcp.state.error': 'Hata',
   'set1.Mcp.state.connecting': 'Bağlanıyor',
   'set1.Mcp.state.disabled': 'Kapalı',
+  'set1.Mcp.state.needs-auth': 'Yetkilendirme gerekli',
+  'set1.Mcp.authorize': 'Yetkilendir',
   'set1.Mcp.connected': '{name}: bağlandı, {count} araç.',
   'set1.Mcp.failed': '{name}: {error}',
   'set1.Mcp.couldNotConnect': 'bağlanamadı',

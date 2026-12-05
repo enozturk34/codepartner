@@ -19,7 +19,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import type { ClaudeRateLimit, ClaudeRateWindow } from '@shared/types'
-import { distroOfUncPath, getWslConfig, prepareWslCwd, toWslPath, wslBaseArgs } from '../wsl'
+import { distroOfUncPath, getWslConfig, prepareWslCwd, WSL_PATH_PRELUDE, toWslPath, wslBaseArgs } from '../wsl'
 import { mt } from '../agent/orchestrator/i18n'
 
 export const CLAUDE_INSTALL_URL = 'https://code.claude.com/docs/en/setup'
@@ -92,7 +92,7 @@ export function wslExecFn(distro: string, base: ExecFn = defaultExec): ExecFn {
 /** Dağıtımda `claude` yolunu bulur (Windows'tan gelen claude.exe / /mnt/... sayılmaz). Bulunamazsa null. */
 export async function findClaudeCliWsl(distro: string, exec: ExecFn = defaultExec): Promise<string | null> {
   const script = 'command -v claude || { [ -x ~/.local/bin/claude ] && echo ~/.local/bin/claude; }'
-  const r = await exec('wsl.exe', [...distroArgs(distro), '-e', 'bash', '-lc', script], { timeoutMs: 20_000 }).catch(() => null)
+  const r = await exec('wsl.exe', [...distroArgs(distro), '-e', 'bash', '-lc', WSL_PATH_PRELUDE + script], { timeoutMs: 20_000 }).catch(() => null)
   if (!r || r.code !== 0) return null
   const lines = r.stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith('/') && !l.startsWith('/mnt/') && !/\.exe$/i.test(l))
   return lines[lines.length - 1] ?? null
@@ -120,7 +120,7 @@ export async function prepareClaudeWslLaunch(p: {
   const argsFile = path.join(p.dir, 'claude-args.bin')
   const script = path.join(p.dir, 'claude-launch.sh')
   writeFileSync(argsFile, p.args.map((a) => a + '\0').join(''), { encoding: 'utf8' })
-  writeFileSync(script, '#!/bin/bash\nmapfile -d "" -t A < "$2"\nexec "$1" "${A[@]}"\n', { encoding: 'utf8' })
+  writeFileSync(script, '#!/bin/bash\n' + WSL_PATH_PRELUDE + '\nmapfile -d "" -t A < "$2"\nexec "$1" "${A[@]}"\n', { encoding: 'utf8' })
   const [argsLinux, scriptLinux] = [await toWslPath(argsFile, distro), await toWslPath(script, distro)]
   const names = p.forwardEnv.filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n))
   const wslenv = [...(p.env.WSLENV ? [p.env.WSLENV] : []), ...names].join(':')

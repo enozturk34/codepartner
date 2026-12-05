@@ -27,6 +27,23 @@ let config: WslConfig = { enabled: false, distro: '' }
 
 export function setWslConfig(c: { environment: 'windows' | 'wsl'; wslDistro: string }): void {
   config = { enabled: process.platform === 'win32' && c.environment === 'wsl', distro: c.wslDistro }
+  // wsl.exe kendi hata/uyarı metinlerini varsayılan olarak UTF-16 yazar; komut çıktısıyla karışınca okunamaz hale gelir.
+  // WSL_UTF8=1 ile wsl.exe de UTF-8 yazar (Linux programlarının çıktısı zaten UTF-8). Linux ortamına aktarılmaz.
+  if (process.platform === 'win32' && !process.env.WSL_UTF8) process.env.WSL_UTF8 = '1'
+}
+
+/**
+ * Etkileşimsiz `bash -lc` ~/.bashrc'yi yüklemez (çoğu .bashrc etkileşimsiz kabukta hemen döner): nvm ile kurulan node,
+ * ~/.npm-global/bin altındaki claude gibi araçlar kullanıcının terminalinde görünüp ajanın komutlarında görünmez.
+ * Bu ön ek kullanıcı araç klasörlerini PATH'e ekler ve varsa nvm'i sessizce yükler.
+ */
+export const WSL_PATH_PRELUDE =
+  'for d in "$HOME/.local/bin" "$HOME/.npm-global/bin" "$HOME/bin"; do [ -d "$d" ] && case ":$PATH:" in *":$d:"*) ;; *) PATH="$d:$PATH" ;; esac; done; ' +
+  'export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" >/dev/null 2>&1; export PATH; '
+
+/** Kaydedilen dağıtım artık yoksa (silinmiş/yeniden adlandırılmış) varsayılan dağıtım kullanılır */
+export function effectiveDistro(saved: string, info: Pick<WslInfo, 'distros'>): string {
+  return !saved || info.distros.some((d) => d.name === saved) ? saved : ''
 }
 
 export function getWslConfig(): WslConfig {
@@ -80,6 +97,8 @@ export async function detectWsl(refresh = false): Promise<WslInfo> {
       defaultDistro: def?.name ?? null,
       distros: usable
     }
+    // Kaydedilen dağıtım artık yoksa komutlar okunamaz hatayla düşmesin: varsayılan dağıtıma dönülür
+    if (info.available) config = { ...config, distro: effectiveDistro(config.distro, info) }
   } catch {
     info = none
   }
@@ -239,5 +258,5 @@ export function wslBaseArgs(cwd: string | null, distro?: string | null): string[
 
 /** Etkileşimsiz komut: wsl.exe -d X --cd dir -e bash -lc "komut" */
 export function buildWslCommandArgs(command: string, cwd: string, distro?: string | null): string[] {
-  return [...wslBaseArgs(cwd, distro), '-e', 'bash', '-lc', command]
+  return [...wslBaseArgs(cwd, distro), '-e', 'bash', '-lc', WSL_PATH_PRELUDE + command]
 }

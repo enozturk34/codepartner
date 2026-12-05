@@ -295,6 +295,34 @@ describe.runIf(process.platform === 'win32')('ajan + Playwright tarayıcı (Edge
     await e.dispose()
   }, 120_000)
 
+  it('sekmeler, kaydırma, tuş ve üzerine gelme araçları çalışır', async () => {
+    const e = setup(
+      [
+        () => call('open_url', { url }),
+        () => call('browser_scroll', { direction: 'down', amount: 400 }),
+        () => call('browser_hover', { text: 'Gönder' }),
+        () => call('browser_key', { key: 'Tab' }),
+        () => call('browser_key', { key: 'rm -rf' }),
+        () => call('browser_tabs', { action: 'new', url: `${url}?iki` }),
+        () => call('browser_tabs', { action: 'list' }),
+        () => call('browser_tabs', { action: 'switch', index: 0 }),
+        () => call('browser_tabs', { action: 'close', index: 1 }),
+        () => say('tamam')
+      ],
+      { mode: 'bypass' }
+    )
+    await e.agent.send(e.sessionId, 'sekmeleri dene').done
+    const out = tools(e).map((m) => m.content)
+    expect(out[1]).toMatch(/Kaydırıldı\. Konum \d+\//)
+    expect(out[2]).toMatch(/Üzerine gelindi/)
+    expect(out[3]).toMatch(/Basıldı: Tab\.[\s\S]*Başlık: Test formu/)
+    expect(out[4]).toMatch(/Geçersiz tuş/)
+    expect(out[5]).toMatch(/Sekmeler \(2\)[\s\S]*→ \[1\][^\n]*\?iki/)
+    expect(out[7]).toMatch(/→ \[0\]/)
+    expect(out[8]).toMatch(/Sekmeler \(1\)/)
+    await e.dispose()
+  }, 120_000)
+
   it('yalnızca http/https açılabilir', async () => {
     const e = setup([() => call('open_url', { url: 'file:///C:/Windows/win.ini' }), () => say('-')], { mode: 'bypass' })
     await e.agent.send(e.sessionId, 'aç').done
