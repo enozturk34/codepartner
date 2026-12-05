@@ -627,6 +627,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('routing:decisions', S['routing:decisions'], (f) => agent.routingDecisions(f))
   router.handle('routing:preview', S['routing:preview'], ({ sessionId, task }) => agent.routingPreview(sessionId, task))
   router.handle('routing:setTaskModel', S['routing:setTaskModel'], ({ id, taskId, model, confirmCloud }) => agent.setTaskModel(id, taskId, model, confirmCloud))
+  router.handle('routing:resetLearned', S['routing:resetLearned'], ({ key }) => settings.setLearnedTier(key ?? null, null))
   router.handle('routing:setPin', S['routing:setPin'], ({ role, model }) => {
     const next = settings.setRoutingPin(role, model)
     agent.router.invalidate()

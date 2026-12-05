@@ -2,7 +2,7 @@ import { z, type ZodType } from 'zod'
 import { OLLAMA_MODEL_RE } from '../local-ai/ollama-manager'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
 import { CREATIVE_TASKS, type CreativeTask } from '@shared/creative-types'
-import { agentSettingsSchema, orchestratorSchema, routingSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, sessionModelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema, wslDistroSchema, resourcesSchema, notificationsSchema, projectMemorySettingsSchema } from '../settings'
+import { agentSettingsSchema, orchestratorSchema, routingSchema, claudeTiersSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, sessionModelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema, wslDistroSchema, resourcesSchema, notificationsSchema, projectMemorySettingsSchema } from '../settings'
 
 import type { MessageKey } from '@shared/i18n'
 import { mt } from '../agent/orchestrator/i18n'
@@ -65,7 +65,12 @@ const partialSettings = z
     router: routerSchema.partial(),
     orchestrator: orchestratorSchema.partial().strict(),
     // Sabitlemeler 'routing:setPin' ile değişir (kaldırma desteklensin diye)
-    routing: routingSchema.omit({ pins: true }).partial().strict(),
+    // Öğrenilen alt sınırlar yalnızca 'routing:resetLearned' ile silinir
+    routing: routingSchema
+      .omit({ pins: true, claudeTiers: true })
+      .extend({ claudeTiers: claudeTiersSchema.omit({ learned: true }).extend({ minTier: claudeTiersSchema.shape.minTier.partial() }).partial().strict() })
+      .partial()
+      .strict(),
     agent: agentSettingsSchema.partial(),
     // Ana anahtar (enabled) yalnızca 'computer:setEnabled' ile, açık onayla değiştirilir
     computerUse: computerUseSchema.omit({ enabled: true }).partial(),
@@ -344,6 +349,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'routing:decisions': z.object({ sessionId: id.optional(), orchestrationId: id.optional(), limit: z.number().int().min(1).max(500).optional() }),
   'routing:preview': z.object({ sessionId: id, task: z.string().min(1).max(20_000) }),
   'routing:setTaskModel': z.object({ id, taskId: z.string().min(1).max(20), model: modelRefSchema, confirmCloud: z.boolean() }),
+  'routing:resetLearned': z.object({ key: z.string().max(120).optional() }),
   'routing:setPin': z.object({ role: z.enum(['senior_coder', 'routine_coder', 'researcher', 'creative_director', 'tester']), model: modelRefSchema.nullable() }),
   'modes:get': z.object({ sessionId: id.optional() }),
   'modes:set': z

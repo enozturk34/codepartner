@@ -1,7 +1,7 @@
 // Merkezi AI Orchestrator tipleri (Aşama 10.4). Bu dosya Node veya DOM API'si içermez.
 import type { ModelRef, SubagentRole } from './types'
 import type { TokenTotals } from './agent-types'
-import type { FallbackEvent, ModelCapKey, RoleProfileId, RoutingCategory, RoutingGroup, SelectionSource } from './routing-types'
+import type { FallbackEvent, ModelCapKey, RoleProfileId, RoutingCategory, RoutingGroup, SelectionSource, TierCategory } from './routing-types'
 
 /** Görevin yönlendirme özeti (Aşama 10.5); tam karar `routing_decisions` tablosundadır */
 export interface PlanTaskRouting {
@@ -186,6 +186,9 @@ export interface PlanTask {
   expectedOutput: string
   completionCriteria: string
   priority: TaskPriority
+  /** 1.0.13: planlayıcının belirttiği iş türü ve zorluk (Intelligent modda Claude kademesi için) */
+  tierCategory?: TierCategory | null
+  difficulty?: 'simple' | 'moderate' | 'hard' | null
   estimatedCostUsd: number | null
   status: PlanTaskStatus
   /** Görevi yürüten ajan kaydı (Ajan Yönetim Merkezi) */

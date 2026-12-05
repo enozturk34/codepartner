@@ -137,6 +137,8 @@ export const chat1En: Record<keyof typeof chat1Tr, string> = {
   'chat1.MessageItem.speakTitle': 'Read reply aloud (local voice)',
   'chat1.MessageItem.speak': 'Read aloud',
   'chat1.MessageItem.forkTitle': 'Start a new branch with the conversation up to this reply',
+  'chat1.MessageItem.retryStronger': 'Retry with {cap}',
+  'chat1.MessageItem.retryStrongerTitle': 'This answer came from a smaller model. It is redone with your selected {cap}, and a stronger model is learned for this task type in this project.',
   'chat1.MessageItem.fork': 'Branch from here',
   'chat1.MessageItem.emptyReply': '(empty reply)',
   'chat1.MessageItem.cancelled': 'Stopped by user',

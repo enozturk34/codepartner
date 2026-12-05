@@ -2,6 +2,27 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
+## 1.0.13
+
+Tarih: 2026-12-06 · Önceki sürüm: 1.0.12 · Kurulum dosyası: `CodePartner-Setup-1.0.13.exe` · Veritabanı şeması değişmedi (13)
+
+### Intelligent mod: akıllı model seçimi
+- **Seçilen model üst sınır:** Basit işler daha küçük ve ucuz bir modelle, zor işler seçilen modelle yapılır. Claude'da Haiku/Sonnet/Opus; diğer modellerde (ör. GLM, yerel modeller) aynı sağlayıcının daha küçük modelleri kullanılır. Yerelden buluta, ücretsizden ücretliye ya da daha pahalı modele geçilmez.
+- **Tasarım işleri güçlü modelle:** Site, arayüz, tema, renk, yazı tipi, düzen gibi işler ve tasarım sohbetindeki kısa istekler ("daha koyu yap") seçilen modele gider. Hata ayıklama en az orta seviye; mimari, performans, güvenlik gibi zor işler seçilen modelle yapılır. "Devam et" önceki modelin altına inmez; "hâlâ olmadı" bir üst modele çıkar.
+- **Belirsiz işlerde sınıflandırma:** Kelime ipuçları yetmezse işin türü ve zorluğu kısa bir çağrıyla belirlenir (Claude'da Haiku, diğer modellerde aynı sağlayıcının en küçük modeli). Orkestra planında her alt görevin türünü ve zorluğunu planlayıcı yazar.
+- **Başarısızlıkta otomatik yükseltme:** Küçük modelle yapılan iş hata verir, adım sınırına takılır ya da "yapamadım" derse iş bir üst modelle bir kez daha denenir (doğrudan işte ve orkestra alt görevlerinde). Sağlayıcı/kota hataları bu yola girmez.
+- **Geri bildirimden öğrenme:** Küçük modelin yanıtından sonra "beğenmedim" ya da "hâlâ olmadı" denirse ya da iş yükseltilirse, o projede o iş türü için en düşük model bir üst seviyeye çıkar.
+- **Görünürlük:** Yanıtın altında kullanılan model ve seçilme nedeni görünür; küçük model kullanıldıysa "<seçilen model> ile tekrar dene" düğmesi çıkar.
+- **Ayarlar → Uzman model seçimi → Intelligent modda model seçimi:** Sınıflandırma ve öğrenme anahtarları, iş türüne göre en düşük model (ör. Tasarım: en az Opus), öğrenilenler listesi ve "Unut / Tümünü unut".
+- **Model seviyeleri:** Fiyatı olmayan ücretsiz ve yerel modellerin seviyesi bilinen model adlarından da çıkarılır (ör. `glm-4.5-air:free` standart, `deepseek-r1:free` güçlü).
+
+### Skill'ler
+- **Claude da skill kullanır:** Skill listesi Claude'a da verilir (göreve uygun olanlar önce). Site, arayüz veya tema işinde uygun bir tasarım skill'i varsa ajan işe başlamadan önce onu yükler.
+
+### Düzeltmeler
+- **Görünmeyen onay:** Claude uzun çalıştıktan sonra "onay bekliyor" deyip onay kartı göstermiyordu; bekleyen onay ve soru kartları artık sohbette görünür.
+- **Tarayıcı uyarı çubuğu:** Tarayıcı kontrolünde Chrome/Edge'in "desteklenmeyen komut satırı işareti" uyarısı artık çıkmaz; otomasyon işareti sayfa betiğiyle gizlenir.
+
 ## 1.0.12
 
 Tarih: 2026-12-05 · Önceki sürüm: 1.0.11 · Kurulum dosyası: `CodePartner-Setup-1.0.12.exe` · Veritabanı şeması değişmedi (13)

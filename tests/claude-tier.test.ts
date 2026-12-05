@@ -86,4 +86,35 @@ describe('Claude model kademesi', () => {
     expect(tokenParts(base)).toEqual({ fresh: 20_000, cacheRead: 950_000, cacheWrite: 30_000, output: 20_000 })
     expect(tokenParts({ ...base, input: 10, cached: 50, cacheWrite: 0 }).fresh).toBe(0)
   })
+
+  it('1.0.13: hata ayıklama kısa yazılsa da en az Sonnet; zor iş (mimari/performans/güvenlik) seçilen model', () => {
+    expect(claudeTierFor('simple', 'opus', { text: 'sayfa boş görünüyor neden', userText: 'sayfa boş görünüyor neden' }).family).toBe('sonnet')
+    expect(claudeTierFor('simple', 'opus', { text: 'API isteği hata veriyor', userText: 'API isteği hata veriyor' }).family).toBe('sonnet')
+    expect(claudeTierFor('simple', 'opus', { text: 'projeyi refactor et', userText: 'projeyi refactor et' }).family).toBe('opus')
+    expect(claudeTierFor('simple', 'opus', { text: 'performans sorununu çöz', userText: 'performans sorununu çöz' }).family).toBe('opus')
+    // Basit soru hâlâ Haiku
+    expect(claudeTierFor('simple', 'opus', { text: 'bu dosya ne işe yarıyor', userText: 'bu dosya ne işe yarıyor' }).family).toBe('haiku')
+  })
+
+  it('1.0.13: "devam et" önceki kademenin altına inmez; "hâlâ olmadı" bir üst kademeye çıkar (üst sınır aşılmaz)', () => {
+    expect(claudeTierFor('simple', 'opus', { text: 'devam et', userText: 'devam et', previousModel: 'claude-opus-5-5' }).family).toBe('opus')
+    expect(claudeTierFor('simple', 'opus', { text: 'tamam', userText: 'tamam', previousModel: 'claude-sonnet-5-5' }).family).toBe('sonnet')
+    expect(claudeTierFor('simple', 'opus', { text: 'devam et', userText: 'devam et' }).family).toBe('haiku')
+    expect(claudeTierFor('simple', 'opus', { text: 'sayfa hâlâ boş', userText: 'sayfa hâlâ boş', previousModel: 'claude-sonnet-5-5' }).family).toBe('opus')
+    expect(claudeTierFor('simple', 'sonnet', { text: 'yine aynı hata', userText: 'yine aynı hata', previousModel: 'claude-sonnet-5-5' }).family).toBe('sonnet')
+    expect(claudeTierFor('simple', 'opus', { text: 'devam et', userText: 'devam et', previousModel: 'claude-haiku-4-5-20251001' }).reason).toMatch(/Haiku/)
+    // Alt görev (araştırma) önceki modelden etkilenmez
+    expect(claudeTierFor('simple', 'opus', { text: 'devam', userText: 'devam', role: 'research', previousModel: 'claude-opus-5-5' }).family).toBe('haiku')
+  })
+
+  it('1.0.13: tema/renk/düzen işleri ve tasarım sohbetindeki kısa istekler seçilen modelle', () => {
+    expect(claudeTierFor('simple', 'opus', { text: 'tema tasarımı yap', userText: 'tema tasarımı yap' }).family).toBe('opus')
+    expect(claudeTierFor('simple', 'opus', { text: 'navbar ve footer renklerini değiştir', userText: 'navbar ve footer renklerini değiştir' }).family).toBe('opus')
+    const session = 'kurumsal bir web sitesi tasarla'
+    expect(claudeTierFor('simple', 'opus', { text: 'daha koyu yap', userText: 'daha koyu yap', sessionText: session }).family).toBe('opus')
+    // Tasarım sohbeti olsa da uzun, tasarım dışı bir görev kendi değerlendirmesiyle kalır
+    expect(claudeTierFor('simple', 'opus', { text: 'bu klasördeki dosyaların listesini çıkarıp bana kısaca özetler misin', userText: 'bu klasördeki dosyaların listesini çıkarıp bana kısaca özetler misin', sessionText: session }).family).toBe('haiku')
+    // Araştırma rolü sohbet konusundan etkilenmez
+    expect(claudeTierFor('simple', 'opus', { text: 'devam', userText: 'devam', role: 'research', sessionText: session }).family).toBe('haiku')
+  })
 })

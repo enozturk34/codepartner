@@ -4,13 +4,14 @@
 // - routeLink / routeFinalize: karar kaydına ajan kimliği ve sonuç durumu
 import type { CapabilityStatus, OrchestrationStatus, PlanTask, PlanTaskRouting, PlanTaskStatus, TaskAnalysis } from '@shared/orchestrator-types'
 import type { AppSettings, ModelRef } from '@shared/types'
-import type { RoutingDecision } from '@shared/routing-types'
+import { QUALITY_TIERS, type RegistryEntry, type RoutingDecision } from '@shared/routing-types'
+import { buildLadder, ladderEscalate } from './model-ladder'
 import type { RoutingRow } from '../../persistence/routing-repo'
 import type { OrchestrationRecord } from '../orchestrator/engine'
 import type { DecideInput, ModelRouter } from './service'
 import { formatResetTime, pickFallback } from './fallback'
 import { sameRef } from './select'
-import { claudeTierFor } from './claude-tier'
+import { claudeFamily, claudeTierFor, escalateTier, learnedKey, planClass, tierCategory } from './claude-tier'
 import { mt } from '../orchestrator/i18n'
 
 // Claude kademesi seçilirken "elle seçilen / kayıtta yok" gerekçeleri (her iki dilde) atılır
@@ -100,6 +101,8 @@ export interface HookContext {
   backendFor?: (role: PlanTask['role']) => 'native' | 'claude-agent'
   /** Aşama 10.6 — sağlayıcı yedeği için ek uygunluk süzgeci (Free Mode: yalnızca doğrulanmış $0 adaylar) */
   fallbackAllowed?: (ref: ModelRef) => boolean
+  /** 1.0.13: öğrenilen Claude kademe alt sınırını kaydeder (geri bildirim/otomatik yükseltme) */
+  learnTier?: (key: string, family: 'haiku' | 'sonnet' | 'opus' | 'fable') => void
 }
 
 export interface OrchestrationRoutingState {
@@ -150,7 +153,7 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
       d.rationale.unshift(mt('mm1.hook.claudeBackend', { model: s.claudeAgent.model || mt('mm1.hook.cliDefault') }))
     } else if (claudeTiered()) {
       // 1.0.6: merkezi model Claude ve Intelligent mod → görev, işine yeten en küçük Claude kademesiyle çalışır
-      const tier = claudeTierFor(taskComplexity(t, analysis.complexity, c.estimateComplexity(text)), c.central.ref.modelId, { text, userText: c.userText, role: t.role })
+      const tier = claudeTierFor(taskComplexity(t, analysis.complexity, c.estimateComplexity(text)), c.central.ref.modelId, { text, userText: c.userText, role: t.role, settings: c.settings().routing.claudeTiers, projectId: c.projectId, classified: planClass(t) })
       d.chosen = { providerId: 'claude-agent', modelId: tier.model }
       d.chosenLabel = `Claude ${tier.family[0]!.toUpperCase()}${tier.family.slice(1)}`
       d.chosenProvider = 'Claude Code'
@@ -169,6 +172,39 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
   /** Merkezi model Claude ve mod Intelligent: görevler Claude kademeleriyle (Haiku/Sonnet/seçilen) çalışır */
   const claudeTiered = (): boolean => c.central.kind === 'claude' && !!c.intelligent && !c.decide
 
+  /**
+   * 1.0.13: Claude dışı alt görev başarısız olduysa bir üst basamak (merkezi/seçilen model üst sınır). Yönlendiricinin seçtiği
+   * model merdivende değilse doğrudan merkezi modele çıkılır; ama yerelden buluta ya da ücretsizden ücretliye geçilmez.
+   */
+  const escalateNative = async (t: PlanTask, current: ModelRef): Promise<{ model: ModelRef; note: string } | null> => {
+    if (!c.intelligent || c.decide || c.central.kind !== 'native') return null
+    const entries = await c.router.registry().catch(() => [] as RegistryEntry[])
+    const ladder = buildLadder(entries, c.central.ref)
+    if (!ladder) return null
+    const up = ladderEscalate(ladder, current)
+    if (!up || sameRef(up.ref, current)) return null
+    if (!ladder.below.some((s) => sameRef(s.ref, current))) {
+      const cur = entries.find((e) => sameRef(e.ref, current))
+      const cen = entries.find((e) => sameRef(e.ref, c.central.ref))
+      if (!cur || !cen || cur.locality !== cen.locality || (cur.free && !cen.free)) return null
+      // Yönlendiricinin seçtiği model merkezi modelden zaten güçlüyse yükseltme olmaz
+      if (cur.tier && cen.tier && QUALITY_TIERS.indexOf(cur.tier) >= QUALITY_TIERS.indexOf(cen.tier)) return null
+    }
+    const s = c.settings().routing.claudeTiers
+    // Öğrenilen: başarısız modelin seviyesinin bir üstü (merdivende değilse çıkılan basamak)
+    const curStep = ladder.below.find((x) => sameRef(x.ref, current))
+    const fam = (['haiku', 'sonnet', 'opus', 'fable'] as const)[Math.min(curStep ? curStep.rank : up.rank - 1, up.rank - 1)]!
+    const category = t.tierCategory ?? tierCategory({ text: `${t.title} ${t.description}`, role: t.role })
+    if (s.learn && c.projectId && c.learnTier) {
+      const key = learnedKey(c.projectId, category)
+      const had = s.learned[key]
+      const rank = { haiku: 1, sonnet: 2, opus: 3, fable: 4 } as const
+      if (!had || rank[had] < rank[fam]) c.learnTier(key, fam)
+    }
+    const from = entries.find((e) => sameRef(e.ref, current))?.displayName ?? current.modelId
+    return { model: up.ref, note: mt('mm1.tier.escalated', { from, to: up.label }) }
+  }
+
   /** Yönlendirme kapalıyken de Claude kademesi uygulanır (karar kaydı olmadan) */
   const tierDirect = (tasks: PlanTask[], analysis: TaskAnalysis): void => {
     const s = c.settings()
@@ -176,7 +212,7 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
       if (t.status === 'unsupported') continue
       if ((c.backendFor ? c.backendFor(t.role) : s.claudeAgent.backends[t.role]) === 'claude-agent') continue
       const text = `${t.title}\n${t.description}`
-      const tier = claudeTierFor(taskComplexity(t, analysis.complexity, c.estimateComplexity(text)), c.central.ref.modelId, { text, userText: c.userText, role: t.role })
+      const tier = claudeTierFor(taskComplexity(t, analysis.complexity, c.estimateComplexity(text)), c.central.ref.modelId, { text, userText: c.userText, role: t.role, settings: c.settings().routing.claudeTiers, projectId: c.projectId, classified: planClass(t) })
       t.preferredModel = { providerId: 'claude-agent', modelId: tier.model }
     }
   }
@@ -215,6 +251,29 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
         const row = c.router.record({ requestId: c.requestId, sessionId: c.sessionId, orchestrationId, taskId: t.id, agentId: null, decision: d, status: wasUnsupported || !d.chosen ? 'skipped' : 'planned' })
         apply(t, d, row.id, wasUnsupported)
       }
+    },
+
+    /**
+     * 1.0.13: Intelligent modda Claude alt görevi başarısız olduysa (hata, adım sınırı, "yapamadım") bir üst kademeyle bir kez
+     * daha denenir; seçilen model üst sınırdır. Öğrenme açıksa o projede o iş türünün alt sınırı da yükselir.
+     */
+    async escalate(t: PlanTask, current: ModelRef | null): Promise<{ model: ModelRef; note: string } | null> {
+      if (!current) return null
+      if (current.providerId !== 'claude-agent') return escalateNative(t, current)
+      if (!claudeTiered()) return null
+      const up = escalateTier(current.modelId, c.central.ref.modelId)
+      if (!up) return null
+      const s = c.settings().routing.claudeTiers
+      const category = t.tierCategory ?? tierCategory({ text: `${t.title}\n${t.description}`, role: t.role })
+      if (s.learn && c.projectId && c.learnTier) {
+        const key = learnedKey(c.projectId, category)
+        const had = s.learned[key]
+        const rank = { haiku: 1, sonnet: 2, opus: 3, fable: 4 } as const
+        if (!had || rank[had] < rank[up.family]) c.learnTier(key, up.family)
+      }
+      const from = claudeFamily(current.modelId) ?? current.modelId
+      const label = (f: string): string => f.charAt(0).toUpperCase() + f.slice(1)
+      return { model: { providerId: 'claude-agent', modelId: up.model }, note: mt('mm1.tier.escalated', { from: label(from), to: label(up.family) }) }
     },
 
     routeFallback(t: PlanTask, failed: ModelRef | null, error: string): { model: ModelRef; note: string } | { stop: string } | null {

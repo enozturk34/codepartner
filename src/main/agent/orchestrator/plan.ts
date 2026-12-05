@@ -35,7 +35,10 @@ const rawTask = z.object({
   dependsOn: z.array(z.string().trim().max(20)).max(20).default([]),
   expectedOutput: z.string().trim().max(1000).default(''),
   completionCriteria: z.string().trim().max(1000).default(''),
-  priority: z.enum(['high', 'medium', 'low']).default('medium')
+  priority: z.enum(['high', 'medium', 'low']).default('medium'),
+  // 1.0.13: Intelligent modda Claude kademesi için iş türü ve zorluk (planlayıcı işin tamamını gördüğü için sezgiden isabetli)
+  kind: z.enum(['design', 'hard', 'debug', 'code', 'question']).nullish().catch(null),
+  difficulty: z.enum(['simple', 'moderate', 'hard']).nullish().catch(null)
 })
 
 export const rawPlanSchema = z.object({
@@ -178,6 +181,8 @@ export function buildPlan(i: BuildPlanInput): BuildPlanResult {
       expectedOutput: t.expectedOutput || mt('mm1.plan.defaultOutput'),
       completionCriteria: t.completionCriteria || mt('mm1.plan.defaultCriteria'),
       priority: t.priority,
+      tierCategory: t.kind ?? null,
+      difficulty: t.difficulty ?? null,
       estimatedCostUsd: estimateCost(modelCand, i.tokensPerTask.input, i.tokensPerTask.output),
       status: unsupported ? 'unsupported' : 'pending',
       agentId: null,
@@ -260,6 +265,7 @@ export function plannerPrompt(p: {
     '- dependsOn yalnızca GERÇEKTEN gerekli olduğunda: kod görevini görsel/içerik üretimine bağlama (kod yer tutucu görsellerle yazılabilir, görseller sonra eklenir); bağımsız görevler paralel çalışsın.',
     '- Aynı ajanın önceki bağlamını kullanması gereken ardışık görevlerde aynı agentKey değerini ver (ajan yeniden kullanılır).',
     '- Kod yazan görevler (agent: code) aynı dosyalara dokunmamalı; gerekiyorsa sırayla bağla.',
+    '- Her görev için "kind" (design: site/arayüz/tema/görsel kalite; hard: mimari, büyük yeniden yapılandırma, güvenlik, performans; debug: hata bulma/düzeltme; code: kod yazma/değiştirme; question: inceleme, özet, araştırma) ve "difficulty" (simple|moderate|hard: iyi bir sonuç için gereken beceri; metnin uzunluğu değil) yaz. Görevi yapacak modelin gücü buna göre seçilir.',
     '',
     '# Ajan rolleri',
     '- research: kodu/dokümanı inceler, değiştirmez',
@@ -285,6 +291,6 @@ export function plannerPrompt(p: {
     '{"analysis":{"taskType":"<kategori>","complexity":"simple|moderate|complex","requiredCapabilities":["<capability>"],"expectedOutput":"...","privacy":"local_only|cloud_allowed"},',
     ' "mode":"direct|delegate",',
     ' "summary":"kullanıcıya bir-iki cümlelik plan özeti",',
-    ' "tasks":[{"id":"T1","title":"...","description":"...","parent":null,"agent":"research|code|test|review|creative","agentKey":"code-1","capability":"<capability>","preferredModel":null,"dependsOn":[],"expectedOutput":"...","completionCriteria":"...","priority":"high|medium|low"}]}'
+    ' "tasks":[{"id":"T1","title":"...","description":"...","parent":null,"agent":"research|code|test|review|creative","agentKey":"code-1","capability":"<capability>","preferredModel":null,"dependsOn":[],"expectedOutput":"...","completionCriteria":"...","priority":"high|medium|low","kind":"design|hard|debug|code|question","difficulty":"simple|moderate|hard"}]}'
   ].join('\n')
 }

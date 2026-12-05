@@ -9,7 +9,7 @@ export * from './resource-types'
 import type { ImageSettings, VideoSettings, VoiceSettings } from './local-ai-types'
 import type { ResourceSettings } from './resource-types'
 import type { OrchestratorSettings } from './orchestrator-types'
-import type { RoutingSettings } from './routing-types'
+import type { RoutingSettings, TierMeta } from './routing-types'
 
 export type PermissionMode = 'ask' | 'auto' | 'bypass'
 
@@ -211,6 +211,8 @@ export interface MessageMeta {
   summary?: { upTo: string; messageCount: number }
   /** assistant: metin protokolüyle (tool calling olmadan) çalışıldı */
   protocol?: 'native' | 'text'
+  /** assistant: Intelligent modda seçilen Claude kademesi ve gerekçesi (1.0.13) */
+  tier?: TierMeta
 }
 
 // ---------- Araçlar ----------

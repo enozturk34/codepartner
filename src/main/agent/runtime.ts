@@ -54,11 +54,16 @@ import type { ProviderRegistry, ResolvedProvider } from '../providers/registry'
 import type { ChatMessageIn, ProviderChatEvent } from '../providers/openai-compatible'
 import { DEFAULT_VISION_FALLBACK_MODEL, pickVisionDescriber, supportsVision } from './vision-fallback'
 import { buildHistory, compactionCandidates, IMAGE_DESCRIBE_PROMPT, imageDescriptionsBlock } from './history'
-import { claudePlannerModel, claudeTierFor } from './routing/claude-tier'
+import { claudePlannerModel, claudeTierFor, escalateTier, qualitySensitive, reportsFailure, learnFromFeedback, learnedKey, tierMeta, tierUncertain, type TierClassification, type TierHints } from './routing/claude-tier'
+import { CLAUDE_FAMILIES, TIER_CATEGORIES, type ClaudeFamily, type TierMeta } from '@shared/routing-types'
+import type { Complexity } from '@shared/orchestrator-types'
+import { buildLadder, ladderEscalate, ladderSmallest, ladderTierFor, type ModelLadder } from './routing/model-ladder'
+
+const tierLabel = (f: ClaudeFamily): string => f.charAt(0).toUpperCase() + f.slice(1)
 import { findRelevantFiles } from './retrieval'
 import { FileLockManager, type LockOwner } from './locks'
 import { NESTING_ROLES, PARALLEL_SAFE, ROLE_LABEL, ROLE_TOOLS, subagentPrompt } from './subagents'
-import { buildAgentPrompt, CHAT_ONLY_PROMPT, computerSection, contextForRequest, memorySection, projectContextSection, withReplyLanguage } from './prompt'
+import { buildAgentPrompt, CHAT_ONLY_PROMPT, computerSection, contextForRequest, memorySection, projectContextSection, skillsSection, withReplyLanguage } from './prompt'
 import { extractTestRuns, type ProjectMemoryService, type TaskBaseline } from './project-memory'
 import { planCache, type CachePlan } from '../providers/prompt-cache'
 import { freshReplay, projectSnapshot, responseCacheEligible, responseCacheKey } from './response-cache'
@@ -111,7 +116,7 @@ import { currentLang, mt } from './orchestrator/i18n'
 import type { ModelCandidate } from './orchestrator/plan'
 import { EMPTY_TOTALS, addTotals } from '@shared/types'
 import { ModelRouter } from './routing/service'
-import { formatResetTime } from './routing/fallback'
+import { formatResetTime, isProviderFailure } from './routing/fallback'
 import { autoCloudFor, createRoutingHooks, summarizeDecision } from './routing/orchestrator-hooks'
 import { estimateComplexity, matchCategories } from './orchestrator/classify'
 import type { RegistryEntry, RoutingDecision, RoutingDecisionRecord } from '@shared/routing-types'
@@ -222,6 +227,8 @@ interface LoopScope {
   agent: AgentHandle
   /** Oturum modeli yerine kullanılacak model (orchestrator merkezi modeli) */
   model?: ModelRef
+  /** 1.0.13: Intelligent modda seçilen kademe ve gerekçesi (yanıt kaydına yazılır) */
+  tier?: TierMeta
 }
 
 const SUMMARY_PROMPT = [
@@ -349,6 +356,8 @@ export class AgentRuntime {
   /** Alt ajan (spawn çağrısı) → yaptığı araç çağrıları */
   private readonly subCalls = new Map<string, Set<string>>()
   private readonly plans = new Map<string, PlanStep[]>()
+  /** 1.0.13: Haiku sınıflandırıcı sonuçları (aynı metin için tekrar çağrılmaz) */
+  private readonly tierClassCache = new Map<string, TierClassification | null>()
   /** 1.0.7: oturum başına ana ajanın son bağlam dökümü (Kullanım paneli) */
   private readonly contexts = new Map<string, ContextSnapshot>()
   private readonly stream: StreamFn
@@ -1520,7 +1529,7 @@ export class AgentRuntime {
       let text = ''
       if (main) run.partial = ''
       let calls: ToolCallRef[] = []
-      const meta: MessageMeta = { providerId, modelId, protocol: protocol === 'none' ? undefined : protocol }
+      const meta: MessageMeta = { providerId, modelId, protocol: protocol === 'none' ? undefined : protocol, ...(scope.tier ? { tier: scope.tier } : {}) }
       if (main) run.lastMeta = meta
       this.setStatus(h, 'planning', { currentAction: 'Model yanıtı bekleniyor' }, 'PlanningStarted', { step, model: modelId })
       const requestedAt = Date.now()
@@ -2355,7 +2364,7 @@ export class AgentRuntime {
     h: AgentHandle,
     a: { role: SubagentRole | null; task: string; instruction: string | null; images?: ClaudeImage[] },
     childSessionId: string,
-    t: { lockOwner: LockOwner; parentToolCallId: string | null; maxSteps: number; model?: string }
+    t: { lockOwner: LockOwner; parentToolCallId: string | null; maxSteps: number; model?: string; tier?: TierMeta }
   ): Promise<{ final: Message | null; steps: number }> {
     const { repos, settings, registry } = this.d
     const cfg0 = settings.get().claudeAgent
@@ -2440,7 +2449,11 @@ export class AgentRuntime {
     }
 
     const prompt = [a.task, a.instruction].filter(Boolean).join('\n\n')
-    const baseSystem = `CodePartner adlı uygulamanın ${label.toLocaleLowerCase('tr-TR')} olarak çalışıyorsun. Dosya, terminal ve Git işlemleri için YALNIZCA codepartner MCP araçlarını kullan (yollar proje köküne göre göreli). Yalnızca verilen görevi yap; bitince ana ajana yönelik kısa bir Türkçe rapor yaz (Özet, Bulgular/Yapılanlar, Kalan sorunlar).${wslPromptNote(root) ? ` ${wslPromptNote(root)}` : ''}${claudeComputer && (cuSet.browser || cuSet.desktop) ? `\n\n${computerSection({ browser: cuSet.browser, desktop: cuSet.desktop && process.platform === 'win32', vision: true })}` : ''}${this.d.settings.get().ui.language === 'en' ? ' Write the final report in English instead of Turkish (Summary, Findings/Done, Remaining issues).' : ''}`
+    const coreSystem = `CodePartner adlı uygulamanın ${label.toLocaleLowerCase('tr-TR')} olarak çalışıyorsun. Dosya, terminal ve Git işlemleri için YALNIZCA codepartner MCP araçlarını kullan (yollar proje köküne göre göreli). Yalnızca verilen görevi yap; bitince ana ajana yönelik kısa bir Türkçe rapor yaz (Özet, Bulgular/Yapılanlar, Kalan sorunlar).${wslPromptNote(root) ? ` ${wslPromptNote(root)}` : ''}${claudeComputer && (cuSet.browser || cuSet.desktop) ? `\n\n${computerSection({ browser: cuSet.browser, desktop: cuSet.desktop && process.platform === 'win32', vision: true })}` : ''}${this.d.settings.get().ui.language === 'en' ? ' Write the final report in English instead of Turkish (Summary, Findings/Done, Remaining issues).' : ''}`
+    // 1.0.13: skill listesi Claude'a da verilir (CLI'ın yerleşik Skill aracı kapalı; skill'ler köprüdeki use_skill ile yüklenir).
+    // Ek sistem istemi 8000 karakterle sınırlı: göreve uygun olanlar (tasarım işinde tasarım skill'leri) önce, en çok 1800 karakter.
+    const skillText = !a.role && specs.some((s) => s.function.name === 'use_skill') ? skillsSection(this.skillsFor(root), { task: a.task, design: qualitySensitive(a.task), maxChars: 1800, descLen: 140 }) : ''
+    const baseSystem = skillText ? `${coreSystem}\n\n${skillText}` : coreSystem
     // Proje bağlamı (T3): model değişse de (Claude ↔ yerel) aynı dosya tabanlı talimat/hafıza verilir.
     // CLI --append-system-prompt 8000 karakterle sınırlı → bağlam kalan karaktere sığdırılır; kurallar önce, veri sonra.
     // memory_save kayıtları (veritabanı hafızası) da verilir: model/sağlayıcı değişince kaydedilen bilgi kaybolmasın.
@@ -2613,13 +2626,13 @@ export class AgentRuntime {
     const steps = result?.numTurns ?? 1
     this.tracker.update(h.id, { steps })
     if (h.signal.aborted) {
-      return { final: repos.messages.add(childSessionId, 'assistant', content, { providerId: 'anthropic', modelId: model ?? undefined, cancelled: true }), steps }
+      return { final: repos.messages.add(childSessionId, 'assistant', content, { providerId: 'anthropic', modelId: model ?? undefined, cancelled: true, ...(t.tier ? { tier: t.tier } : {}) }), steps }
     }
     if (result?.isError) {
-      if (result.subtype === 'error_max_turns') return { final: repos.messages.add(childSessionId, 'assistant', content, { providerId: 'anthropic', modelId: model ?? undefined, finishReason: 'max_steps' }), steps }
+      if (result.subtype === 'error_max_turns') return { final: repos.messages.add(childSessionId, 'assistant', content, { providerId: 'anthropic', modelId: model ?? undefined, finishReason: 'max_steps', ...(t.tier ? { tier: t.tier } : {}) }), steps }
       throw new AgentError(result.subtype === 'error_max_budget_usd' ? mt('mm3.err.claudeMaxBudget') : mt('mm3.err.claudeError', { subtype: String(result.subtype), content: content.slice(0, 500) }), 'CLAUDE_ERROR')
     }
-    return { final: repos.messages.add(childSessionId, 'assistant', content, { providerId: 'anthropic', modelId: model ?? undefined, finishReason: result?.subtype ?? 'stop' }), steps }
+    return { final: repos.messages.add(childSessionId, 'assistant', content, { providerId: 'anthropic', modelId: model ?? undefined, finishReason: result?.subtype ?? 'stop', ...(t.tier ? { tier: t.tier } : {}) }), steps }
   }
 
   /** Claude CLI sonuç mesajından kullanım kaydı (çalıştırma ve model başına; abonelikte token başına ücret yok) */
@@ -3009,6 +3022,88 @@ export class AgentRuntime {
    * Claude Code CLI ile araçsız tek çağrı (9.7 sınırları korunur): yerleşik araçlar kapalı (`--tools ""`), MCP yapılandırması
    * BOŞ ve katı (`--strict-mcp-config`), proje ayarları okunmaz (`--setting-sources user`), kancalar kapalı, tek tur.
    */
+  /**
+   * 1.0.13: Haiku ile iş türü ve zorluk sınıflandırması (araçsız, tek tur). Hata/zaman aşımında null (sezgisel seçim kalır).
+   */
+  /** 1.0.13: öğrenilen alt sınırı yükseltir (öğrenme açıksa; yalnızca daha yükseğe) */
+  private learnTier(sessionId: string, category: TierMeta['category'], family: ClaudeFamily): void {
+    const cfg = this.d.settings.get().routing.claudeTiers
+    const pid = this.d.repos.sessions.get(sessionId).projectId
+    if (!cfg.learn || !pid) return
+    const key = learnedKey(pid, category)
+    const had = cfg.learned[key]
+    if (had && CLAUDE_FAMILIES.indexOf(had) >= CLAUDE_FAMILIES.indexOf(family)) return
+    this.d.settings.setLearnedTier(key, family)
+    log.info(`Kademe öğrenildi: ${key} → en az ${family}`)
+  }
+
+  /**
+   * 1.0.13: Intelligent modda Claude dışı seçilen model için iş başına basamak. Merdiven yoksa (seviye bilinmiyor ya da daha
+   * küçük uygun model yok) null: seçilen model aynen kullanılır.
+   */
+  private async nativeTier(run: Run, h: AgentHandle, complexity: Complexity, task: string): Promise<{ model: ModelRef; tier: TierMeta; ladder: ModelLadder } | null> {
+    const s = this.d.repos.sessions.get(run.sessionId)
+    const selected = run.model ?? (s.providerId && s.modelId ? { providerId: s.providerId, modelId: s.modelId } : null)
+    if (!selected) return null
+    const ladder = buildLadder(await this.router.registry().catch(() => [] as RegistryEntry[]), selected)
+    if (!ladder || !ladder.below.length) return null
+    const msgs = this.d.repos.messages.list(run.sessionId)
+    const lastUserMsg = [...msgs].reverse().find((m) => m.role === 'user')
+    const prev = [...msgs].reverse().find((m) => m.role === 'assistant' && !!m.meta?.tier && (!lastUserMsg || m.createdAt < lastUserMsg.createdAt))
+    // Geri bildirim: önceki yanıt küçük basamakla üretildi ve kullanıcı memnun değil → o iş türünün alt sınırı yükselir
+    const cfg = this.d.settings.get().routing.claudeTiers
+    if (prev?.meta?.tier && lastUserMsg && s.projectId) {
+      const up = learnFromFeedback(prev.meta.tier, lastUserMsg.content, cfg.learned[learnedKey(s.projectId, prev.meta.tier.category)])
+      if (up) this.learnTier(run.sessionId, prev.meta.tier.category, up)
+    }
+    const sessionText = msgs.filter((m) => m.role === 'user' && m.id !== lastUserMsg?.id).slice(-5).map((m) => m.content).join('\n')
+    const hints: TierHints = { text: task, userText: lastUserMsg?.content, previousFamily: prev?.meta?.tier?.family, sessionText, projectId: s.projectId, settings: this.d.settings.get().routing.claudeTiers }
+    let c = ladderTierFor(complexity, ladder, hints)
+    // Belirsizse işi merdivenin en küçük modeli sınıflandırır (aynı sağlayıcı/yerellik: veri başka yere gitmez)
+    const small = ladderSmallest(ladder)
+    if (cfg.classifier && small && tierUncertain(c, hints)) {
+      const info = (await this.modelCandidates().catch(() => [] as ModelCandidate[])).find((x) => x.ref.providerId === small.ref.providerId && x.ref.modelId === small.ref.modelId)
+      const central: CentralModel = { ref: small.ref, kind: 'native', info: info?.info ?? null, locality: info?.locality ?? 'cloud', contextLength: info?.info?.capabilities.contextLength ?? null }
+      const classified = await this.classifyTier((sys, u) => this.centralComplete(run, h, central, sys, u), lastUserMsg?.content ?? task, sessionText)
+      if (classified) c = ladderTierFor(complexity, ladder, { ...hints, classified })
+    }
+    this.tracker.update(h.id, { providerId: c.step.ref.providerId, modelId: c.step.ref.modelId })
+    this.tracker.event(h.id, 'PlanNote', { note: c.meta.reason, model: `${c.step.ref.providerId}/${c.step.ref.modelId}`, downshifted: c.downshifted, complexity })
+    log.info(`Model kademesi: ${c.step.ref.modelId} (${complexity}; seçilen ${selected.modelId})`)
+    return { model: c.step.ref, tier: c.meta, ladder }
+  }
+
+  private async classifyTier(complete: (system: string, user: string) => Promise<string>, userText: string, sessionText: string): Promise<TierClassification | null> {
+    const key = `${userText.slice(0, 2000)}|${sessionText.slice(-1500)}`
+    if (this.tierClassCache.has(key)) return this.tierClassCache.get(key) ?? null
+    const system = [
+      'You classify a coding-assistant request to pick a model size. Reply with ONLY a JSON object, no prose:',
+      '{"category":"design|hard|debug|code|question","difficulty":"simple|moderate|hard"}',
+      'design = websites, UI, themes, styling, layout, visual quality (any size); hard = architecture, large refactors, security, performance, concurrency;',
+      'debug = finding/fixing a bug or error; code = writing or changing code/files; question = explaining, summarizing, searching, simple answers.',
+      'difficulty: how much skill and reasoning a good result needs (not how long the request is). Use the conversation topic for short follow-ups.'
+    ].join('\n')
+    const user = `${sessionText ? `Earlier messages (topic):\n${sessionText.slice(-1500)}\n\n` : ''}Request:\n${userText.slice(0, 2000)}`
+    let out: TierClassification | null = null
+    try {
+      const text = await Promise.race([
+        complete(system, user),
+        new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), 20_000))
+      ])
+      const m = /\{[^{}]*\}/.exec(text)
+      const j = m ? (JSON.parse(m[0]) as { category?: string; difficulty?: string }) : null
+      if (j && (TIER_CATEGORIES as readonly string[]).includes(j.category ?? '') && ['simple', 'moderate', 'hard'].includes(j.difficulty ?? '')) {
+        out = { category: j.category as TierClassification['category'], difficulty: j.difficulty as TierClassification['difficulty'] }
+      }
+    } catch (err) {
+      log.warn(`Kademe sınıflandırıcısı kullanılamadı: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    if (this.tierClassCache.size > 200) this.tierClassCache.clear()
+    this.tierClassCache.set(key, out)
+    log.info(`Kademe sınıflandırması: ${out ? `${out.category}/${out.difficulty}` : 'yok'}`)
+    return out
+  }
+
   private async claudeComplete(run: Run, h: AgentHandle, system: string, user: string, modelOverride?: string, purpose: 'orchestration' | 'compaction' = 'orchestration', trackAgent = true): Promise<string> {
     const { repos, settings } = this.d
     const cfg = settings.get().claudeAgent
@@ -3161,7 +3256,11 @@ export class AgentRuntime {
         userText: [...repos.messages.list(run.sessionId)].reverse().find((m) => m.role === 'user')?.content ?? task,
         decide: run.mode === 'free' ? (i) => this.freeDecide(i, h.signal) : undefined,
         backendFor: (role) => this.backendFor(run, role),
-        fallbackAllowed: run.mode === 'free' ? (ref) => this.guard.precheck(ref, undefined).ok || ref.providerId === 'openrouter' : undefined
+        fallbackAllowed: run.mode === 'free' ? (ref) => this.guard.precheck(ref, undefined).ok || ref.providerId === 'openrouter' : undefined,
+        learnTier: (key, family) => {
+          this.d.settings.setLearnedTier(key, family)
+          log.info(`Kademe öğrenildi (otomatik yükseltme): ${key} → en az ${family}`)
+        }
       },
       routingState
     )
@@ -3193,6 +3292,7 @@ export class AgentRuntime {
         }
       },
       routeTasks: (id, tasks, analysis) => hooks.routeTasks(id, tasks, analysis),
+      escalate: (t, current) => hooks.escalate(t, current),
       routeFallback: (t, failed, error) => {
         const fb = hooks.routeFallback(t, failed, error)
         if (fb && 'model' in fb) run.fallbackModels.add(refKeyOf(fb.model))
@@ -3218,23 +3318,104 @@ export class AgentRuntime {
         if (central.kind === 'claude') {
           // 1.0.5: Intelligent → işin karmaşıklığına göre Claude kademesi (seçilen model üst sınır); diğer modlarda seçilen model
           let model = central.ref.modelId
+          let tierInfo: TierMeta | undefined
           const lastUserMsg = [...this.d.repos.messages.list(run.sessionId)].reverse().find((m) => m.role === 'user')
           if (run.mode === 'intelligent') {
-            const tier = claudeTierFor(analysis.complexity, central.ref.modelId, { text: task, userText: lastUserMsg?.content })
+            // Bu sohbette son kullanıcı mesajından önceki Claude yanıtının modeli (devam isteklerinde kademe korunur)
+            const msgs = this.d.repos.messages.list(run.sessionId)
+            const prevClaude = [...msgs].reverse().find((m) => m.role === 'assistant' && m.meta?.providerId === 'anthropic' && !!m.meta?.modelId && (!lastUserMsg || m.createdAt < lastUserMsg.createdAt))
+            // Sohbetin konusu (son birkaç kullanıcı mesajı): tasarım sohbetinde kısa istekler de tasarım işi sayılır
+            const sessionText = msgs.filter((m) => m.role === 'user' && m.id !== lastUserMsg?.id).slice(-5).map((m) => m.content).join('\n')
+            const tierCfg = this.d.settings.get().routing.claudeTiers
+            const projectId = this.d.repos.sessions.get(run.sessionId).projectId
+            // Geri bildirimden öğrenme: önceki yanıt küçük bir kademeyle üretildi ve kullanıcı memnun değil → o iş türünün alt sınırı yükselir
+            const prevTier = prevClaude?.meta?.tier
+            if (tierCfg.learn && projectId && prevTier && lastUserMsg) {
+              const key = learnedKey(projectId, prevTier.category)
+              const up = learnFromFeedback(prevTier, lastUserMsg.content, tierCfg.learned[key])
+              if (up) {
+                this.d.settings.setLearnedTier(key, up)
+                log.info(`Kademe öğrenildi: ${key} → en az ${up}`)
+              }
+            }
+            const hints: TierHints = { text: task, userText: lastUserMsg?.content, previousModel: prevClaude?.meta?.modelId, sessionText, projectId, settings: this.d.settings.get().routing.claudeTiers }
+            let tier = claudeTierFor(analysis.complexity, central.ref.modelId, hints)
+            // Belirsizse (güçlü sinyal yok, küçük kademeye inilecek) Haiku ile iş türü ve zorluk sınıflandırılır
+            if (tierCfg.classifier && tierUncertain(tier, hints)) {
+              const classified = await this.classifyTier((s, u) => this.claudeComplete(run, h, s, u, 'haiku'), lastUserMsg?.content ?? task, sessionText)
+              if (classified) tier = claudeTierFor(analysis.complexity, central.ref.modelId, { ...hints, classified })
+            }
+            tierInfo = tierMeta(tier)
             model = tier.model
             this.tracker.update(h.id, { modelId: tier.model })
             this.tracker.event(h.id, 'PlanNote', { orchestrationId: routingState.orchestrationId, note: tier.reason, claudeModel: tier.model, downshifted: tier.downshifted, complexity: analysis.complexity })
             log.info(`Claude kademesi: ${tier.model} (${analysis.complexity}; seçilen ${central.ref.modelId})`)
           }
-          const { final } = await this.claudeLoop(run, h, { role: null, task, instruction: this.recentContext(run.sessionId), images: this.userImages(lastUserMsg) }, run.sessionId, {
-            lockOwner: owner,
-            parentToolCallId: null,
-            maxSteps: 0, // orkestrasyon/planlama ajanı adım sınırından muaf
-            model
-          })
+          const attempt = (m: string, tierMetaNow: TierMeta | undefined) =>
+            this.claudeLoop(run, h, { role: null, task, instruction: this.recentContext(run.sessionId), images: this.userImages(lastUserMsg) }, run.sessionId, {
+              lockOwner: owner,
+              parentToolCallId: null,
+              maxSteps: 0, // orkestrasyon/planlama ajanı adım sınırından muaf
+              model: m,
+              tier: tierMetaNow
+            })
+          let final: Message | null = null
+          let failure: string | null = null
+          try {
+            final = (await attempt(model, tierInfo)).final
+            const fm = final?.meta
+            if (fm && !fm.cancelled && (fm.finishReason === 'max_steps' || reportsFailure(final!.content))) failure = fm.finishReason === 'max_steps' ? 'max_steps' : 'report'
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            // Sağlayıcı/kota/bağlantı hataları ve iptal güçlü modelle düzelmez: olduğu gibi iletilir
+            if (h.signal.aborted || !tierInfo?.downshifted || isProviderFailure(msg)) throw err
+            failure = msg
+          }
+          // 1.0.13: küçük kademe işi tamamlayamadıysa bir üst kademeyle bir kez daha (seçilen model üst sınır) ve öğren
+          const up = failure && tierInfo?.downshifted && !h.signal.aborted ? escalateTier(model, central.ref.modelId) : null
+          if (up && tierInfo) {
+            const cfgT = this.d.settings.get().routing.claudeTiers
+            const pid = this.d.repos.sessions.get(run.sessionId).projectId
+            if (cfgT.learn && pid) {
+              const key = learnedKey(pid, tierInfo.category)
+              const had = cfgT.learned[key]
+              if (!had || CLAUDE_FAMILIES.indexOf(had) < CLAUDE_FAMILIES.indexOf(up.family)) this.d.settings.setLearnedTier(key, up.family)
+            }
+            const note = mt('mm1.tier.escalated', { from: tierLabel(tierInfo.family), to: tierLabel(up.family) })
+            this.tracker.update(h.id, { modelId: up.model })
+            this.tracker.event(h.id, 'ModelEscalated' as AgentEventType, { orchestrationId: routingState.orchestrationId, from: model, to: up.model, reason: note })
+            log.info(`Claude kademesi yükseltildi: ${model} → ${up.model} (${failure})`)
+            final = (await attempt(up.model, { ...tierInfo, family: up.family, downshifted: up.family !== tierInfo.cap, reason: note })).final
+          }
           return final
         }
-        const { final } = await this.agentLoop(run, { historySessionId: run.sessionId, recordSessionId: run.sessionId, role: null, maxSteps: 0, task, lockOwner: owner, agent: h, model: run.model })
+        // 1.0.13: Intelligent modda Claude dışı modeller için de kademe merdiveni (seçilen model üst sınır)
+        const pick = run.mode === 'intelligent' ? await this.nativeTier(run, h, analysis.complexity, task) : null
+        const loop = (model: ModelRef | undefined, tier: TierMeta | undefined) =>
+          this.agentLoop(run, { historySessionId: run.sessionId, recordSessionId: run.sessionId, role: null, maxSteps: 0, task, lockOwner: owner, agent: h, model, tier })
+        let final: Message | null = null
+        let failure: string | null = null
+        try {
+          final = (await loop(pick?.model ?? run.model, pick?.tier)).final
+          const fm = final?.meta
+          if (pick?.tier.downshifted && fm && !fm.cancelled && !fm.error && (fm.finishReason === 'max_steps' || reportsFailure(final!.content))) failure = fm.finishReason ?? 'report'
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          if (h.signal.aborted || !pick?.tier.downshifted || isProviderFailure(msg)) throw err
+          failure = msg
+        }
+        // Küçük model işi tamamlayamadıysa bir üst basamakla bir kez daha (seçilen model üst sınır) ve öğren
+        const up = failure && pick && !h.signal.aborted ? ladderEscalate(pick.ladder, pick.model) : null
+        if (up && pick) {
+          const fam = (['haiku', 'sonnet', 'opus', 'fable'] as const)[up.rank - 1]!
+          // Öğrenilen: başarısız basamağın bir üstü (geri bildirimden öğrenmeyle aynı; aradaki seviyeye model eklenirse o kullanılır)
+          this.learnTier(run.sessionId, pick.tier.category, CLAUDE_FAMILIES[Math.min(CLAUDE_FAMILIES.indexOf(pick.tier.family) + 1, CLAUDE_FAMILIES.indexOf(pick.tier.cap))]!)
+          const note = mt('mm1.tier.escalated', { from: pick.tier.label ?? pick.model.modelId, to: up.label })
+          this.tracker.update(h.id, { providerId: up.ref.providerId, modelId: up.ref.modelId })
+          this.tracker.event(h.id, 'ModelEscalated' as AgentEventType, { orchestrationId: routingState.orchestrationId, from: `${pick.model.providerId}/${pick.model.modelId}`, to: `${up.ref.providerId}/${up.ref.modelId}`, reason: note })
+          log.info(`Model kademesi yükseltildi: ${pick.model.modelId} → ${up.ref.modelId} (${failure})`)
+          final = (await loop(up.ref, { ...pick.tier, family: fam, downshifted: !(up.ref.providerId === pick.ladder.cap.ref.providerId && up.ref.modelId === pick.ladder.cap.ref.modelId), reason: note, label: up.label })).final
+        }
         return final
       },
       runAgent: (a, o) => this.runSubagentCore(run, a, { parentAgentId: h.id, toolCallId: null, retryOf: null, parentDepth: 0, model: o.model, reuseSessionId: o.reuseSessionId, onAgent: o.onAgent, withUserImages: true }),

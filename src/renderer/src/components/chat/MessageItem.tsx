@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { AlertTriangle, Check, ChevronRight, Copy, GitBranch, Loader2, Square, Volume2 } from 'lucide-react'
+import { AlertTriangle, ArrowUpCircle, Check, ChevronRight, Copy, GitBranch, Loader2, Square, Volume2 } from 'lucide-react'
 import type { Message, ToolCallView } from '@shared/types'
 import { cn } from '../../lib/utils'
 import { ToolCallCard } from './ToolCallCard'
@@ -207,6 +207,41 @@ function SpeakButton({ m }: { m: Message }) {
   )
 }
 
+const FAMILY_LABEL = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' } as const
+
+/**
+ * 1.0.13: Intelligent modda hangi Claude kademesinin neden seçildiği; seçilenden küçük bir kademe kullanıldıysa son yanıtta
+ * "daha güçlü modelle tekrar dene" (istek "yeniden yap" olarak gider: seçilen modelle çalışır ve geri bildirim olarak öğrenilir)
+ */
+function TierInfo({ m }: { m: Message }) {
+  const t = useT()
+  const tier = m.meta?.tier
+  const busy = useChat((s) => !!s.streams[m.sessionId])
+  const isLast = useChat((s) => {
+    const list = s.messages[m.sessionId] ?? []
+    for (let i = list.length - 1; i >= 0; i--) if (list[i]!.role === 'assistant' || list[i]!.role === 'user') return list[i]!.id === m.id
+    return false
+  })
+  if (!tier) return null
+  return (
+    <>
+      <span data-testid="tier-info" className="cursor-help underline decoration-dotted underline-offset-2" title={tier.reason}>
+        {tier.label ?? `Claude ${FAMILY_LABEL[tier.family]}`}
+      </span>
+      {tier.downshifted && isLast && !busy && (
+        <button
+          data-testid="tier-retry"
+          className="flex items-center gap-1 hover:text-fg"
+          title={t('chat1.MessageItem.retryStrongerTitle', { cap: tier.capLabel ?? FAMILY_LABEL[tier.cap] })}
+          onClick={() => void useChat.getState().send(m.sessionId, t('mm1.tier.retryPrompt'))}
+        >
+          <ArrowUpCircle className="size-3" /> {t('chat1.MessageItem.retryStronger', { cap: tier.capLabel ?? FAMILY_LABEL[tier.cap] })}
+        </button>
+      )}
+    </>
+  )
+}
+
 /** Bu yanıta kadar olan konuşmayı yeni bir sohbete kopyalar (onay penceresiyle) */
 function ForkHere({ m }: { m: Message }) {
   const t = useT()
@@ -251,8 +286,8 @@ export function AssistantMessage({ m, tools }: { m: Message; tools?: Record<stri
           <span className="whitespace-pre-wrap break-all font-mono">{meta.error}</span>
         </div>
       )}
-      <div className={cn('mt-1.5 gap-3 text-[11px] text-subtle transition-opacity group-hover:opacity-100', speaking ? 'opacity-100' : 'opacity-0', m.content ? 'flex' : 'hidden')}>
-        {meta?.modelId && <span>{meta.modelId}</span>}
+      <div className={cn('mt-1.5 gap-3 text-[11px] text-subtle transition-opacity group-hover:opacity-100', speaking || meta?.tier?.downshifted ? 'opacity-100' : 'opacity-0', m.content ? 'flex' : 'hidden')}>
+        {meta?.tier ? <TierInfo m={m} /> : meta?.modelId && <span>{meta.modelId}</span>}
         {meta?.usage && (
           <span>
             {t('chat1.MessageItem.usage', { input: meta.usage.promptTokens, output: meta.usage.completionTokens })}

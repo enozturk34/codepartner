@@ -113,6 +113,7 @@ export const mm4Tr = {
 
   // ---- routing/registry ----
   'mm4.reg.tierFromPrice': 'fiyattan çıkarım (${price}/1M çıkış)',
+  'mm4.reg.tierFromName': 'model adından çıkarım (bilinen model ailesi)',
   'mm4.reg.tierFromParams': 'parametre boyutundan çıkarım (~{params}B)',
   'mm4.reg.noText': 'Metin üretmeyen model',
   'mm4.reg.priceVariable': 'Değişken fiyat (yönlendirici model)',

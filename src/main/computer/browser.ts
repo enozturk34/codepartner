@@ -45,9 +45,14 @@ export class BrowserManager {
           viewport: null,
           // Korumalı alan açık kalsın (--no-sandbox uyarı çubuğu çıkmasın) ve otomasyon işareti
           // verilmesin: Google gibi siteler aksi halde girişi "güvenli olmayan tarayıcı" diye reddeder.
+          // Chrome'un "desteklenmeyen komut satırı işareti" uyarısı veren bayraklar (ör. --disable-blink-features) kullanılmaz.
           chromiumSandbox: true,
           ignoreDefaultArgs: ['--enable-automation'],
-          args: ['--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-blink-features=AutomationControlled']
+          args: ['--no-first-run', '--no-default-browser-check', '--disable-sync']
+        })
+        // Otomasyon işareti (navigator.webdriver) bayrak yerine sayfa betiğiyle kapatılır: uyarı çubuğu çıkmaz
+        await ctx.addInitScript(() => {
+          Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false, configurable: true })
         })
         ctx.on('close', () => {
           this.ctx = null

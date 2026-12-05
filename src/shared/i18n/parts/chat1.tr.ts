@@ -136,6 +136,8 @@ export const chat1Tr = {
   'chat1.MessageItem.speakTitle': 'Yanıtı sesli oku (yerel Türkçe ses)',
   'chat1.MessageItem.speak': 'Sesli oku',
   'chat1.MessageItem.forkTitle': 'Bu yanıta kadar olan konuşmayla yeni bir dal başlat',
+  'chat1.MessageItem.retryStronger': '{cap} ile tekrar dene',
+  'chat1.MessageItem.retryStrongerTitle': 'Bu yanıt daha küçük bir modelle üretildi. Seçtiğin {cap} ile yeniden yapılır; bu iş türü için bu projede daha güçlü model kullanılması öğrenilir.',
   'chat1.MessageItem.fork': 'Buradan dallandır',
   'chat1.MessageItem.emptyReply': '(boş yanıt)',
   'chat1.MessageItem.cancelled': 'Kullanıcı tarafından durduruldu',

@@ -95,6 +95,17 @@ export const orchestratorSchema = z.object({
 const capKeySchema = z.enum(['tool_calling', 'vision', 'reasoning', 'coding', 'architecture', 'research', 'image_generation', 'image_editing', 'video_generation', 'audio_input', 'audio_output', 'tts', 'asr', 'music', 'streaming'])
 const tierSchema = z.enum(['light', 'standard', 'strong', 'frontier'])
 const weight = z.number().min(0).max(1)
+const familySchema = z.enum(['haiku', 'sonnet', 'opus', 'fable'])
+const minTierSchema = z.union([z.literal('auto'), familySchema])
+export const claudeTiersSchema = z
+  .object({
+    minTier: z.object({ design: minTierSchema, hard: minTierSchema, debug: minTierSchema, code: minTierSchema, question: minTierSchema }).strict(),
+    classifier: z.boolean(),
+    learn: z.boolean(),
+    learned: z.record(z.string().max(120), familySchema)
+  })
+  .strict()
+
 export const routingSchema = z.object({
   enabled: z.boolean(),
   quality: z.enum(['economy', 'balanced', 'max']),
@@ -108,7 +119,8 @@ export const routingSchema = z.object({
     .strict(),
   overrides: z
     .array(z.object({ ref: modelRefSchema, cap: z.union([capKeySchema, z.literal('tier')]), value: z.union([z.enum(['yes', 'no']), tierSchema]) }))
-    .max(200)
+    .max(200),
+  claudeTiers: claudeTiersSchema
 })
 
 export const operatingModeSchema = z.enum(['manual', 'intelligent', 'free'])
@@ -237,7 +249,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // Varsayılan kapalı: mevcut kullanıcıların akışı değişmez. Sınırlar spawn_subagent için de geçerlidir.
   orchestrator: { enabled: false, centralModel: null, cloudAck: false, planApproval: 'ask', maxDepth: 1, maxAgents: 8, maxConcurrent: 3, maxTasks: 12, taskBudgetUsd: null },
   // Yönlendirici yalnızca orchestrator açıkken alt görevlerde devreye girer; otomatik bulut geçişi yapmaz.
-  routing: { enabled: true, quality: 'balanced', latency: 'balanced', pins: {}, weights: { ...DEFAULT_ROUTING_WEIGHTS }, overrides: [] },
+  routing: { enabled: true, quality: 'balanced', latency: 'balanced', pins: {}, weights: { ...DEFAULT_ROUTING_WEIGHTS }, overrides: [], claudeTiers: { minTier: { design: 'auto', hard: 'auto', debug: 'auto', code: 'auto', question: 'auto' }, classifier: true, learn: true, learned: {} } },
   // Varsayılan Manual: önceki sürümlerin davranışı (oturum modeli sabit, otomatik geçiş yok)
   modes: { default: 'manual', free: { allowCloud: false, cloudAck: false, allowMcp: false } },
   // Aşama 10.7: güvenli varsayılanlar (VRAM'in %10'u masaüstü/oyun payı; tek medya işi yerine iki)
@@ -317,6 +329,21 @@ export class SettingsService {
     if (model) pins[role] = model
     else delete pins[role]
     const next = settingsSchema.parse({ ...this.cache, routing: { ...this.cache.routing, pins } })
+    this.kv.set(KEY, next)
+    this.cache = next
+    return this.get()
+  }
+
+  /** 1.0.13: öğrenilen Claude kademe alt sınırı; value null → kayıt silinir, key yoksa tümü silinir */
+  setLearnedTier(key: string | null, value: AppSettings['routing']['claudeTiers']['learned'][string] | null): AppSettings {
+    let learned = { ...this.cache.routing.claudeTiers.learned }
+    if (key === null) learned = {}
+    else if (value) learned[key] = value
+    else delete learned[key]
+    // Sınırsız büyümesin: en çok 200 kayıt (en eskiler düşer)
+    const keys = Object.keys(learned)
+    if (keys.length > 200) for (const k of keys.slice(0, keys.length - 200)) delete learned[k]
+    const next = settingsSchema.parse({ ...this.cache, routing: { ...this.cache.routing, claudeTiers: { ...this.cache.routing.claudeTiers, learned } } })
     this.kv.set(KEY, next)
     this.cache = next
     return this.get()

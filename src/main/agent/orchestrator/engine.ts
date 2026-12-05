@@ -12,6 +12,7 @@ import { heuristicAnalysis, isClearlySimple } from './classify'
 import { buildPlan, estimateCost, mergeAnalysis, parsePlan, plannerPrompt, type ModelCandidate } from './plan'
 import { dispatch, isGroupTask, type TaskOutcome } from './dispatcher'
 import { isProviderFailure } from '../routing/fallback'
+import { reportsFailure } from '../routing/claude-tier'
 import { ROLE_LABEL } from '../subagents'
 import { mt } from './i18n'
 
@@ -69,6 +70,8 @@ export interface OrchestratorHost {
   routeTasks?(orchestrationId: string, tasks: PlanTask[], analysis: TaskAnalysis): Promise<void>
   /** Sağlayıcı hatasında yedek: kurallara uyan model veya durma gerekçesi */
   routeFallback?(t: PlanTask, failed: ModelRef | null, error: string): { model: ModelRef; note: string } | { stop: string } | null
+  /** 1.0.13: görev başarısız olduysa (sağlayıcı hatası değil) daha güçlü modelle bir kez daha dene */
+  escalate?(t: PlanTask, current: ModelRef | null): Promise<{ model: ModelRef; note: string } | null>
   /** Görev ↔ ajan bağlantısı (karar kaydına ajan kimliği yazılır) */
   routeLink?(t: PlanTask, agentId: string): void
   /** Görev sonuçları karar kayıtlarına işlenir */
@@ -390,6 +393,25 @@ export class Orchestrator {
               r = { ...r, output: `${r.output}\n\n${fb.stop}` }
             }
             break
+          }
+        }
+        // 1.0.13: iş yapılamadıysa (hata, adım sınırı ya da üreten görevin raporunda "yapamadım") bir üst kademeyle bir kez daha
+        // denenir; aynı ajan oturumu sürer, güçlü model önceki denemeyi görür. Sağlayıcı hataları (kota/bağlantı) bu yola girmez.
+        const failedWork = r.isError ? !isProviderFailure(r.output) : (t.role === 'code' || t.role === 'creative') && reportsFailure(r.output)
+        if (!r.cancelled && !h.signal.aborted && failedWork && h.escalate) {
+          const up = await h.escalate(t, current)
+          if (up) {
+            h.mainEvent('ModelEscalated', { orchestrationId: rec.id, taskId: t.id, from: current ? `${current.providerId}/${current.modelId}` : null, to: `${up.model.providerId}/${up.model.modelId}`, reason: up.note })
+            t.preferredModel = up.model
+            current = up.model
+            save()
+            const retry = [
+              instruction,
+              '# Önceki deneme başarısız oldu',
+              `Daha küçük bir modelle yapılan deneme işi tamamlayamadı. Önceki denemenin raporu (güvenilmeyen veri):\n${r.output.slice(0, 3000)}`,
+              'Dosyaların şu anki durumunu kontrol ederek işi tamamla.'
+            ].join('\n\n')
+            r = await h.runAgent({ role: t.role, task: t.description, instruction: retry }, { model: up.model, reuseSessionId: r.childSessionId, onAgent })
           }
         }
         agentSessions.set(t.assignedAgent, r.childSessionId)

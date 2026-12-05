@@ -417,4 +417,38 @@ export interface RoutingSettings {
   weights: RoutingWeights
   /** Kullanıcı tanımlı yetenek düzeltmeleri (kaynak: User Configured) */
   overrides: Array<{ ref: ModelRef; cap: ModelCapKey | 'tier'; value: 'yes' | 'no' | QualityTier }>
+  /** Intelligent modda Claude kademe seçimi (1.0.13) */
+  claudeTiers: ClaudeTierSettings
+}
+
+// ---------------- Intelligent mod: Claude kademe seçimi (1.0.13) ----------------
+
+export type ClaudeFamily = 'haiku' | 'sonnet' | 'opus' | 'fable'
+export const CLAUDE_FAMILIES: ClaudeFamily[] = ['haiku', 'sonnet', 'opus', 'fable']
+
+/** Kademe seçiminde iş türü */
+export const TIER_CATEGORIES = ['design', 'hard', 'debug', 'code', 'question'] as const
+export type TierCategory = (typeof TIER_CATEGORIES)[number]
+
+export interface ClaudeTierSettings {
+  /** İş türü başına en düşük kademe ('auto': yalnızca otomatik seçim). Seçilen model yine üst sınırdır. */
+  minTier: Record<TierCategory, ClaudeFamily | 'auto'>
+  /** Belirsiz durumlarda işi Haiku ile sınıflandır (kısa, araçsız tek çağrı) */
+  classifier: boolean
+  /** "Beğenmedim / hâlâ olmadı" geri bildiriminden öğren: o projede o iş türünün en düşük kademesini yükselt */
+  learn: boolean
+  /** Öğrenilen alt sınırlar: `<projeId>:<iş türü>` → kademe */
+  learned: Record<string, ClaudeFamily>
+}
+
+/** Yanıtın hangi kademeyle ve neden üretildiği (sohbette gösterilir) */
+export interface TierMeta {
+  category: TierCategory
+  family: ClaudeFamily
+  cap: ClaudeFamily
+  downshifted: boolean
+  reason: string
+  /** Claude dışı modellerde kullanılan ve seçilen modelin adı (yoksa "Claude <kademe>" gösterilir) */
+  label?: string
+  capLabel?: string
 }

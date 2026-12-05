@@ -48,13 +48,47 @@ function projectInstructions(root: string): string | null {
   return null
 }
 
-/** Skill listesi: istem şişmesin diye en çok 40 skill, açıklamalar kısaltılır */
-function skillsSection(skills: Array<{ name: string; description: string }>): string {
-  return [
+type SkillBrief = { name: string; description: string }
+
+/** Tasarım/arayüz ile ilgili skill (açıklamasından) */
+const DESIGN_SKILL = /(design|tasarım|\bui\b|\bux\b|interface|arayüz|\bcss\b|frontend|landing|typograph|tipografi|layout|visual|görsel|\btema\b|theme|motion|animation)/i
+
+/** Göreve en uygun skill'ler önce: tasarım işinde tasarım skill'leri, sonra görevle ortak kelime sayısı (sıra kararlı) */
+export function rankSkills<T extends SkillBrief>(skills: T[], task: string, design: boolean): T[] {
+  const words = new Set((task.toLocaleLowerCase('tr').match(/[\p{L}\p{N}]{4,}/gu) ?? []).slice(0, 200))
+  const score = (s: T): number => {
+    const hay = `${s.name} ${s.description}`.toLocaleLowerCase('tr')
+    let n = 0
+    for (const w of words) if (hay.includes(w)) n++
+    return n + (design && DESIGN_SKILL.test(hay) ? 10 : 0)
+  }
+  return skills
+    .map((s, i) => ({ s, i, k: score(s) }))
+    .sort((a, b) => b.k - a.k || a.i - b.i)
+    .map((x) => x.s)
+}
+
+/**
+ * Skill listesi: istem şişmesin diye en çok 40 skill, açıklamalar kısaltılır. `task` verilirse göreve uygun olanlar önce;
+ * `maxChars` (Claude CLI'da ek sistem istemi sınırlı) aşılmadan eklenebilen kadar skill listelenir.
+ */
+export function skillsSection(skills: SkillBrief[], o: { task?: string; design?: boolean; maxChars?: number; descLen?: number } = {}): string {
+  const head = [
     '# Skills',
     'Görev aşağıdaki skill açıklamalarından birine uyuyorsa işe başlamadan önce use_skill ile o skill\'i yükle ve talimatlarını izle. Uymuyorsa yükleme.',
-    ...skills.slice(0, 40).map((s) => `- ${s.name}: ${s.description.replace(/\s+/g, ' ').slice(0, 220)}`)
-  ].join('\n')
+    'Site, arayüz, tema veya görsel tasarım işinde listede uygun bir tasarım skill\'i varsa işe başlamadan önce mutlaka onu yükle ve kurallarına uy.'
+  ]
+  const list = o.task ? rankSkills(skills, o.task, !!o.design) : skills
+  const max = o.maxChars ?? Infinity
+  const out = [...head]
+  let len = head.join('\n').length
+  for (const s of list.slice(0, 40)) {
+    const line = `- ${s.name}: ${s.description.replace(/\s+/g, ' ').slice(0, o.descLen ?? 220)}`
+    if (len + line.length + 1 > max) break
+    out.push(line)
+    len += line.length + 1
+  }
+  return out.length > head.length ? out.join('\n') : ''
 }
 
 export function computerSection(c: { browser: boolean; desktop: boolean; vision: boolean }): string {

@@ -304,6 +304,7 @@ export interface InvokeMap {
   'routing:decisions': { in: { sessionId?: string; orchestrationId?: string; limit?: number }; out: RoutingDecisionRecord[] }
   'routing:preview': { in: { sessionId: string; task: string }; out: RoutingDecision }
   'routing:setTaskModel': { in: { id: string; taskId: string; model: ModelRef; confirmCloud: boolean }; out: OrchestrationView }
+  'routing:resetLearned': { in: { key?: string }; out: AppSettings }
   'routing:setPin': { in: { role: PinnableRole; model: ModelRef | null }; out: AppSettings }
   // ---------- Aşama 10.6: birleşik çalışma modları ----------
   /** Etkin mod (oturum → proje → genel), çalışan görevin modu ve Free Mode ayarları */
@@ -583,6 +584,7 @@ export const INVOKE_CHANNELS = [
   'routing:preview',
   'routing:setTaskModel',
   'routing:setPin',
+  'routing:resetLearned',
   'modes:get',
   'modes:set',
   'modes:setFree',

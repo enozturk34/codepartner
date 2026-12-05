@@ -66,6 +66,30 @@ export function tierFromParams(b: number): QualityTier {
   return b >= 30 ? 'strong' : b >= 7 ? 'standard' : 'light'
 }
 
+/** Model kimliğinin sağlayıcısız, ":free"/tarih ekleri atılmış küçük harfli adı */
+const baseName = (id: string): string => (id.split('/').pop() ?? id).toLowerCase().replace(/:[a-z-]+$/, '').replace(/-\d{4}-?\d{2}-?\d{2}$|-\d{8}$/, '')
+
+/**
+ * 1.0.13: bilinen model ailelerinin seviyesi (fiyatı olmayan/ücretsiz sürümlerde; ücretli modelde fiyat önceliklidir).
+ * Sıra önemli: önce en üst, sonra küçük sürüm ekleri (mini/nano/lite/air/flash), en son ailenin ana modeli.
+ */
+export function tierFromName(id: string): QualityTier | null {
+  const n = baseName(id)
+  if (/(^|-)(opus|fable)(-|$)|gpt-5(\.\d+)?-pro|^o\d-pro|gemini-[\d.]+-(ultra|deep-think)|grok-[\d.]+-heavy/.test(n)) return 'frontier'
+  if (/gpt-[\d.]+-nano|gemini-[\d.]+-flash-lite|^ministral|gemma-\d+-[1-4]b/.test(n)) return 'light'
+  if (/gpt-[\d.]+-mini|^o\d-mini|gemini-[\d.]+-flash|glm-[\d.]+-(air|flash)|(^|-)haiku(-|$)|mistral-small|grok-[\d.]+-(mini|fast)/.test(n)) return 'standard'
+  if (/^gpt-5(\.\d+)?(-(codex|chat))?$|^gpt-4\.1$|^gpt-4o$|^o[34]$|gemini-[\d.]+-pro|^grok-[34]|deepseek-(r1|v3|chat)|^glm-[4-9](\.\d+)?$|kimi-k2|qwen3-(coder|235b|max)|mistral-large|(^|-)sonnet(-|$)|minimax-m\d/.test(n)) return 'strong'
+  return null
+}
+
+/** Bilinmeyen ailelerde (yalnızca fiyatı olmayan/ücretsiz modeller için) küçük sürüm ekleri */
+export function tierFromSuffix(id: string): QualityTier | null {
+  const n = baseName(id)
+  if (/(^|-)(nano|tiny|lite)(-|$)/.test(n)) return 'light'
+  if (/(^|-)(mini|air|flash|small)(-|$)/.test(n)) return 'standard'
+  return null
+}
+
 const CAT_FOR: Partial<Record<ModelCapKey, TaskCategory[]>> = {
   coding: ['codegen', 'bugfix', 'refactor', 'testing'],
   architecture: ['architecture'],
@@ -142,14 +166,25 @@ function llmEntry(m: ModelInfo, st: { providerId: string; name: string; locality
   let tierSource: CapabilitySource = 'unknown'
   let tierNote: string | null = null
   const params = parseParamsB(m.parameterSize, m.id)
+  const byName = tierFromName(m.id)
+  const bySuffix = tierFromSuffix(m.id)
+  // Ücretli bulut modelinde fiyat (yönlendirici kararları buna dayanır); fiyatı olmayan/ücretsiz modelde bilinen aile adı
   if (!local && pricePerMTok && pricePerMTok.output > 0) {
     tier = tierFromPrice(pricePerMTok.output)
     tierSource = 'inferred'
     tierNote = mt('mm4.reg.tierFromPrice', { price: pricePerMTok.output.toFixed(2) })
+  } else if (byName) {
+    tier = byName
+    tierSource = 'inferred'
+    tierNote = mt('mm4.reg.tierFromName')
   } else if (params !== null) {
     tier = tierFromParams(params)
     tierSource = 'inferred'
     tierNote = mt('mm4.reg.tierFromParams', { params })
+  } else if (bySuffix) {
+    tier = bySuffix
+    tierSource = 'inferred'
+    tierNote = mt('mm4.reg.tierFromName')
   }
 
   return {

@@ -7,7 +7,8 @@ import { useChat } from '../../stores/chat'
 import { useModels } from '../../stores/models'
 import { AssistantMessage, OrphanToolMessage, StreamingMessage, SummaryDivider, UserMessage } from './MessageItem'
 import { Composer } from './Composer'
-import { ActivityLine, PlanCard } from './AgentProgress'
+import { ToolCallCard } from './ToolCallCard'
+import { ActivityLine, PlanCard, QuestionCard } from './AgentProgress'
 import { McpDialog, useMcpDialog } from './McpDialog'
 import { call } from '../../lib/api'
 import { BudgetApprovals } from '../agents/BudgetApprovals'
@@ -87,6 +88,16 @@ export function ChatView() {
   // Asistan mesajlarındaki çağrılara bağlı araç sonuçları kart içinde gösterilir.
   const lastUserIdx = useMemo(() => list.map((m) => m.role === 'user').lastIndexOf(true), [list])
   const linked = useMemo(() => new Set(list.flatMap((m) => m.meta?.toolCalls?.map((c) => c.id) ?? [])), [list])
+  // Bir yanıt mesajına bağlanmamış, kullanıcı bekleyen çağrılar (Claude Code yolunda araçlar CLI akışından gelir ve yanıt
+  // mesajı tur sonunda kaydedilir): onay kartı/soru kartı yine de gösterilmeli, yoksa ajan görünmeyen bir onayı bekler.
+  const waitingUnlinked = useMemo(
+    () =>
+      // Yalnızca canlı bir görev varken: eski/yarım kalmış kayıtlar onay düğmesiyle gösterilmez
+      stream && stream.state !== 'paused'
+        ? Object.values(tools ?? {}).filter((v) => !linked.has(v.id) && (v.status === 'pending_approval' || (v.name === 'ask_user' && v.status === 'running')))
+        : [],
+    [tools, linked, stream]
+  )
   const noModels = statuses.length > 0 && statuses.every((s) => s.models.length === 0)
   // Orchestrator planları (alt ajanlı): her biri onu başlatan kullanıcı mesajının altında, sohbetin içinde gösterilir
   const orchList = useOrchestrator((s) => (session ? s.bySession[session.id] : undefined))
@@ -150,6 +161,10 @@ export function ChatView() {
               if (m.role === 'tool' && !(m.meta?.toolCallId && linked.has(m.meta.toolCallId))) return <OrphanToolMessage key={m.id} m={m} />
               if (m.role === 'system' && m.meta?.summary) return <SummaryDivider key={m.id} m={m} />
               return null
+            })}
+            {waitingUnlinked.map((v) => {
+              const ref = { id: v.id, name: v.name, args: JSON.stringify(v.args ?? {}) }
+              return v.name === 'ask_user' ? <QuestionCard key={v.id} callRef={ref} view={v} /> : <ToolCallCard key={v.id} callRef={ref} view={v} />
             })}
             {stream && (stream.text || stream.reasoning) && stream.state !== 'awaiting_approval' && <StreamingMessage text={stream.text} reasoning={stream.reasoning} />}
             {session && stream?.state === 'running' && <ActivityLine sessionId={session.id} startedAt={stream.startedAt} />}

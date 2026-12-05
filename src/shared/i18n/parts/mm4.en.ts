@@ -114,6 +114,7 @@ export const mm4En: Record<keyof typeof mm4Tr, string> = {
 
   // ---- routing/registry ----
   'mm4.reg.tierFromPrice': 'inferred from price (${price}/1M output)',
+  'mm4.reg.tierFromName': 'inferred from the model name (known model family)',
   'mm4.reg.tierFromParams': 'inferred from parameter size (~{params}B)',
   'mm4.reg.noText': 'Model does not generate text',
   'mm4.reg.priceVariable': 'Variable price (router model)',
