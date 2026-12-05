@@ -7,6 +7,7 @@ import { probeProvider } from './local-providers'
 import { fetchOpenRouterCatalog } from './openrouter'
 import { fetchJson } from './openai-compatible'
 import { createLogger } from '../logger'
+import { mt } from '../agent/orchestrator/i18n'
 
 const log = createLogger('catalog')
 const OR_CACHE_KEY = 'cache:openrouter-models'
@@ -63,7 +64,7 @@ export class ModelCatalog {
     } catch (err) {
       this.orError = err instanceof Error ? err.message : String(err)
       log.warn(`OpenRouter kataloğu alınamadı: ${this.orError}`)
-      if (!this.orModels) throw new Error(`OpenRouter model kataloğu alınamadı: ${this.orError}`)
+      if (!this.orModels) throw new Error(mt('mm5.prov.orCatalogFail', { err: String(this.orError) }))
     }
     return this.orModels ?? []
   }
@@ -100,7 +101,7 @@ export class ModelCatalog {
     return {
       ...base,
       connected: hasKey && catalog.length > 0,
-      error: !hasKey ? 'API anahtarı ayarlanmamış.' : (this.orError ?? undefined),
+      error: !hasKey ? mt('mm5.prov.keyNotSet') : (this.orError ?? undefined),
       models: recent,
       catalogSize: catalog.length
     }
@@ -125,7 +126,7 @@ export class ModelCatalog {
       return { ...base, connected: true }
     } catch (err) {
       // Bazı sunucular /models sunmaz: modeller kullanıcı beyanıyla listelenir, bağlantı sohbet sırasında doğrulanır.
-      return { ...base, connected: false, error: `Model listesi alınamadı (${err instanceof Error ? err.message : String(err)}). Sohbet sırasında doğrulanacak.` }
+      return { ...base, connected: false, error: mt('mm5.prov.modelListFail', { err: err instanceof Error ? err.message : String(err) }) }
     }
   }
 

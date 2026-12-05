@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
+import { mt } from '../agent/orchestrator/i18n'
 import { findBasePython } from '../voice/tts-install'
 
 export const COMFY_VERSION = 'v0.45.4'
@@ -54,18 +55,18 @@ export function comfyInstallPlan(basePython: { file: string; args: string[] }, r
   const p = comfyPaths(runtimeDir)
   const pip = (...a: string[]): string[] => ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', ...a]
   return [
-    ...(haveApp ? [] : [{ title: `ComfyUI ${COMFY_VERSION} indiriliyor`, file: 'git', args: ['clone', '--depth', '1', '--branch', COMFY_VERSION, COMFY_REPO, p.app] }]),
-    { title: 'Sanal ortam oluşturuluyor', file: basePython.file, args: [...basePython.args, '-m', 'venv', p.venv] },
-    { title: 'pip güncelleniyor', file: p.python, args: pip('--upgrade', 'pip') },
+    ...(haveApp ? [] : [{ title: mt('mm4.inst.comfyDownload', { version: COMFY_VERSION }), file: 'git', args: ['clone', '--depth', '1', '--branch', COMFY_VERSION, COMFY_REPO, p.app] }]),
+    { title: mt('mm4.inst.venv'), file: basePython.file, args: [...basePython.args, '-m', 'venv', p.venv] },
+    { title: mt('mm4.inst.pip'), file: p.python, args: pip('--upgrade', 'pip') },
     // --index-url (extra değil): Windows'ta PyPI'daki torch yalnızca CPU'dur; pip onu seçebilir
     torchStep(p.python, false),
-    { title: 'ComfyUI gereksinimleri', file: p.python, args: pip('-r', path.join(p.app, 'requirements.txt')), cwd: p.app }
+    { title: mt('mm4.inst.requirements'), file: p.python, args: pip('-r', path.join(p.app, 'requirements.txt')), cwd: p.app }
   ]
 }
 
 export function torchStep(python: string, reinstall: boolean): InstallStep {
   return {
-    title: reinstall ? 'PyTorch CUDA sürümüyle yeniden kuruluyor (≈3 GB)' : 'PyTorch (CUDA) indiriliyor (≈3 GB)',
+    title: reinstall ? mt('mm4.inst.torchReinstall') : mt('mm4.inst.torchDownload'),
     file: python,
     args: ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', ...(reinstall ? ['--force-reinstall', '--no-deps'] : []), 'torch', 'torchvision', 'torchaudio', '--index-url', TORCH_INDEX]
   }
@@ -108,7 +109,7 @@ export async function downloadVerified(
   const part = `${dest}.part`
   rmSync(part, { force: true })
   const res = await fetchImpl(f.url, { signal, redirect: 'follow' })
-  if (!res.ok || !res.body) throw new Error(`İndirilemedi (${path.basename(dest)}): HTTP ${res.status}`)
+  if (!res.ok || !res.body) throw new Error(mt('mm4.inst.downloadFailed', { file: path.basename(dest), status: res.status }))
   const hash = createHash('sha256')
   const out = createWriteStream(part)
   let done = 0
@@ -135,7 +136,7 @@ export async function downloadVerified(
   const digest = hash.digest('hex')
   if (done !== f.size || digest !== f.sha256) {
     rmSync(part, { force: true })
-    throw new Error(`Doğrulama başarısız (${path.basename(dest)}): boyut ${done}/${f.size}, SHA-256 ${digest.slice(0, 12)}…`)
+    throw new Error(mt('mm4.inst.verifyFailed', { file: path.basename(dest), done, size: f.size, digest: digest.slice(0, 12) }))
   }
   renameSync(part, dest)
   onProgress(f.size, f.size)
@@ -164,29 +165,29 @@ export async function installComfyRuntime(
   if (!existsSync(path.join(p.app, 'main.py')) && opts.ensureApp) await opts.ensureApp(p.app)
   if (!existsSync(p.python)) {
     const base = opts.basePython ? await opts.basePython() : await findBasePython(env)
-    if (!base) throw new Error('Python 3.11–3.13 bulunamadı. Kurulum ekranından "Görsel üretimi"ni kurun ya da python.org adresinden Python 3.12 kurup yeniden deneyin.')
-    onLog(`Python ${base.version} kullanılacak`)
+    if (!base) throw new Error(mt('mm4.inst.noPython'))
+    onLog(mt('mm4.inst.usingPython', { version: base.version }))
     for (const step of comfyInstallPlan(base, runtimeDir, existsSync(path.join(p.app, 'main.py')))) {
       onLog(`▶ ${step.title}`)
       const code = await run(step, env, onLog, signal)
-      if (code !== 0) throw new Error(`${step.title} başarısız (çıkış kodu ${code})`)
+      if (code !== 0) throw new Error(mt('mm4.inst.stepFailed', { title: step.title, code }))
     }
-  } else onLog('Python ortamı zaten kurulu')
+  } else onLog(mt('mm4.inst.pythonPresent'))
   // GPU olmadan görsel üretimi pratik değil: torch CUDA'lı değilse CUDA sürümü kurulur
   let cuda = await torchCuda(p.python, env)
   if (!cuda) {
     const step = torchStep(p.python, true)
     onLog(`▶ ${step.title}`)
     const code = await run(step, env, onLog, signal)
-    if (code !== 0) throw new Error(`${step.title} başarısız (çıkış kodu ${code})`)
+    if (code !== 0) throw new Error(mt('mm4.inst.stepFailed', { title: step.title, code }))
     cuda = await torchCuda(p.python, env)
-    if (!cuda) throw new Error('PyTorch CUDA desteğiyle kurulamadı')
+    if (!cuda) throw new Error(mt('mm4.inst.noCuda'))
   }
   onLog(`PyTorch CUDA ${cuda}`)
   for (const f of ZIMAGE_FILES) {
     onLog(`▶ ${f.name} (${(f.size / 1e9).toFixed(2)} GB)`)
     const r = await downloadVerified(f, path.join(p.models, f.dir, f.name), (d, t) => onDownload(f.name, d, t), signal)
-    onLog(r === 'present' ? `  zaten var: ${f.name}` : `  ✔ doğrulandı (SHA-256): ${f.name}`)
+    onLog(r === 'present' ? mt('mm4.inst.alreadyPresent', { name: f.name }) : mt('mm4.inst.verified', { name: f.name }))
   }
-  onLog('✔ Görsel üretimi ortamı kuruldu')
+  onLog(mt('mm4.inst.done'))
 }

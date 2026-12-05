@@ -24,6 +24,7 @@ import { AttachmentStore } from './computer/attachments'
 import { McpManager } from './mcp/manager'
 import { claudeCliStatus, currentClaudeWsl, readSignature, type ClaudeCliStatus, type SignatureInfo } from './providers/claude-agent'
 import { secretNameFor } from './providers/registry'
+import { ProjectMemoryService } from './agent/project-memory'
 
 // Not: Ctrl+Alt kombinasyonları kullanılmamalı. Windows'ta AltGr = Ctrl+Alt olduğundan
 // genel kısayol AltGr ile yazılan karakterleri (ör. Türkçe Q klavyede AltGr+Q = @) sistem genelinde yutar.
@@ -58,6 +59,8 @@ import { invokeSchemas as S } from './ipc/schemas'
 import { createMainWindow, getMainWindow, isTrustedSender, DEV_URL } from './window'
 import { createLogger } from './logger'
 import type { EventChannel, EventMap } from '@shared/ipc'
+import { DEFAULT_LANG, translate, type MessageKey, type Params } from '@shared/i18n'
+import { setOrchestratorLang } from './agent/orchestrator/i18n'
 
 const log = createLogger('app')
 
@@ -119,6 +122,10 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     repos.orchestrations.markInterrupted()
     repos.routing.markInterrupted()
     const settings = new SettingsService(repos.kv)
+    /** Ana süreçte kullanıcıya gösterilen metinler: Arayüz Dili ayarına göre */
+    const mt = (key: MessageKey, params?: Params): string => translate(settings.get().ui.language, key, params)
+    // Orchestrator/yönlendirici metinleri de arayüz diline göre üretilir
+    setOrchestratorLang(() => settings.get().ui.language)
     // Sağlayıcı API anahtarları: Windows DPAPI (safeStorage) ile şifrelenir
     const secrets = new SecretStore(db, safeStorage)
     ptys = new PtyManager({
@@ -220,6 +227,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     const liveNotes = new Set<Notification>()
     const notifier = new Notifier({
       settings: () => settings.get().notifications,
+      lang: () => settings.get().ui.language,
       focused: () => {
         const w = getMainWindow()
         return !!w && w.isFocused() && !w.isMinimized() && w.isVisible()
@@ -282,7 +290,14 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     })
     setCreativeRegistry(creative)
     creativeReg = creative
+    // Proje hafızası ve talimat motoru (T3): model çağrısı/ağ yok; tarama önbelleği uygulama veri klasöründe
+    const projectMemory = new ProjectMemoryService({
+      settings: () => settings.get().projectMemory,
+      cacheDir: path.join(app.getPath('userData'), 'project-memory'),
+      log: createLogger('project-memory')
+    })
     agent = new AgentRuntime({
+      projectMemory,
       creative,
       chatAttachments,
       repos,
@@ -343,6 +358,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     const sqlite = sqliteVersion(db)
     const router = new IpcRouter(isTrustedSender)
     registerIpc(router, {
+      projectMemory,
       creative,
       repos,
       settings,
@@ -399,8 +415,11 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
       },
       claude: (refresh) => claudeCli(refresh),
       gpus: () => readGpus(),
-      emit: (ev) => emit('setup:event', ev)
+      emit: (ev) => emit('setup:event', ev),
+      autoStartOllama: true
     })
+    // Açılışta Ollama kuruluysa ama kapalıysa arka planda başlat (yeniden başlatma sonrası)
+    void setup.status().catch(() => {})
     registerSetupIpc(router, { setup })
     // 1.0.8: uygulama içi güncelleme (herkese açık yayın deposu; indirme ve kurulum kullanıcı onayıyla)
     const updater = await import('electron-updater').then((m) => {
@@ -448,7 +467,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
         else pendingFolder = p.id
       } catch (err) {
         log.warn(`klasör açılamadı (${raw}): ${err instanceof Error ? err.message : String(err)}`)
-        void dialog.showMessageBox({ type: 'warning', title: 'Klasör açılamadı', message: `CodePartner bu klasörü açamadı:\n${raw}`, detail: err instanceof Error ? err.message : String(err) })
+        void dialog.showMessageBox({ type: 'warning', title: mt('dialog.folderOpenFailed.title'), message: mt('dialog.folderOpenFailed.message', { path: raw }), detail: err instanceof Error ? err.message : String(err) })
       }
     }
     // Açılış argümanı: pencere henüz yüklenmediği için bekleyen proje olarak saklanır
@@ -466,7 +485,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     router.handle('app:testNotification', S['app:testNotification'], () => {
       if (process.env.CODEPARTNER_DISABLE_NOTIFICATIONS === '1') return { supported: true }
       if (!Notification.isSupported()) return { supported: false }
-      new Notification({ title: 'CodePartner', body: 'Bildirimler çalışıyor. Görev bitince, onay ya da yanıt gerektiğinde burada haber vereceğim.' }).show()
+      new Notification({ title: 'CodePartner', body: mt('notify.testBody') }).show()
       return { supported: true }
     })
     router.handle('app:takePendingFolder', S['app:takePendingFolder'], () => {
@@ -491,9 +510,9 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     if (opened.recoveredFrom) {
       await dialog.showMessageBox({
         type: 'warning',
-        title: 'Veritabanı kurtarıldı',
-        message: 'Veritabanı dosyası bozuk olduğu için yeni bir veritabanı oluşturuldu.',
-        detail: `Eski dosya şuraya taşındı:\n${opened.recoveredFrom}`
+        title: mt('dialog.dbRecovered.title'),
+        message: mt('dialog.dbRecovered.message'),
+        detail: mt('dialog.dbRecovered.detail', { path: opened.recoveredFrom })
       })
     }
 
@@ -502,7 +521,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     })
   }).catch((err: unknown) => {
     log.error('başlatma hatası', err)
-    dialog.showErrorBox('CodePartner başlatılamadı', err instanceof Error ? err.message : String(err))
+    dialog.showErrorBox(translate(DEFAULT_LANG, 'dialog.startFailed'), err instanceof Error ? err.message : String(err))
     app.exit(1)
   })
 

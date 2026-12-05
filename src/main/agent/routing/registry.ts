@@ -5,6 +5,7 @@
 // - Her yetenek kaynağıyla etiketlenir (Provider Verified, Model Documentation Verified, Benchmark Verified, User Configured,
 //   Inferred, Unknown). Bilinmeyen yetenek "var" gösterilmez; çıkarımlar açıkça "Inferred" olarak işaretlenir.
 // - Yerel medya motorları yalnızca gerçekten kuruluysa kullanılabilir görünür (TTS, ComfyUI + Z-Image Turbo, FFmpeg anlatımlı video).
+import { mt } from '../orchestrator/i18n'
 import type { ModelInfo, ModelPerfRow, PerformanceReport, ProviderStatus, TaskCategory } from '@shared/types'
 import {
   MODEL_CAP_KEYS,
@@ -144,11 +145,11 @@ function llmEntry(m: ModelInfo, st: { providerId: string; name: string; locality
   if (!local && pricePerMTok && pricePerMTok.output > 0) {
     tier = tierFromPrice(pricePerMTok.output)
     tierSource = 'inferred'
-    tierNote = `fiyattan çıkarım ($${pricePerMTok.output.toFixed(2)}/1M çıkış)`
+    tierNote = mt('mm4.reg.tierFromPrice', { price: pricePerMTok.output.toFixed(2) })
   } else if (params !== null) {
     tier = tierFromParams(params)
     tierSource = 'inferred'
-    tierNote = `parametre boyutundan çıkarım (~${params}B)`
+    tierNote = mt('mm4.reg.tierFromParams', { params })
   }
 
   return {
@@ -161,11 +162,11 @@ function llmEntry(m: ModelInfo, st: { providerId: string; name: string; locality
     available,
     availabilityReason,
     executable: c.text,
-    executableReason: c.text ? null : 'Metin üretmeyen model',
+    executableReason: c.text ? null : mt('mm4.reg.noText'),
     license: null,
     pricePerMTok,
     priceSource,
-    priceNote: m.pricingVariable ? 'Değişken fiyat (yönlendirici model)' : local ? 'Yerel: API maliyeti $0' : m.free ? 'Ücretsiz model' : pricePerMTok ? null : 'Fiyat bilinmiyor',
+    priceNote: m.pricingVariable ? mt('mm4.reg.priceVariable') : local ? mt('mm4.reg.priceLocal') : m.free ? mt('mm4.reg.priceFree') : pricePerMTok ? null : mt('mm4.reg.priceUnknown'),
     free: local || !!m.free,
     contextLength: c.contextLength ?? null,
     contextSource: c.contextLength ? declared : 'unknown',
@@ -190,12 +191,12 @@ function claudeEntry(c: NonNullable<RegistrySources['claude']>): RegistryEntry {
   const name = c.model.toLowerCase()
   const tier: QualityTier | null = /opus|fable/.test(name) ? 'frontier' : /sonnet/.test(name) ? 'strong' : /haiku/.test(name) ? 'standard' : null
   const reasons: string[] = []
-  if (!c.bridge) reasons.push('Claude Agent arka ucu yüklenmedi')
-  if (!c.installed) reasons.push('Claude Code CLI kurulu değil')
-  if (!c.dataAck) reasons.push("Claude'a veri gönderme onayı yok (Ayarlar → Claude Agent)")
+  if (!c.bridge) reasons.push(mt('mm4.reg.claudeNoBridge'))
+  if (!c.installed) reasons.push(mt('mm4.reg.claudeNoCli'))
+  if (!c.dataAck) reasons.push(mt('mm4.reg.claudeNoAck'))
   return {
     ref: { providerId: 'claude-agent', modelId: 'default' },
-    displayName: `Claude Agent (${c.model || 'CLI varsayılanı'})`,
+    displayName: `Claude Agent (${c.model || mt('mm4.reg.cliDefault')})`,
     family: 'claude',
     providerName: 'Claude Code CLI',
     kind: 'llm',
@@ -204,10 +205,10 @@ function claudeEntry(c: NonNullable<RegistrySources['claude']>): RegistryEntry {
     availabilityReason: reasons.length ? reasons.join('; ') : null,
     executable: true,
     executableReason: null,
-    license: 'Anthropic ticari koşulları',
+    license: mt('mm4.reg.anthropicTerms'),
     pricePerMTok: null,
     priceSource: 'unknown',
-    priceNote: c.authMode === 'subscription' ? 'Abonelik kotasından düşer (token başına API ücreti yok)' : "API anahtarı: maliyet CLI'ın bildirdiği değerdir; önceden tahmin edilemez",
+    priceNote: c.authMode === 'subscription' ? mt('mm4.reg.priceSubscription') : mt('mm4.reg.priceApiKey'),
     free: false,
     contextLength: null,
     contextSource: 'unknown',
@@ -215,7 +216,7 @@ function claudeEntry(c: NonNullable<RegistrySources['claude']>): RegistryEntry {
     capabilities: caps,
     tier,
     tierSource: tier ? 'inferred' : 'unknown',
-    tierNote: tier ? `CLI model adından çıkarım (${c.model})` : 'CLI varsayılan modeli bilinmiyor'
+    tierNote: tier ? mt('mm4.reg.tierFromCliName', { model: c.model }) : mt('mm4.reg.cliModelUnknown')
   }
 }
 
@@ -237,7 +238,7 @@ function mediaEntry(p: {
     ref: { providerId: MEDIA_PROVIDER, modelId: p.id },
     displayName: p.name,
     family: null,
-    providerName: 'Yerel medya',
+    providerName: mt('mm4.reg.localMedia'),
     kind: 'media',
     locality: 'local',
     available,
@@ -247,7 +248,7 @@ function mediaEntry(p: {
     license: p.license,
     pricePerMTok: { input: 0, output: 0, cacheRead: null, cacheWrite: null },
     priceSource: 'provider_verified',
-    priceNote: 'Yerel: API maliyeti $0',
+    priceNote: mt('mm4.reg.priceLocal'),
     free: true,
     contextLength: null,
     contextSource: 'unknown',
@@ -262,28 +263,28 @@ function mediaEntry(p: {
 /** Kurulu yerel medya motorları (gerçekte ne kuruluysa) */
 export function mediaEntries(m: RegistrySources['media']): RegistryEntry[] {
   const verified = (note: string): CapValue => cv('yes', 'provider_verified', note)
-  const ttsOff = 'Kapalı (Ayarlar → Ses (Türkçe))'
-  const ttsMissing = 'Kurulu değil (Ayarlar → Ses (Türkçe))'
+  const ttsOff = mt('mm4.reg.ttsOff')
+  const ttsMissing = mt('mm4.reg.ttsMissing')
   return [
     mediaEntry({
       id: 'tts:ema',
-      name: 'EMA Lightning (Türkçe TTS)',
+      name: mt('mm4.reg.emaName'),
       caps: { tts: verified('yerel TTS sunucusu'), audio_output: verified('WAV çıktı') },
       installed: m.tts.installed,
       enabled: m.tts.enabled && m.tts.engine === 'ema',
       missing: ttsMissing,
-      off: m.tts.enabled ? 'Etkin motor Ahenk Cep' : ttsOff,
+      off: m.tts.enabled ? mt('mm4.reg.activeAhenk') : ttsOff,
       license: 'Apache-2.0'
     }),
     mediaEntry({
       id: 'tts:ahenk-cep',
-      name: 'Ahenk Cep (Türkçe TTS, duygu stilleri)',
+      name: mt('mm4.reg.ahenkName'),
       caps: { tts: verified('yerel TTS sunucusu'), audio_output: verified('WAV çıktı') },
       installed: m.tts.installed,
       enabled: m.tts.enabled && m.tts.engine === 'ahenk-cep',
       missing: ttsMissing,
-      off: m.tts.enabled ? 'Etkin motor EMA Lightning' : ttsOff,
-      license: 'Ağırlıklar CC BY 4.0 (atıf gerekir) · EMA tabanı Apache-2.0'
+      off: m.tts.enabled ? mt('mm4.reg.activeEma') : ttsOff,
+      license: mt('mm4.reg.ahenkLicense')
     }),
     mediaEntry({
       id: 'image:z-image-turbo',
@@ -294,19 +295,19 @@ export function mediaEntries(m: RegistrySources['media']): RegistryEntry[] {
       },
       installed: m.image.installed,
       enabled: m.image.enabled,
-      missing: 'Kurulu değil (Ayarlar → Görsel üretimi)',
-      off: 'Kapalı (Ayarlar → Görsel üretimi)',
+      missing: mt('mm4.reg.imageMissing'),
+      off: mt('mm4.reg.imageOff'),
       license: 'Apache-2.0'
     }),
     mediaEntry({
       id: 'video:ffmpeg-narrated',
-      name: 'Anlatımlı video (görsel + Türkçe ses + FFmpeg)',
+      name: mt('mm4.reg.videoName'),
       caps: { video_generation: cv('yes', 'provider_verified', 'anlatımlı video hattı; metinden video modeli DEĞİL') },
       installed: m.video.available,
       enabled: m.video.enabled,
-      missing: 'FFmpeg veya ses ortamı hazır değil (Ayarlar → Video üretimi)',
-      off: 'Kapalı (Ayarlar → Video üretimi)',
-      license: 'FFmpeg (LGPL/GPL) · görsel/ses motorlarının lisansları'
+      missing: mt('mm4.reg.videoMissing'),
+      off: mt('mm4.reg.videoOff'),
+      license: mt('mm4.reg.videoLicense')
     })
   ]
 }
@@ -320,7 +321,7 @@ function applyOverrides(list: RegistryEntry[], overrides: RoutingSettings['overr
       if ((QUALITY_TIERS as readonly string[]).includes(o.value)) {
         e.tier = o.value as QualityTier
         e.tierSource = 'user_configured'
-        e.tierNote = 'kullanıcı ayarı'
+        e.tierNote = mt('mm4.reg.userSetting')
       }
     } else if (o.value === 'yes' || o.value === 'no') e.capabilities[o.cap] = cv(o.value, 'user_configured', 'kullanıcı ayarı')
   }
@@ -338,7 +339,7 @@ export function buildRegistry(src: RegistrySources): RegistryEntry[] {
   }
   for (const st of src.statuses) {
     const available = st.enabled && (st.locality === 'local' ? st.connected : !st.needsKey)
-    const reason = !st.enabled ? 'Sağlayıcı devre dışı' : st.locality === 'local' && !st.connected ? (st.error ?? 'Sağlayıcıya ulaşılamadı') : st.needsKey ? 'API anahtarı yok' : null
+    const reason = !st.enabled ? mt('mm4.reg.providerDisabled') : st.locality === 'local' && !st.connected ? (st.error ?? mt('mm4.reg.providerUnreachable')) : st.needsKey ? mt('mm4.reg.noApiKey') : null
     const models = st.kind === 'openrouter' ? [...st.models, ...src.openRouterCatalog] : st.models
     for (const m of models) push(llmEntry(m, st, available, reason, src))
   }
@@ -347,7 +348,7 @@ export function buildRegistry(src: RegistrySources): RegistryEntry[] {
   // Bulut modellerin medya çıktısı CodePartner'da işlenmez: kayıtta görünür ama yalnızca öneri olarak
   for (const e of out) {
     if (e.kind === 'llm' && e.locality === 'cloud' && (e.capabilities.image_generation.value === 'yes' || e.capabilities.video_generation.value === 'yes' || e.capabilities.audio_output.value === 'yes')) {
-      e.executableReason = "Medya çıktısı CodePartner'da işlenmez (yalnızca metin yanıtı kullanılır); medya üretimi için yalnızca öneri"
+      e.executableReason = mt('mm4.reg.mediaNotHandled')
     }
   }
   applyOverrides(out, src.overrides)

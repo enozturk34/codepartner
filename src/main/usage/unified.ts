@@ -5,14 +5,14 @@ import type { UnifiedCostReport, UsageFilters } from '@shared/types'
 import type { Repos } from '../persistence/repositories'
 import { cacheAnalytics } from './cache-analytics'
 import { computePerformance } from './performance'
-import { SUBSCRIPTION_DISABLED_REASON } from '../providers/claude-agent'
+import { subscriptionDisabledReason } from '../providers/claude-agent'
 
 export function unifiedCost(repos: Repos, f: UsageFilters, localityOf: (providerId: string) => 'local' | 'cloud'): UnifiedCostReport {
   const records = repos.usage.list(f, 200_000)
   const r: UnifiedCostReport = {
     calls: records.length,
     cost: { totalUsd: 0, providerReportedUsd: 0, pricingUsd: 0, estimatedUsd: 0, unknownCalls: 0, freeCalls: 0 },
-    subscription: { enabled: false, reason: SUBSCRIPTION_DISABLED_REASON, calls: 0 },
+    subscription: { enabled: false, reason: subscriptionDisabledReason(), calls: 0 },
     claudeAgent: { calls: 0, estimatedUsd: 0 },
     local: { calls: 0, inputTokens: 0, outputTokens: 0, unknownUsageCalls: 0 },
     tokens: { input: 0, uncached: 0, cachedRead: 0, cacheWrite: 0, output: 0, reasoning: 0 },

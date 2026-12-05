@@ -7,6 +7,7 @@
 //   aynı ajan anahtarına (yeniden kullanılan ajan) atanmış görevler sıralı çalışır.
 // - Üst görevler (başka görevlerin parent'ı) gruplamadır, yürütülmez; durumu alt görevlerinden türetilir.
 import type { PlanTask, PlanTaskStatus } from '@shared/orchestrator-types'
+import { mt } from './i18n'
 
 export interface TaskOutcome {
   status: 'completed' | 'failed' | 'cancelled'
@@ -75,7 +76,7 @@ export async function dispatch(tasks: PlanTask[], h: DispatchHooks): Promise<voi
         const bad = depLeaves(t).find(blocks)
         if (bad) {
           t.status = 'skipped'
-          t.error = `Bağımlı görev tamamlanamadı: ${bad.id} (${bad.status})`
+          t.error = mt('mm1.disp.depFailed', { id: bad.id, status: bad.status })
           t.finishedAt = Date.now()
           changed = true
         }
@@ -104,7 +105,7 @@ export async function dispatch(tasks: PlanTask[], h: DispatchHooks): Promise<voi
       for (const t of tasks) {
         if (t.status === 'pending') {
           t.status = 'cancelled'
-          t.error = 'Görev iptal edildi'
+          t.error = mt('mm1.disp.cancelled')
           t.finishedAt = Date.now()
         }
       }
@@ -117,7 +118,7 @@ export async function dispatch(tasks: PlanTask[], h: DispatchHooks): Promise<voi
       for (const t of tasks) {
         if (t.status === 'running' && !isGroupTask(tasks, t.id)) {
           t.status = 'cancelled'
-          t.error = 'Görev iptal edildi'
+          t.error = mt('mm1.disp.cancelled')
           t.finishedAt = Date.now()
         }
       }
@@ -172,7 +173,7 @@ export async function dispatch(tasks: PlanTask[], h: DispatchHooks): Promise<voi
   for (const t of tasks) {
     if (t.status === 'pending' && !isGroupTask(tasks, t.id)) {
       t.status = 'skipped'
-      t.error = t.error ?? 'Bağımlılıkları karşılanamadı'
+      t.error = t.error ?? mt('mm1.disp.depsUnmet')
       t.finishedAt = Date.now()
     }
   }

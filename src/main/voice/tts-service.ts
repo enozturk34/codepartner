@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import SERVER_PY from './tts_server.py?raw'
+import { mt } from '../agent/orchestrator/i18n'
 import { createLogger } from '../logger'
 import { minimalEnv } from '../local-ai/env'
 import type { TtsEngine, TtsHealth, TtsResult, TtsStyle } from '@shared/types'
@@ -99,7 +100,7 @@ export class TtsService {
 
   private start(): Promise<void> {
     const py = this.pythonPath()
-    if (!py) return Promise.reject(new TtsError('Türkçe ses ortamı kurulu değil. Ayarlar → Ses bölümünden kurabilirsiniz.', 'NOT_INSTALLED'))
+    if (!py) return Promise.reject(new TtsError(mt('mm4.tts.notInstalled'), 'NOT_INSTALLED'))
     const proc = spawn(py, ['-u', this.scriptPath()], { windowsHide: true, env: this.env(), stdio: ['pipe', 'pipe', 'pipe'], cwd: this.opts.runtimeDir })
     this.proc = proc
     this.stderr = ''
@@ -107,7 +108,7 @@ export class TtsService {
       this.stderr = (this.stderr + d.toString('utf8')).slice(-4000)
     })
     const ready = new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new TtsError(`Ses süreci başlatılamadı (zaman aşımı). ${this.stderr.trim().slice(-300)}`, 'START_TIMEOUT')), 60_000)
+      const timer = setTimeout(() => reject(new TtsError(mt('mm4.tts.startTimeout', { err: this.stderr.trim().slice(-300) }), 'START_TIMEOUT')), 60_000)
       this.pending.set(0, {
         resolve: () => {
           clearTimeout(timer)
@@ -134,14 +135,14 @@ export class TtsService {
       this.pending.delete(msg.id)
       clearTimeout(p.timer)
       if (msg.ok) p.resolve(msg.result)
-      else p.reject(new TtsError(msg.error ?? 'Ses üretilemedi', msg.code ?? 'ERROR'))
+      else p.reject(new TtsError(msg.error ?? mt('mm4.tts.failed'), msg.code ?? 'ERROR'))
     })
     proc.on('error', (err) => log.warn(`TTS süreci hatası: ${err.message}`))
     proc.on('exit', (code) => {
       if (code) log.warn(`TTS süreci kapandı (kod ${code}) ${this.stderr.trim().slice(-500)}`)
       for (const [, p] of this.pending) {
         clearTimeout(p.timer)
-        p.reject(new TtsError(`Ses süreci beklenmedik şekilde kapandı. ${this.stderr.trim().slice(-300)}`, 'HOST_EXIT'))
+        p.reject(new TtsError(mt('mm4.tts.hostExit', { err: this.stderr.trim().slice(-300) }), 'HOST_EXIT'))
       }
       this.pending.clear()
       if (this.proc === proc) {
@@ -161,14 +162,14 @@ export class TtsService {
       throw e
     }
     const proc = this.proc
-    if (!proc) throw new TtsError('Ses süreci çalışmıyor', 'HOST_EXIT')
+    if (!proc) throw new TtsError(mt('mm4.tts.notRunning'), 'HOST_EXIT')
     if (this.idleTimer) clearTimeout(this.idleTimer)
     const id = ++this.seq
     try {
       return await new Promise<T>((resolve, reject) => {
         const timer = setTimeout(() => {
           this.pending.delete(id)
-          reject(new TtsError(`Ses işlemi zaman aşımına uğradı (${cmd})`, 'TIMEOUT'))
+          reject(new TtsError(mt('mm4.tts.timeout', { cmd }), 'TIMEOUT'))
           this.dispose()
         }, timeoutMs)
         this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer })
@@ -202,7 +203,7 @@ export class TtsService {
     // Süre bütçesi: yükleme + metin uzunluğuyla orantılı (CPU'da gerçek zamanın birkaç katı hız)
     const timeout = 5 * 60_000 + text.length * 200
     // Aşama 10.7: kaynak yöneticisi (CPU işi; GPU kuyruğuna girmez)
-    const lease = this.opts.gate ? await this.opts.gate({ label: meta?.label ?? `Ses: ${text.slice(0, 40)}`, priority: meta?.priority, engine: req.engine }, meta?.signal) : null
+    const lease = this.opts.gate ? await this.opts.gate({ label: meta?.label ?? mt('mm4.tts.label', { text: text.slice(0, 40) }), priority: meta?.priority, engine: req.engine }, meta?.signal) : null
     let outcome: 'ok' | 'failed' = 'failed'
     try {
       const r = await this.call<TtsResult>('say', { text, path: req.absPath, engine: req.engine, style: req.style, speed: req.speed ?? 1, steps: req.steps }, timeout)

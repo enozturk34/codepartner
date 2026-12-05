@@ -17,6 +17,7 @@ import type {
 } from '@shared/creative-types'
 import { CreativeError, type AdapterResult, type AdapterRunContext, type CreativeAdapter, type Discovery } from './adapter'
 import { discoveredCapabilities } from './discovered'
+import { runInstall } from './installer'
 import { routeCreative } from './select'
 
 export interface KvLike {
@@ -62,6 +63,7 @@ export class CreativeRegistry {
   private readonly running = new Map<string, AbortController>()
   /** Süren derin sağlık kontrolleri (kapanışta iptal için) */
   private readonly checks = new Set<AbortController>()
+  private readonly installing = new Set<string>()
   private scannedAt = 0
 
   constructor(private readonly d: CreativeRegistryDeps) {
@@ -135,7 +137,7 @@ export class CreativeRegistry {
       reason = 'Kullanıcı tarafından devre dışı bırakıldı'
     } else if (missing.length) {
       availability = 'missing_deps'
-      reason = `Eksik: ${missing.map((m) => `${m.label} (${m.detail})`).join('; ')}`
+      reason = `Eksik: ${missing.map((m) => `${m.label} (${m.detail})${m.fix ? ` → Çözüm: ${m.fix}` : ''}`).join('; ')}`
     } else if (h && !h.ok && h.level === 'deep') {
       availability = 'error'
       reason = `Son sağlık kontrolü başarısız: ${h.detail}`
@@ -303,6 +305,29 @@ export class CreativeRegistry {
     if (!ac) return false
     ac.abort()
     return true
+  }
+
+  /** Eksik bağımlılıkları kurar (npm install, Playwright headless Chrome); bitince yeniden keşif yapar */
+  async install(id: string): Promise<{ ok: boolean; detail: string }> {
+    if (!this.adapters.has(id)) throw new CreativeError(`Bilinmeyen ya da entegre edilmemiş yaratıcı yetenek: ${id}`, 'not_found')
+    const d = this.discovery(id, true)
+    if (!d.location) throw new CreativeError('Kütüphane klasörü bulunamadı; önce kütüphaneyi indirin (kurulum yapılacak klasör yok)', 'unavailable')
+    if (this.installing.has(id)) throw new CreativeError('Kurulum zaten sürüyor', 'blocked')
+    const ac = new AbortController()
+    this.installing.add(id)
+    this.checks.add(ac)
+    this.d.onChange?.()
+    try {
+      const detail = await runInstall(id, d.location, ac.signal)
+      return { ok: true, detail }
+    } catch (err) {
+      return { ok: false, detail: err instanceof Error ? err.message : String(err) }
+    } finally {
+      this.checks.delete(ac)
+      this.installing.delete(id)
+      this.discovery(id, true)
+      this.d.onChange?.()
+    }
   }
 
   /** Sağlık kontrolü: 'deps' = yeniden keşif; 'deep' = adaptörün gerçek küçük çalıştırması (varsa) */

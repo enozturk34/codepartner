@@ -4,13 +4,16 @@ import { CheckCircle2, Download, Loader2, RefreshCw, RotateCcw } from 'lucide-re
 import { useApp } from '../../stores/app'
 import { useUpdate } from '../../stores/update'
 import { relativeTime } from '../../lib/utils'
+import { useLang, useT } from '../../lib/i18n'
 import { Button } from '../ui/button'
 import { Switch } from '../ui/primitives'
 import { Card, Row, Title } from './parts'
 
-const mb = (n: number): string => `${(n / 1024 / 1024).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} MB`
+const mb = (n: number, locale: string): string => `${(n / 1024 / 1024).toLocaleString(locale, { maximumFractionDigits: 1 })} MB`
 
 export function UpdateSection() {
+  const t = useT()
+  const locale = useLang((s) => (s.lang === 'en' ? 'en-US' : 'tr-TR'))
   const st = useUpdate((s) => s.state)
   const { load, check, download, install } = useUpdate()
   const settings = useApp((s) => s.settings)
@@ -22,44 +25,44 @@ export function UpdateSection() {
   const busy = st.phase === 'checking' || st.phase === 'downloading'
   return (
     <div data-testid="update-section" data-phase={st.phase}>
-      <Title desc="Yeni sürümler GitHub'daki yayın deposundan denetlenir. İndirme ve kurulum yalnızca siz isteyince yapılır; ayarlarınız, sohbetleriniz ve anahtarlarınız korunur.">Güncellemeler</Title>
+      <Title desc={t('set2.UpdateSection.titleDesc')}>{t('set2.UpdateSection.title')}</Title>
       <Card>
-        <Row label="Kurulu sürüm" desc={st.checkedAt ? `Son denetim: ${relativeTime(st.checkedAt)}` : undefined}>
+        <Row label={t('set2.UpdateSection.installed')} desc={st.checkedAt ? t('set2.UpdateSection.lastCheck', { time: relativeTime(st.checkedAt) }) : undefined}>
           <span data-testid="update-current" className="font-mono text-[13px]">
             {st.current}
           </span>
         </Row>
         <Row
-          label="Durum"
+          label={t('set2.UpdateSection.status')}
           desc={
             st.phase === 'disabled'
               ? st.disabledReason
               : st.phase === 'error'
                 ? st.error
                 : st.phase === 'downloading' && st.progress
-                  ? `${mb(st.progress.transferred)} / ${mb(st.progress.total)} · ${mb(st.progress.bytesPerSecond)}/sn`
+                  ? t('set2.UpdateSection.progress', { done: mb(st.progress.transferred, locale), total: mb(st.progress.total, locale), speed: mb(st.progress.bytesPerSecond, locale) })
                   : undefined
           }
         >
           <span data-testid="update-status" className="text-[13px]">
-            {st.phase === 'disabled' && <span className="text-subtle">Kapalı</span>}
-            {st.phase === 'idle' && <span className="text-subtle">Henüz denetlenmedi</span>}
+            {st.phase === 'disabled' && <span className="text-subtle">{t('set2.UpdateSection.off')}</span>}
+            {st.phase === 'idle' && <span className="text-subtle">{t('set2.UpdateSection.notChecked')}</span>}
             {st.phase === 'checking' && (
               <span className="text-muted">
                 <Loader2 className="mr-1 inline size-3.5 animate-spin" />
-                Denetleniyor…
+                {t('set2.UpdateSection.checking')}
               </span>
             )}
             {st.phase === 'not-available' && (
               <span className="text-success">
                 <CheckCircle2 className="mr-1 inline size-3.5" />
-                Güncel
+                {t('set2.UpdateSection.upToDate')}
               </span>
             )}
-            {st.phase === 'available' && <span className="font-medium text-accent">{st.latest} sürümü hazır</span>}
-            {st.phase === 'downloading' && <span className="text-accent">İndiriliyor… %{st.progress?.percent ?? 0}</span>}
-            {st.phase === 'downloaded' && <span className="font-medium text-success">{st.latest} indirildi, kurulmaya hazır</span>}
-            {st.phase === 'error' && <span className="text-danger">Hata</span>}
+            {st.phase === 'available' && <span className="font-medium text-accent">{t('set2.UpdateSection.ready', { version: st.latest ?? '' })}</span>}
+            {st.phase === 'downloading' && <span className="text-accent">{t('set2.UpdateSection.downloading', { percent: st.progress?.percent ?? 0 })}</span>}
+            {st.phase === 'downloaded' && <span className="font-medium text-success">{t('set2.UpdateSection.downloadedReady', { version: st.latest ?? '' })}</span>}
+            {st.phase === 'error' && <span className="text-danger">{t('set2.UpdateSection.error')}</span>}
           </span>
         </Row>
         {st.phase === 'downloading' && (
@@ -71,21 +74,21 @@ export function UpdateSection() {
         )}
         <div className="flex flex-wrap items-center gap-2 py-3">
           <Button data-testid="update-check" size="sm" variant={st.phase === 'available' || st.phase === 'downloaded' ? 'ghost' : 'primary'} disabled={st.phase === 'disabled' || busy || st.phase === 'downloaded'} onClick={() => void check()}>
-            <RefreshCw className={busy && st.phase === 'checking' ? 'animate-spin' : undefined} /> Güncellemeleri denetle
+            <RefreshCw className={busy && st.phase === 'checking' ? 'animate-spin' : undefined} /> {t('set2.UpdateSection.checkBtn')}
           </Button>
           {(st.phase === 'available' || (st.phase === 'error' && st.latest && st.latest !== st.current)) && (
             <Button data-testid="update-download" size="sm" variant="primary" onClick={() => void download()}>
-              <Download /> {st.latest} sürümünü indir
+              <Download /> {t('set2.UpdateSection.downloadBtn', { version: st.latest ?? '' })}
             </Button>
           )}
           {st.phase === 'downloaded' && (
             <Button data-testid="update-install" size="sm" variant="primary" onClick={() => void install()}>
-              <RotateCcw /> Yeniden başlat ve kur
+              <RotateCcw /> {t('set2.UpdateSection.installBtn')}
             </Button>
           )}
         </div>
-        {st.phase === 'downloaded' && <p className="pb-3 text-[12px] text-muted">Kurulum CodePartner'ı kapatır, yeni sürümü kurar ve yeniden açar. Çalışan bir görev varsa önce bitmesini bekleyin. Şimdi kurmazsanız uygulamayı kapattığınızda kurulur.</p>}
-        <Row label="Otomatik denetle" desc="Açılışta ve 6 saatte bir yeni sürüm olup olmadığına bakar; varsa haber verir (kendiliğinden indirmez).">
+        {st.phase === 'downloaded' && <p className="pb-3 text-[12px] text-muted">{t('set2.UpdateSection.installNote')}</p>}
+        <Row label={t('set2.UpdateSection.autoCheck')} desc={t('set2.UpdateSection.autoCheckDesc')}>
           <span data-testid="update-autocheck">
             <Switch checked={settings.update.autoCheck} onCheckedChange={(v) => void updateSettings({ update: { autoCheck: v } })} />
           </span>
@@ -93,7 +96,7 @@ export function UpdateSection() {
       </Card>
       {st.notes && (st.phase === 'available' || st.phase === 'downloading' || st.phase === 'downloaded') && (
         <div className="mt-4">
-          <h3 className="mb-2 text-[13px] font-medium">{st.latest} sürümündeki yenilikler</h3>
+          <h3 className="mb-2 text-[13px] font-medium">{t('set2.UpdateSection.whatsNew', { version: st.latest ?? '' })}</h3>
           <pre data-testid="update-notes" className="max-h-80 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-panel p-3 font-sans text-[12.5px] leading-relaxed text-muted">
             {st.notes}
           </pre>

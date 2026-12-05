@@ -13,6 +13,7 @@ import {
   Plus,
   Settings,
   Bot,
+  Brain,
   Gauge,
   MemoryStick,
   Palette,
@@ -29,8 +30,10 @@ import { missingRecommended, useSetup } from '../../stores/setup'
 import type { Project, Session } from '@shared/types'
 import { selectActiveProject, useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
+import { usePM } from '../../stores/project-memory'
 import { subscribe } from '../../lib/api'
 import { cn, relativeTime } from '../../lib/utils'
+import { useT } from '../../lib/i18n'
 import { Button } from '../ui/button'
 import { ConfirmDialog, Dialog, Input, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../ui/primitives'
 import { groupSessions, type SessionItem } from '@shared/session-order'
@@ -38,11 +41,14 @@ import { Logo } from './Logo'
 import { RemoveProjectDialog } from './RemoveProjectDialog'
 
 export function Sidebar() {
+  const t = useT()
   const app = useApp()
   const project = useApp(selectActiveProject)
   const pinned = app.projects.filter((p) => p.pinned)
   const groups = groupSessions(app.sessions)
   const [showArchive, setShowArchive] = useState(false)
+  // Proje Hafızası paneli bir kez yüklendiyse bekleyen öneri sayısı rozet olarak gösterilir
+  const pmPending = usePM((s) => (project && s.projectId === project.id ? (s.overview?.proposals.length ?? 0) : 0))
   const row = (it: SessionItem) => <SessionRow key={it.session.id} item={it} active={it.session.id === app.activeSessionId} />
   // Klasör seçili değilse her zaman tüm klasörlerin oturumları
   const showAll = !project || app.sidebarScope === 'all'
@@ -64,8 +70,8 @@ export function Sidebar() {
       </div>
 
       <div className="px-3 pb-2">
-        <Button variant="primary" className="w-full justify-start" data-testid="new-chat" title="Yeni sohbet (Ctrl+N)" onClick={() => app.startNewChat()}>
-          <Plus /> Yeni sohbet
+        <Button variant="primary" className="w-full justify-start" data-testid="new-chat" title={t('shell.Sidebar.newChatTip')} onClick={() => app.startNewChat()}>
+          <Plus /> {t('common.newChat')}
         </Button>
       </div>
 
@@ -75,7 +81,7 @@ export function Sidebar() {
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {pinned.length > 0 && (
-          <Section title="Sabitlenmiş projeler">
+          <Section title={t('shell.Sidebar.pinnedProjects')}>
             {pinned.map((p) => (
               <ProjectRow key={p.id} project={p} active={p.id === app.activeProjectId} />
             ))}
@@ -86,12 +92,12 @@ export function Sidebar() {
           <AllSessions />
         ) : (
           <>
-        {project && groups.pinned.length > 0 && <Section title="Sabitlenmiş sohbetler">{groups.pinned.map(row)}</Section>}
+        {project && groups.pinned.length > 0 && <Section title={t('shell.Sidebar.pinnedChats')}>{groups.pinned.map(row)}</Section>}
 
         {project && (
-          <Section title="Sohbetler" right={<ScopeToggle />}>
+          <Section title={t('shell.Sidebar.chats')} right={<ScopeToggle />}>
             {groups.recent.length === 0 ? (
-              <p className="px-2 py-1.5 text-xs text-subtle">{app.sessions.length ? 'Diğer sohbetler sabitlenmiş veya arşivde.' : 'Bu projede henüz sohbet yok.'}</p>
+              <p className="px-2 py-1.5 text-xs text-subtle">{app.sessions.length ? t('shell.Sidebar.othersPinnedOrArchived') : t('shell.Sidebar.noChatsInProject')}</p>
             ) : (
               groups.recent.map(row)
             )}
@@ -105,7 +111,7 @@ export function Sidebar() {
               className="flex w-full items-center gap-1 px-2 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wider text-subtle hover:text-muted"
               onClick={() => setShowArchive(!showArchive)}
             >
-              <ChevronDown className={cn('size-3.5 transition-transform', !showArchive && '-rotate-90')} /> Arşiv ({groups.archived.length})
+              <ChevronDown className={cn('size-3.5 transition-transform', !showArchive && '-rotate-90')} /> {t('shell.Sidebar.archive', { n: groups.archived.length })}
             </button>
             {showArchive && <div className="flex flex-col gap-px">{groups.archived.map(row)}</div>}
           </div>
@@ -121,34 +127,34 @@ export function Sidebar() {
           data-testid="nav-agents"
           className={cn('w-full justify-start', app.view === 'agents' && 'bg-hover text-fg')}
           onClick={() => app.openView(app.view === 'agents' ? 'chat' : 'agents')}
-          title="Ajan Yönetim Merkezi: ajanlar, token kullanımı, maliyet ve bütçeler"
+          title={t('shell.Sidebar.navAgentsTip')}
         >
-          <Bot /> Ajanlar
+          <Bot /> {t('shell.Sidebar.navAgents')}
         </Button>
         <Button
           variant="ghost"
           data-testid="nav-performance"
           className={cn('w-full justify-start', app.view === 'performance' && 'bg-hover text-fg')}
           onClick={() => app.openView(app.view === 'performance' ? 'chat' : 'performance')}
-          title="Model Performansı: gerçek görevlerden başarı, hız, maliyet ve kontrollü benchmark"
+          title={t('shell.Sidebar.navPerformanceTip')}
         >
-          <Gauge /> Model Performansı
+          <Gauge /> {t('shell.Sidebar.navPerformance')}
         </Button>
         <Button
           variant="ghost"
           data-testid="nav-resources"
           className={cn('w-full justify-start', app.view === 'resources' && 'bg-hover text-fg')}
           onClick={() => app.openView(app.view === 'resources' ? 'chat' : 'resources')}
-          title="GPU ve sistem kaynakları: VRAM, sıcaklık, aktif modeller, iş kuyruğu"
+          title={t('shell.Sidebar.navResourcesTip')}
         >
-          <MemoryStick /> Kaynaklar
+          <MemoryStick /> {t('shell.Sidebar.navResources')}
         </Button>
         <Button
           variant="ghost"
           data-testid="nav-creative"
           className={cn('w-full justify-start', app.view === 'creative' && 'bg-hover text-fg')}
           onClick={() => app.openView(app.view === 'creative' ? 'chat' : 'creative')}
-          title="Creative Studio: entegre yaratıcı yetenekler (görsel, tasarım, pazarlama, marka, analiz)"
+          title={t('shell.Sidebar.navCreativeTip')}
         >
           <Palette /> Creative Studio
         </Button>
@@ -157,9 +163,20 @@ export function Sidebar() {
           data-testid="nav-usage"
           className={cn('w-full justify-start', app.view === 'usage' && 'bg-hover text-fg')}
           onClick={() => app.openView(app.view === 'usage' ? 'chat' : 'usage')}
-          title="Kullanım: Claude Code aboneliği kotası, Claude API harcaması, OpenRouter bakiyesi ve harcaması"
+          title={t('shell.Sidebar.navUsageTip')}
         >
-          <Wallet /> Kullanım
+          <Wallet /> {t('shell.Sidebar.navUsage')}
+        </Button>
+        <Button
+          variant="ghost"
+          data-testid="nav-project-memory"
+          className={cn('w-full justify-start', app.view === 'memory' && 'bg-hover text-fg')}
+          onClick={() => app.openView(app.view === 'memory' ? 'chat' : 'memory')}
+          disabled={!project}
+          title={project ? t('shell.Sidebar.navMemoryTip') : t('shell.Sidebar.navMemoryNeedProject')}
+        >
+          <Brain /> {t('shell.Sidebar.navMemory')}
+          {pmPending > 0 && <span className="ml-auto rounded bg-warning/15 px-1.5 text-[10.5px] text-warning">{pmPending}</span>}
         </Button>
         <SetupNavButton />
         <UpdateNavButton />
@@ -169,12 +186,9 @@ export function Sidebar() {
           variant="ghost"
           className={cn('flex-1 justify-start', app.view === 'settings' && 'bg-hover text-fg')}
           onClick={() => (app.view === 'settings' ? app.closeSettings() : app.openSettings())}
-          title="Ayarlar (Ctrl+,)"
+          title={t('shell.Sidebar.settingsTip')}
         >
-          <Settings /> Ayarlar
-        </Button>
-        <Button variant="ghost" size="icon" onClick={() => void app.pickProject()} title="Proje klasörü aç">
-          <FolderPlus />
+          <Settings /> {t('shell.Sidebar.settings')}
         </Button>
       </div>
       {app.info?.version && (
@@ -182,7 +196,7 @@ export function Sidebar() {
           data-testid="app-version"
           className="px-4 pb-2 text-left text-[11px] text-subtle hover:text-muted"
           onClick={() => app.openSettings('updates')}
-          title="Sürüm ve güncellemeler"
+          title={t('shell.Sidebar.versionTip')}
         >
           CodePartner {app.info.version}
         </button>
@@ -205,6 +219,7 @@ function Section({ title, right, children }: { title: string; right?: React.Reac
 
 /** "Bu klasör / Tümü" seçimi (klasör seçili değilse yalnızca tümü) */
 function ScopeToggle() {
+  const t = useT()
   const scope = useApp((s) => s.sidebarScope)
   const setScope = useApp((s) => s.setSidebarScope)
   const project = useApp(selectActiveProject)
@@ -220,14 +235,15 @@ function ScopeToggle() {
   )
   return (
     <span className="flex rounded-md border border-border bg-panel-2 p-px">
-      {opt('project', 'Bu klasör')}
-      {opt('all', 'Tümü')}
+      {opt('project', t('shell.Sidebar.scopeProject'))}
+      {opt('all', t('shell.Sidebar.scopeAll'))}
     </span>
   )
 }
 
 /** Tüm klasörlerin oturumları: klasör başlıkları altında (en son kullanılan klasör önce), katlanabilir */
 function AllSessions() {
+  const tr = useT()
   const app = useApp()
   const sessions = useApp((s) => s.allSessions)
   const [closed, setClosed] = useState<Set<string>>(new Set())
@@ -258,10 +274,10 @@ function AllSessions() {
   return (
     <div data-testid="all-sessions" className="mb-3">
       <div className="flex items-center justify-between px-2 pb-1 pt-1">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-subtle">Tüm sohbetler</span>
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-subtle">{tr('shell.Sidebar.allChats')}</span>
         <ScopeToggle />
       </div>
-      {groups.length === 0 && <p className="px-2 py-1.5 text-xs text-subtle">Henüz sohbet yok.</p>}
+      {groups.length === 0 && <p className="px-2 py-1.5 text-xs text-subtle">{tr('shell.Sidebar.noChatsYet')}</p>}
       {groups.map((g) => {
         const isClosed = closed.has(g.projectId)
         const short = g.project ? g.project.path.split(/[\\/]/).slice(-2, -1)[0] : null
@@ -279,7 +295,7 @@ function AllSessions() {
                 })
               }
             >
-              <span className="truncate font-semibold text-muted">{g.project?.name ?? 'Bilinmeyen klasör'}</span>
+              <span className="truncate font-semibold text-muted">{g.project?.name ?? tr('shell.Sidebar.unknownFolder')}</span>
               {short && <span className="truncate">· {short}</span>}
               <ChevronDown className={cn('size-3.5 shrink-0 transition-transform', isClosed && '-rotate-90')} />
             </button>
@@ -303,21 +319,23 @@ function AllSessions() {
 
 /** Oturum durumu: çalışıyor (yanıp söner), bakmadığınız sırada tamamlandı (sönük nokta) ya da hata (sarı nokta) */
 function SessionStatus({ sessionId }: { sessionId: string }) {
+  const t = useT()
   const running = useChat((s) => !!s.streams[sessionId])
   const unread = useChat((s) => s.unread[sessionId])
   if (running)
     return (
-      <span data-testid="session-running" title="Çalışıyor" className="relative mr-0.5 flex size-2 shrink-0">
+      <span data-testid="session-running" title={t('shell.Sidebar.running')} className="relative mr-0.5 flex size-2 shrink-0">
         <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" />
         <span className="relative inline-flex size-2 rounded-full bg-accent" />
       </span>
     )
   if (unread)
-    return <span data-testid="session-unread" title={unread === 'error' ? 'Hata ile bitti — henüz bakmadınız' : 'Tamamlandı — henüz bakmadınız'} className={cn('mr-0.5 size-2 shrink-0 rounded-full', unread === 'error' ? 'bg-warning' : 'bg-muted/70')} />
+    return <span data-testid="session-unread" title={unread === 'error' ? t('shell.Sidebar.unreadError') : t('shell.Sidebar.unreadDone')} className={cn('mr-0.5 size-2 shrink-0 rounded-full', unread === 'error' ? 'bg-warning' : 'bg-muted/70')} />
   return null
 }
 
 function ProjectSwitcher() {
+  const t = useT()
   const app = useApp()
   const project = useApp(selectActiveProject)
   const recent = app.projects.slice(0, 12)
@@ -342,9 +360,9 @@ function ProjectSwitcher() {
         <button data-testid="project-switcher" className="flex w-full items-center gap-2 rounded-md border border-border bg-panel-2 px-2.5 py-2 text-left hover:border-border-strong">
           <FolderOpen className="size-4 shrink-0 text-accent" />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-medium">{project?.name ?? 'Proje seçilmedi'}</div>
+            <div className="truncate text-[13px] font-medium">{project?.name ?? t('shell.Sidebar.noProjectSelected')}</div>
             <div className="truncate text-[11px] text-subtle" title={project?.path}>
-              {project?.path ?? 'Bir klasör açın'}
+              {project?.path ?? t('shell.Sidebar.openFolderHint')}
             </div>
           </div>
           <ChevronDown className="size-4 shrink-0 text-subtle" />
@@ -352,25 +370,25 @@ function ProjectSwitcher() {
       </MenuTrigger>
       <MenuContent className="w-[240px]">
         <MenuItem onSelect={() => void app.pickProject()}>
-          <FolderPlus /> Proje klasörü aç…
+          <FolderPlus /> {t('shell.Sidebar.openProjectFolder')}
         </MenuItem>
         {project && (
           <>
             <MenuItem onSelect={() => void app.revealProject(project.id)}>
-              <ExternalLink /> Gezginde göster
+              <ExternalLink /> {t('shell.Sidebar.reveal')}
             </MenuItem>
             <MenuItem onSelect={() => app.closeProject()}>
-              <X /> Projeyi kapat
+              <X /> {t('shell.Sidebar.closeProject')}
             </MenuItem>
             <MenuItem danger testId="project-remove-active" onSelect={() => setRemoving(project)}>
-              <Trash2 /> Projeyi listeden kaldır
+              <Trash2 /> {t('shell.Sidebar.removeProject')}
             </MenuItem>
           </>
         )}
         {recent.length > 0 && (
           <>
             <MenuSeparator />
-            <MenuLabel>Son projeler</MenuLabel>
+            <MenuLabel>{t('shell.Sidebar.recentProjects')}</MenuLabel>
             {recent.map((p) => (
               <MenuItem
                 key={p.id}
@@ -379,14 +397,14 @@ function ProjectSwitcher() {
                 onSelect={() => (p.missing ? setRemoving(p) : void app.openProject(p.id))}
               >
                 {p.pinned ? <Pin className="text-accent" /> : <FolderOpen className="text-subtle" />}
-                <span className={cn('min-w-0 flex-1 truncate', p.missing && 'text-subtle line-through')} title={p.missing ? `Klasör bulunamadı: ${p.path}` : p.path}>
+                <span className={cn('min-w-0 flex-1 truncate', p.missing && 'text-subtle line-through')} title={p.missing ? t('shell.Sidebar.folderMissingTip', { path: p.path }) : p.path}>
                   {p.name}
                 </span>
-                {p.missing && <span className="shrink-0 text-[10px] text-danger">bulunamadı</span>}
+                {p.missing && <span className="shrink-0 text-[10px] text-danger">{t('shell.Sidebar.missing')}</span>}
                 <button
                   type="button"
-                  aria-label={`${p.name} projesini listeden kaldır`}
-                  title="Listeden kaldır"
+                  aria-label={t('shell.Sidebar.removeAria', { name: p.name })}
+                  title={t('shell.Sidebar.removeFromList')}
                   data-testid={`recent-project-remove-${p.name}`}
                   className="shrink-0 rounded p-0.5 text-subtle opacity-0 hover:bg-panel-2 hover:text-danger group-hover/proj:opacity-100 group-data-[highlighted]/proj:opacity-100"
                   onPointerDown={stop}
@@ -411,6 +429,7 @@ function ProjectSwitcher() {
 }
 
 function ProjectRow({ project, active }: { project: Project; active: boolean }) {
+  const t = useT()
   const app = useApp()
   const [confirm, setConfirm] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -431,29 +450,29 @@ function ProjectRow({ project, active }: { project: Project; active: boolean }) 
       </button>
       <Menu open={menuOpen} onOpenChange={setMenuOpen}>
         <MenuTrigger asChild>
-          <button className="opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100" aria-label="Proje işlemleri">
+          <button className="opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100" aria-label={t('shell.Sidebar.projectActions')}>
             <MoreHorizontal className="size-4" />
           </button>
         </MenuTrigger>
         <MenuContent align="end">
           <MenuItem onSelect={() => void app.setPinned(project.id, !project.pinned)}>
-            {project.pinned ? <PinOff /> : <Pin />} {project.pinned ? 'Sabitlemeyi kaldır' : 'Sabitle'}
+            {project.pinned ? <PinOff /> : <Pin />} {project.pinned ? t('shell.Sidebar.unpin') : t('shell.Sidebar.pin')}
           </MenuItem>
           <MenuItem onSelect={() => void app.revealProject(project.id)}>
-            <ExternalLink /> Gezginde göster
+            <ExternalLink /> {t('shell.Sidebar.reveal')}
           </MenuItem>
           <MenuSeparator />
           <MenuItem danger onSelect={() => setConfirm(true)}>
-            <Trash2 /> Listeden kaldır
+            <Trash2 /> {t('shell.Sidebar.removeFromList')}
           </MenuItem>
         </MenuContent>
       </Menu>
       <ConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}
-        title="Proje listeden kaldırılsın mı?"
-        description={`"${project.name}" ve bu projeye ait sohbet geçmişi CodePartner'dan kaldırılır. Diskteki dosyalarınız silinmez.`}
-        confirmLabel="Kaldır"
+        title={t('shell.Sidebar.removeConfirmTitle')}
+        description={t('shell.Sidebar.removeConfirmDesc', { name: project.name })}
+        confirmLabel={t('common.remove')}
         danger
         onConfirm={() => void app.removeProject(project.id)}
       />
@@ -463,6 +482,7 @@ function ProjectRow({ project, active }: { project: Project; active: boolean }) 
 
 /** Dallandırma onayı: neyin kopyalandığı ve dosyaların ortak olduğu açıkça söylenir */
 function ForkDialog() {
+  const t = useT()
   const app = useApp()
   const req = app.pendingFork
   const src = req ? app.sessions.find((s) => s.id === req.sessionId) : null
@@ -471,23 +491,23 @@ function ForkDialog() {
     <Dialog
       open={!!req}
       onOpenChange={(v) => !v && void app.resolveFork(false)}
-      title="Sohbet dallandırılsın mı?"
-      description={req?.messageId ? `"${name}" sohbetinin bu mesaja kadar olan kısmı yeni bir sohbete kopyalanır.` : `"${name}" sohbetinin tüm mesajları yeni bir sohbete kopyalanır.`}
+      title={t('shell.Sidebar.forkTitle')}
+      description={req?.messageId ? t('shell.Sidebar.forkDescMsg', { name }) : t('shell.Sidebar.forkDescAll', { name })}
       footer={
         <>
           <Button variant="ghost" onClick={() => void app.resolveFork(false)}>
-            Vazgeç
+            {t('shell.Sidebar.cancel')}
           </Button>
           <Button variant="primary" data-testid="fork-confirm" onClick={() => void app.resolveFork(true)}>
-            <GitBranch /> Dallandır
+            <GitBranch /> {t('shell.Sidebar.fork')}
           </Button>
         </>
       }
     >
       <ul data-testid="fork-dialog" className="list-disc space-y-1 pl-4 text-[12.5px] text-muted">
-        <li>Mesajlar, araç çağrıları ve sonuçları, model ve izin modu kopyalanır. "İzinleri atla" modu devredilmez.</li>
-        <li>Kullanım/maliyet kayıtları, ajan kayıtları ve checkpoint&apos;ler kopyalanmaz; maliyet iki kez sayılmaz.</li>
-        <li className="text-warning">Diskteki dosyalar dallanmaz: iki sohbet aynı proje klasöründe çalışır. Daldaki ajanın dosya değişiklikleri asıl sohbeti de etkiler.</li>
+        <li>{t('shell.Sidebar.forkBullet1')}</li>
+        <li>{t('shell.Sidebar.forkBullet2')}</li>
+        <li className="text-warning">{t('shell.Sidebar.forkBullet3')}</li>
       </ul>
     </Dialog>
   )
@@ -495,6 +515,7 @@ function ForkDialog() {
 
 function SessionRow({ item, active, onOpen }: { item: SessionItem; active: boolean; onOpen?: () => void }) {
   const { session, depth, sourceTitle } = item
+  const t = useT()
   const app = useApp()
   const streaming = useChat((s) => !!s.streams[session.id])
   const [editing, setEditing] = useState(false)
@@ -505,8 +526,8 @@ function SessionRow({ item, active, onOpen }: { item: SessionItem; active: boole
 
   // Enter ya da kutudan çıkınca kaydedilir (yazılan ad kaybolmaz); Esc vazgeçer
   const commit = (): void => {
-    const t = title.trim()
-    if (t && t !== session.title) void app.renameSession(session.id, t)
+    const next = title.trim()
+    if (next && next !== session.title) void app.renameSession(session.id, next)
     setEditing(false)
   }
   if (editing) {
@@ -545,7 +566,7 @@ function SessionRow({ item, active, onOpen }: { item: SessionItem; active: boole
       data-depth={depth}
       data-pinned={session.pinnedAt ? 'true' : 'false'}
       data-archived={session.archivedAt ? 'true' : 'false'}
-      title={sourceTitle ? `Dal: ${sourceTitle}` : undefined}
+      title={sourceTitle ? t('shell.Sidebar.branchOf', { title: sourceTitle }) : undefined}
       onContextMenu={(e) => {
         e.preventDefault()
         setMenuOpen(true)
@@ -570,14 +591,14 @@ function SessionRow({ item, active, onOpen }: { item: SessionItem; active: boole
       </button>
       <Menu open={menuOpen} onOpenChange={setMenuOpen}>
         <MenuTrigger asChild>
-          <button className="hidden group-hover:block data-[state=open]:block" aria-label="Sohbet işlemleri" data-testid="session-menu">
+          <button className="hidden group-hover:block data-[state=open]:block" aria-label={t('shell.Sidebar.chatActions')} data-testid="session-menu">
             <MoreHorizontal className="size-4" />
           </button>
         </MenuTrigger>
         <MenuContent align="end">
           {!session.archivedAt && (
             <MenuItem onSelect={() => void app.setSessionPinned(session.id, !session.pinnedAt)}>
-              {session.pinnedAt ? <PinOff /> : <Pin />} {session.pinnedAt ? 'Sabitlemeyi kaldır' : 'Sabitle'}
+              {session.pinnedAt ? <PinOff /> : <Pin />} {session.pinnedAt ? t('shell.Sidebar.unpin') : t('shell.Sidebar.pin')}
             </MenuItem>
           )}
           <MenuItem
@@ -586,26 +607,26 @@ function SessionRow({ item, active, onOpen }: { item: SessionItem; active: boole
               setEditing(true)
             }}
           >
-            <Pencil /> Yeniden adlandır
+            <Pencil /> {t('shell.Sidebar.rename')}
           </MenuItem>
           <MenuItem disabled={streaming} onSelect={() => app.requestFork(session.id)}>
-            <GitBranch /> Dallandır
+            <GitBranch /> {t('shell.Sidebar.fork')}
           </MenuItem>
           <MenuItem onSelect={() => void app.setSessionArchived(session.id, !session.archivedAt)}>
-            {session.archivedAt ? <ArchiveRestore /> : <Archive />} {session.archivedAt ? 'Arşivden çıkar' : 'Arşivle'}
+            {session.archivedAt ? <ArchiveRestore /> : <Archive />} {session.archivedAt ? t('shell.Sidebar.unarchive') : t('shell.Sidebar.archiveAction')}
           </MenuItem>
           <MenuSeparator />
           <MenuItem danger onSelect={() => setConfirm(true)}>
-            <Trash2 /> Sil
+            <Trash2 /> {t('shell.Sidebar.delete')}
           </MenuItem>
         </MenuContent>
       </Menu>
       <ConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}
-        title="Sohbet silinsin mi?"
-        description={`"${session.title}" ve tüm mesajları kalıcı olarak silinir. Bu işlem geri alınamaz.`}
-        confirmLabel="Sil"
+        title={t('shell.Sidebar.deleteTitle')}
+        description={t('shell.Sidebar.deleteDesc', { title: session.title })}
+        confirmLabel={t('shell.Sidebar.delete')}
         danger
         onConfirm={() => void app.deleteSession(session.id)}
       />
@@ -615,6 +636,7 @@ function SessionRow({ item, active, onOpen }: { item: SessionItem; active: boole
 
 /** 1.0.6: Kurulum — önerilen bileşen eksikse sayısı rozetle gösterilir */
 function SetupNavButton() {
+  const t = useT()
   const app = useApp()
   const missing = useSetup((s) => missingRecommended(s.status).length)
   const running = useSetup((s) => s.running)
@@ -624,11 +646,11 @@ function SetupNavButton() {
       data-testid="nav-setup"
       className={cn('w-full justify-start', app.view === 'setup' && 'bg-hover text-fg')}
       onClick={() => app.openView(app.view === 'setup' ? 'chat' : 'setup')}
-      title="Kurulum: yerel modeller, FFmpeg, sesli mesaj, Claude Code gibi bileşenleri indirip kurar"
+      title={t('shell.Sidebar.setupTip')}
     >
-      <PackagePlus /> Kurulum
+      <PackagePlus /> {t('shell.Sidebar.setup')}
       {running ? (
-        <span className="ml-auto text-[10.5px] text-accent">kuruluyor…</span>
+        <span className="ml-auto text-[10.5px] text-accent">{t('shell.Sidebar.installing')}</span>
       ) : missing > 0 ? (
         <span data-testid="nav-setup-badge" className="ml-auto rounded-full bg-warning/20 px-1.5 text-[10.5px] font-semibold text-warning">
           {missing}
@@ -640,13 +662,14 @@ function SetupNavButton() {
 
 /** 1.0.8: yeni sürüm varsa kenar çubuğunda görünür (Ayarlar → Güncellemeler'i açar) */
 function UpdateNavButton() {
+  const t = useT()
   const st = useUpdate((s) => s.state)
   const openSettings = useApp((s) => s.openSettings)
   if (!st || (st.phase !== 'available' && st.phase !== 'downloading' && st.phase !== 'downloaded')) return null
   return (
-    <Button variant="ghost" data-testid="nav-update" className="w-full justify-start text-accent" onClick={() => openSettings('updates')} title="Yeni CodePartner sürümü">
+    <Button variant="ghost" data-testid="nav-update" className="w-full justify-start text-accent" onClick={() => openSettings('updates')} title={t('shell.Sidebar.updateTip')}>
       <ArrowUpCircle />
-      {st.phase === 'downloaded' ? 'Güncellemeyi kur' : st.phase === 'downloading' ? `Güncelleme iniyor %${st.progress?.percent ?? 0}` : `Güncelleme: ${st.latest}`}
+      {st.phase === 'downloaded' ? t('shell.Sidebar.installUpdate') : st.phase === 'downloading' ? t('shell.Sidebar.downloading', { pct: st.progress?.percent ?? 0 }) : t('shell.Sidebar.updateAvail', { version: st.latest ?? '' })}
     </Button>
   )
 }

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Loader2, Mic, Square } from 'lucide-react'
 import { call, errorMessage } from '../../lib/api'
+import { useT } from '../../lib/i18n'
 import { toast } from '../../stores/toast'
 import { cn } from '../../lib/utils'
 
@@ -18,6 +19,7 @@ export async function blobToBase64(b: Blob): Promise<string> {
 type Status = { available: boolean; reason: string | null } | null
 
 export function VoiceButton({ onText, disabled }: { onText(text: string): void; disabled?: boolean }) {
+  const tr = useT()
   const [status, setStatus] = useState<Status>(null)
   const [state, setState] = useState<'idle' | 'recording' | 'transcribing'>('idle')
   const [sec, setSec] = useState(0)
@@ -26,7 +28,7 @@ export function VoiceButton({ onText, disabled }: { onText(text: string): void; 
   useEffect(() => {
     void call('voice:sttStatus', {})
       .then((s) => setStatus({ available: s.available, reason: s.reason }))
-      .catch(() => setStatus({ available: false, reason: 'Sesli mesaj durumu okunamadı.' }))
+      .catch(() => setStatus({ available: false, reason: tr('chat2.VoiceButton.statusFailed') }))
     return () => {
       const r = rec.current
       if (r) {
@@ -43,7 +45,7 @@ export function VoiceButton({ onText, disabled }: { onText(text: string): void; 
       const blob = new Blob(chunks, { type: mime })
       const r = await call('voice:transcribe', { audioBase64: await blobToBase64(blob), mime: mime.split(';')[0] ?? 'audio/webm', language: 'tr' })
       if (r.text.trim()) onText(r.text.trim())
-      else toast.info('Konuşma algılanamadı; tekrar deneyin.')
+      else toast.info(tr('chat2.VoiceButton.noSpeech'))
     } catch (err) {
       toast.error(errorMessage(err))
     } finally {
@@ -81,7 +83,7 @@ export function VoiceButton({ onText, disabled }: { onText(text: string): void; 
       setState('recording')
     } catch (err) {
       const name = err instanceof DOMException ? err.name : ''
-      toast.error(name === 'NotAllowedError' ? 'Mikrofon izni verilmedi.' : name === 'NotFoundError' ? 'Mikrofon bulunamadı.' : `Mikrofon açılamadı: ${errorMessage(err)}`)
+      toast.error(name === 'NotAllowedError' ? tr('chat2.VoiceButton.micDenied') : name === 'NotFoundError' ? tr('chat2.VoiceButton.micNotFound') : tr('chat2.VoiceButton.micFailed', { error: errorMessage(err) }))
       setState('idle')
     }
   }
@@ -105,12 +107,12 @@ export function VoiceButton({ onText, disabled }: { onText(text: string): void; 
   const unavailable = status !== null && !status.available
   const title =
     state === 'recording'
-      ? 'Kaydı bitir ve yazıya çevir (Esc: iptal)'
+      ? tr('chat2.VoiceButton.titleRecording')
       : state === 'transcribing'
-        ? 'Yazıya çevriliyor (yerel Whisper)…'
+        ? tr('chat2.VoiceButton.titleTranscribing')
         : unavailable
-          ? `Sesli mesaj kullanılamıyor: ${status?.reason ?? ''}`
-          : 'Sesli mesaj: konuşun, yazıya çevrilip kutuya eklensin (yerel Whisper, ses bilgisayardan çıkmaz)'
+          ? tr('chat2.VoiceButton.titleUnavailable', { reason: status?.reason ?? '' })
+          : tr('chat2.VoiceButton.titleIdle')
   return (
     <button
       type="button"
@@ -120,7 +122,7 @@ export function VoiceButton({ onText, disabled }: { onText(text: string): void; 
       disabled={disabled || unavailable || state === 'transcribing' || status === null}
       onClick={() => (state === 'recording' ? stop(false) : void start())}
       title={title}
-      aria-label={state === 'recording' ? 'Kaydı bitir' : 'Sesli mesaj'}
+      aria-label={state === 'recording' ? tr('chat2.VoiceButton.ariaStop') : tr('chat2.VoiceButton.ariaVoice')}
       className={cn(
         'flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] disabled:cursor-not-allowed disabled:opacity-45',
         state === 'recording' ? 'animate-pulse bg-danger/15 text-danger' : 'text-muted hover:bg-hover hover:text-fg'
@@ -128,7 +130,7 @@ export function VoiceButton({ onText, disabled }: { onText(text: string): void; 
     >
       {state === 'recording' ? <Square className="size-3.5 fill-current" /> : state === 'transcribing' ? <Loader2 className="size-4 animate-spin" /> : <Mic className="size-4" />}
       {state === 'recording' && `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`}
-      {state === 'transcribing' && 'Çevriliyor…'}
+      {state === 'transcribing' && tr('chat2.VoiceButton.transcribing')}
     </button>
   )
 }

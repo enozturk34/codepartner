@@ -6,6 +6,7 @@ import type { UnifiedCostReport } from '@shared/types'
 import { call } from '../../lib/api'
 import { formatCost } from '../../stores/models'
 import { formatTokens } from '../../lib/utils'
+import { useT } from '../../lib/i18n'
 import { toUsageFilters, useAgents } from '../../stores/agents'
 import { Card } from './charts'
 import { CATEGORY_LABEL } from '../performance/PerformanceView'
@@ -27,6 +28,7 @@ function Tile({ label, value, sub, testId }: { label: string; value: string; sub
 }
 
 export function UnifiedCost() {
+  const tr = useT()
   const filters = useAgents((s) => s.filters)
   const summary = useAgents((s) => s.summary)
   const [r, setR] = useState<UnifiedCostReport | null>(null)
@@ -37,59 +39,69 @@ export function UnifiedCost() {
   }, [filters, summary])
   if (!r) return null
   const c = r.cost
+  const unknownCalls = (n: number): string => tr('agents.UnifiedCost.unknownCalls', { n })
   return (
-    <Card title="Birleşik maliyet görünümü" className="mt-3" testId="unified-cost">
+    <Card title={tr('agents.UnifiedCost.title')} className="mt-3" testId="unified-cost">
       <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
         <Tile
           testId="uc-api"
-          label="Toplam API maliyeti"
+          label={tr('agents.UnifiedCost.apiTotal')}
           value={formatCost(c.totalUsd)}
-          sub={`sağlayıcı bildirimi ${formatCost(c.providerReportedUsd)} · fiyat tablosu ${formatCost(c.pricingUsd)} · tahmini ${formatCost(c.estimatedUsd)}${c.unknownCalls ? ` · ${c.unknownCalls} çağrı bilinmiyor` : ''}`}
+          sub={`${tr('agents.UnifiedCost.apiSub', { provider: formatCost(c.providerReportedUsd), pricing: formatCost(c.pricingUsd), estimated: formatCost(c.estimatedUsd) })}${c.unknownCalls ? ` · ${unknownCalls(c.unknownCalls)}` : ''}`}
         />
         <Tile
           testId="uc-subscription"
-          label="Claude aboneliği"
-          value={r.subscription.enabled ? `${r.subscription.calls} çalıştırma` : r.subscription.calls ? `Kapalı · ${r.subscription.calls} çalıştırma` : 'Kapalı'}
-          sub={r.subscription.enabled ? 'Abonelik kotasından; API maliyeti $0 (kota: Hesap kullanımı)' : 'Claude görevleri API anahtarıyla'}
+          label={tr('agents.UnifiedCost.subscription')}
+          value={
+            r.subscription.enabled
+              ? tr('agents.UnifiedCost.runs', { n: r.subscription.calls })
+              : r.subscription.calls
+                ? tr('agents.UnifiedCost.offRuns', { n: r.subscription.calls })
+                : tr('agents.UnifiedCost.off')
+          }
+          sub={r.subscription.enabled ? tr('agents.UnifiedCost.subOn') : tr('agents.UnifiedCost.subOff')}
         />
-        <Tile testId="uc-claude" label="Claude Agent (API)" value={`${r.claudeAgent.calls} çalıştırma`} sub={`CLI tahmini ${formatCost(r.claudeAgent.estimatedUsd)}`} />
-        <Tile testId="uc-local" label="Yerel model kullanımı" value={`${r.local.calls} çağrı`} sub={`${formatTokens(r.local.inputTokens + r.local.outputTokens)} token · API $0 (donanım/enerji hariç)${r.local.unknownUsageCalls ? ` · ${r.local.unknownUsageCalls} çağrıda token bildirilmedi` : ''}`} />
+        <Tile testId="uc-claude" label="Claude Agent (API)" value={tr('agents.UnifiedCost.runs', { n: r.claudeAgent.calls })} sub={tr('agents.UnifiedCost.cliEstimate', { cost: formatCost(r.claudeAgent.estimatedUsd) })} />
+        <Tile
+          testId="uc-local"
+          label={tr('agents.UnifiedCost.localUsage')}
+          value={tr('agents.UnifiedCost.calls', { n: r.local.calls })}
+          sub={`${tr('agents.UnifiedCost.localSub', { tokens: formatTokens(r.local.inputTokens + r.local.outputTokens) })}${r.local.unknownUsageCalls ? ` · ${tr('agents.UnifiedCost.localUnreported', { n: r.local.unknownUsageCalls })}` : ''}`}
+        />
         <Tile
           testId="uc-tokens"
-          label="Giriş token dökümü"
+          label={tr('agents.UnifiedCost.tokensTitle')}
           value={formatTokens(r.tokens.input)}
-          sub={`normal ${formatTokens(r.tokens.uncached)} · önbellek okuma ${formatTokens(r.tokens.cachedRead)} · yazma ${formatTokens(r.tokens.cacheWrite)} · çıkış ${formatTokens(r.tokens.output)}`}
+          sub={tr('agents.UnifiedCost.tokensSub', { normal: formatTokens(r.tokens.uncached), read: formatTokens(r.tokens.cachedRead), write: formatTokens(r.tokens.cacheWrite), output: formatTokens(r.tokens.output) })}
         />
         <Tile
           testId="uc-savings"
-          label="Önbellek tasarrufu"
+          label={tr('agents.UnifiedCost.savings')}
           value={formatCost(r.cacheSavings.actualUsd)}
-          sub={`gerçek fiyatla; tahmini ${formatCost(r.cacheSavings.estimatedUsd)}${r.cacheSavings.unknownCalls ? ` · ${r.cacheSavings.unknownCalls} çağrı bilinmiyor` : ''} · yanıt önbelleği ${r.responseCache.hits} isabet, kaçınılan ${formatCost(r.responseCache.savedCostUsd)}`}
+          sub={`${tr('agents.UnifiedCost.savingsSub', { estimated: formatCost(r.cacheSavings.estimatedUsd) })}${r.cacheSavings.unknownCalls ? ` · ${unknownCalls(r.cacheSavings.unknownCalls)}` : ''} · ${tr('agents.UnifiedCost.responseCache', { hits: r.responseCache.hits, saved: formatCost(r.responseCache.savedCostUsd) })}`}
         />
       </div>
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <div className="text-[12px]">
-          <div className="mb-1 font-semibold text-muted">En ekonomik model (tamamlanan görev başına)</div>
+          <div className="mb-1 font-semibold text-muted">{tr('agents.UnifiedCost.cheapest')}</div>
           {r.cheapestModel ? (
             <span data-testid="uc-cheapest">
-              {r.cheapestModel.modelId} — {formatCost(r.cheapestModel.value)} / görev ({r.cheapestModel.sample} görev)
+              {tr('agents.UnifiedCost.cheapestValue', { model: r.cheapestModel.modelId, cost: formatCost(r.cheapestModel.value), n: r.cheapestModel.sample })}
             </span>
           ) : (
-            <span className="text-subtle">Yeterli veri yok</span>
+            <span className="text-subtle">{tr('agents.UnifiedCost.noData')}</span>
           )}
-          <div className="mt-2 text-[11px] text-subtle">
-            Maliyetler kayıt anındaki fiyat anlık görüntüsüyle saklanır ({r.pricingVersions} fiyat sürümü kullanıldı); fiyat değişse de geçmiş maliyet değişmez.
-          </div>
+          <div className="mt-2 text-[11px] text-subtle">{tr('agents.UnifiedCost.pricingNote', { n: r.pricingVersions })}</div>
         </div>
         <div className="text-[12px]">
-          <div className="mb-1 font-semibold text-muted">Görev türüne göre en başarılı model</div>
+          <div className="mb-1 font-semibold text-muted">{tr('agents.UnifiedCost.bestByCategory')}</div>
           <ul className="space-y-0.5">
-            {r.bestByCategory.filter((b) => b.best).length === 0 && <li className="text-subtle">Yeterli veri yok</li>}
+            {r.bestByCategory.filter((b) => b.best).length === 0 && <li className="text-subtle">{tr('agents.UnifiedCost.noData')}</li>}
             {r.bestByCategory
               .filter((b) => b.best)
               .map((b) => (
                 <li key={b.category}>
-                  <span className="text-muted">{CATEGORY_LABEL[b.category]}:</span> {b.best!.modelId} (%{Math.round(b.best!.value * 100)}, {b.best!.sample} görev)
+                  <span className="text-muted">{CATEGORY_LABEL[b.category]}:</span> {tr('agents.UnifiedCost.bestValue', { model: b.best!.modelId, pct: Math.round(b.best!.value * 100), n: b.best!.sample })}
                 </li>
               ))}
           </ul>

@@ -9,6 +9,7 @@
 import path from 'node:path'
 import type { PermissionMode, PermissionRule, ToolRisk } from '@shared/types'
 import { inDeniedDir, isWithin } from '../security/paths'
+import { protectedProjectPath } from '../projectMemory/discovery'
 
 export type Decision = { decision: 'allow'; via?: string } | { decision: 'ask'; reason: string } | { decision: 'deny'; reason: string }
 
@@ -88,6 +89,11 @@ export class PermissionEngine {
       const why = deniedReason(p, i.projectRoot, i.deniedDirs ?? [], i.deniedPaths ?? [])
       if (why) return { decision: 'deny', reason: why }
     }
+    // 2b) Proje hafızası yerel durumu (.codepartner/.state): geçmiş/öneri/hash kayıtları ajan araçlarıyla değiştirilemez
+    const guarded = protectedKinds(risk, i.projectRoot)
+    if (guarded.has('state')) {
+      return { decision: 'deny', reason: 'CodePartner proje hafızası yerel durumu (.codepartner/.state) ajan araçlarıyla değiştirilemez.' }
+    }
     // 3) Açık kurallar
     const matched = i.rules.filter((r) => ruleMatches(r, tool, risk, i.projectRoot))
     const deny = matched.find((r) => r.effect === 'deny')
@@ -95,6 +101,11 @@ export class PermissionEngine {
     if (risk.kind !== 'none' && matched.some((r) => r.effect === 'ask')) return { decision: 'ask', reason: 'İzin kuralı onay istiyor' }
     const allow = matched.find((r) => r.effect === 'allow')
     if (allow) return { decision: 'allow', via: `kural (${allow.scope})` }
+
+    // 3b) Kullanıcının talimat dosyaları ve yönetilen hafıza belgeleri: açık bir izin kuralı yoksa HER modda (İzinleri
+    // atla dahil) onay istenir — ajan kullanıcının kurallarını ve hafıza risk politikasını izinsiz atlayamaz.
+    if (guarded.has('instruction')) return { decision: 'ask', reason: 'kullanıcı talimat dosyası (AGENTS.md, CODEPARTNER.md, CLAUDE.md…) değiştirilecek' }
+    if (guarded.has('memory')) return { decision: 'ask', reason: 'proje hafızası belgesi (.codepartner/) doğrudan değiştirilecek' }
 
     // 4) Bulut modele kişisel veri (ekran görüntüsü) gönderimi: kural yoksa her modda onay
     if (risk.cloudData) {
@@ -138,6 +149,18 @@ export class PermissionEngine {
         return mode === 'bypass' ? { decision: 'allow' } : ask()
     }
   }
+}
+
+/** Yazma/silme işleminin dokunduğu korunan proje yolu türleri (okuma ve komutlar hariç) */
+function protectedKinds(risk: ToolRisk, root: string): Set<'state' | 'instruction' | 'memory'> {
+  const out = new Set<'state' | 'instruction' | 'memory'>()
+  if (risk.kind !== 'write' && risk.kind !== 'delete') return out
+  for (const p of risk.paths ?? []) {
+    if (!isWithin(root, p)) continue
+    const k = protectedProjectPath(toRel(root, p))
+    if (k) out.add(k)
+  }
+  return out
 }
 
 /**

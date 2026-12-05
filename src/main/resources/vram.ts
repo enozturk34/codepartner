@@ -1,6 +1,7 @@
 // VRAM tahmini ve önerileri (Aşama 10.7).
 // Tahmin = ağırlıklar (GGUF dosya boyutu; niceleme zaten içinde) + KV önbelleği (mimari ve bağlam uzunluğundan) + çalışma payı.
 // Ölçülen değer varsa (önceki yüklemede GPU farkı ya da Ollama'nın bildirdiği) planlamada o kullanılır.
+import { mt } from '../agent/orchestrator/i18n'
 import type { VramAdvice, VramEstimate, VramSuggestion } from '@shared/types'
 
 /** Ağırlık başına yaklaşık bit (llama.cpp nicelemeleri) */
@@ -94,7 +95,7 @@ export function estimateOllamaVram(m: { sizeBytes: number; quantization: string 
     totalMB,
     contextLength: m.contextLength,
     quantization: m.quantization,
-    basis: m.arch ? `GGUF boyutu + ${m.contextLength} bağlam için mimariden KV önbelleği (f16) + ${OVERHEAD_MB} MB çalışma payı` : 'GGUF boyutu + %20 KV/bağlam payı (mimari bilgisi yok, kaba tahmin)'
+    basis: m.arch ? mt('mm4.vram.basisArch', { ctx: m.contextLength, mb: OVERHEAD_MB }) : mt('mm4.vram.basisRough')
   }
 }
 
@@ -135,36 +136,36 @@ export interface AdviceInput {
 }
 
 export function adviseVram(i: AdviceInput): VramAdvice {
-  if (i.availableMB === null) return { verdict: 'unknown', needMB: i.needMB, availableMB: null, message: 'NVIDIA GPU bilgisi okunamadı; VRAM planlaması yapılamıyor.', suggestions: [] }
+  if (i.availableMB === null) return { verdict: 'unknown', needMB: i.needMB, availableMB: null, message: mt('mm4.vram.unknown'), suggestions: [] }
   const reserve = i.reserveMB ?? 512
   const after = i.availableMB - i.needMB
-  if (after >= reserve) return { verdict: 'fits', needMB: i.needMB, availableMB: i.availableMB, message: `Sığar: yükleme sonrası ≈${Math.round(after)} MB pay kalır.`, suggestions: [] }
-  if (after >= 0) return { verdict: 'tight', needMB: i.needMB, availableMB: i.availableMB, message: `Sınırda: yükleme sonrası yalnızca ≈${Math.round(after)} MB kalır.`, suggestions: [] }
+  if (after >= reserve) return { verdict: 'fits', needMB: i.needMB, availableMB: i.availableMB, message: mt('mm4.vram.fits', { mb: Math.round(after) }), suggestions: [] }
+  if (after >= 0) return { verdict: 'tight', needMB: i.needMB, availableMB: i.availableMB, message: mt('mm4.vram.tight', { mb: Math.round(after) }), suggestions: [] }
   const s: VramSuggestion[] = []
   const deficit = i.needMB - i.availableMB
   const idleSum = i.idle.reduce((a, m) => a + m.vramMB, 0)
-  if (i.idle.length) s.push({ kind: 'unload-idle', text: `Boştaki modeller boşaltılabilir: ${i.idle.map((m) => `${m.name} (≈${Math.round(m.vramMB)} MB)`).join(', ')}`, freesMB: Math.round(idleSum) })
-  if (i.busyWillRelease) s.push({ kind: 'queue', text: 'Görev sıraya alınabilir: çalışan işler bitince bellek boşalır.' })
+  if (i.idle.length) s.push({ kind: 'unload-idle', text: mt('mm4.vram.unloadIdle', { list: i.idle.map((m) => `${m.name} (≈${Math.round(m.vramMB)} MB)`).join(', ') }), freesMB: Math.round(idleSum) })
+  if (i.busyWillRelease) s.push({ kind: 'queue', text: mt('mm4.vram.queue') })
   const ctx = i.estimate ? maxContextFitting(i.estimate, i.arch, i.availableMB) : null
-  if (ctx) s.push({ kind: 'reduce-context', text: `Bağlam uzunluğu ${ctx} belirteçe düşürülürse sığar (şu an ${i.estimate!.contextLength}).`, contextLength: ctx })
+  if (ctx) s.push({ kind: 'reduce-context', text: mt('mm4.vram.reduceCtx', { ctx, cur: i.estimate!.contextLength }), contextLength: ctx })
   if (i.estimate) {
     const cur = i.estimate.quantization?.toUpperCase() ?? ''
     const idx = QUANT_LADDER.indexOf(cur)
     for (const q of QUANT_LADDER.slice(idx >= 0 ? idx + 1 : QUANT_LADDER.length)) {
       const mb = requantizedMB(i.estimate, q)
       if (mb !== null && mb <= i.availableMB) {
-        s.push({ kind: 'lower-quant', text: `${q} nicelemesiyle ≈${mb} MB gerekir (bu sürüm kurulu değil; indirmek sizin kararınız).`, model: q })
+        s.push({ kind: 'lower-quant', text: mt('mm4.vram.lowerQuant', { q, mb }), model: q })
         break
       }
     }
   }
   const smaller = i.alternatives.filter((a) => a.name !== i.model && a.needMB <= (i.availableMB ?? 0)).sort((a, b) => b.needMB - a.needMB)[0]
-  if (smaller) s.push({ kind: 'smaller-model', text: `Daha küçük kurulu model: ${smaller.name} (≈${Math.round(smaller.needMB)} MB). Model kendiliğinden değiştirilmez.`, model: smaller.name })
+  if (smaller) s.push({ kind: 'smaller-model', text: mt('mm4.vram.smaller', { name: smaller.name, mb: Math.round(smaller.needMB) }), model: smaller.name })
   return {
     verdict: 'insufficient',
     needMB: i.needMB,
     availableMB: i.availableMB,
-    message: `VRAM yetersiz: gereken ≈${Math.round(i.needMB)} MB, kullanılabilir ${Math.round(i.availableMB)} MB (eksik ≈${Math.round(deficit)} MB). Model yüklenirse kısmen CPU'da çalışır ve yavaşlar.`,
+    message: mt('mm4.vram.insufficient', { need: Math.round(i.needMB), avail: Math.round(i.availableMB), deficit: Math.round(deficit) }),
     suggestions: s
   }
 }

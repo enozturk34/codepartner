@@ -7,6 +7,7 @@ import { createServer } from 'node:net'
 import { existsSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { comfyPaths, modelsInstalled, ZIMAGE_FILES } from './comfy-install'
+import { mt } from '../agent/orchestrator/i18n'
 import { minimalEnv } from '../local-ai/env'
 import { createLogger } from '../logger'
 import type { ImageRequest, ImageResult } from '@shared/types'
@@ -158,7 +159,7 @@ export class ComfyService {
 
   private async start(): Promise<string> {
     if (this.baseOverride) return this.baseOverride
-    if (!this.installed()) throw new ImageError('Görsel üretimi ortamı kurulu değil. Ayarlar → Görsel üretimi bölümünden kurabilirsiniz.', 'NOT_INSTALLED')
+    if (!this.installed()) throw new ImageError(mt('mm4.img.notInstalled'), 'NOT_INSTALLED')
     const p = comfyPaths(this.opts.runtimeDir)
     const port = await freePort()
     // ComfyUI bu klasörlerin önceden var olmasını ister (yoksa argüman hatasıyla kapanır)
@@ -194,13 +195,13 @@ export class ComfyService {
         this.base = null
         this.starting = null
         this.modelsResident = false
-        if (code) this.lastError = `ComfyUI beklenmedik şekilde kapandı (kod ${code})`
+        if (code) this.lastError = mt('mm4.img.crashed', { code })
       }
     })
     const base = `http://127.0.0.1:${port}`
     const deadline = Date.now() + 180_000
     while (Date.now() < deadline) {
-      if (!this.proc) throw new ImageError(`ComfyUI başlatılamadı. ${this.stderr.trim().slice(-400)}`, 'START_FAILED')
+      if (!this.proc) throw new ImageError(mt('mm4.img.startFailed', { err: this.stderr.trim().slice(-400) }), 'START_FAILED')
       try {
         const r = await fetch(`${base}/system_stats`, { signal: AbortSignal.timeout(2000) })
         if (r.ok) {
@@ -214,7 +215,7 @@ export class ComfyService {
       await new Promise((r) => setTimeout(r, 500))
     }
     this.dispose()
-    throw new ImageError(`ComfyUI 3 dakikada hazır olmadı. ${this.stderr.trim().slice(-400)}`, 'START_TIMEOUT')
+    throw new ImageError(mt('mm4.img.startTimeout', { err: this.stderr.trim().slice(-400) }), 'START_TIMEOUT')
   }
 
   private async ensure(): Promise<string> {
@@ -235,12 +236,12 @@ export class ComfyService {
   /** Görsel üretir; PNG baytlarını döndürür */
   async generate(req: ImageRequest, signal?: AbortSignal, meta?: { label?: string; priority?: ComfyJobMeta['priority'] }): Promise<{ png: Buffer; result: ImageResult }> {
     const prompt = req.prompt.trim()
-    if (!prompt) throw new ImageError('İstem boş', 'EMPTY_PROMPT')
+    if (!prompt) throw new ImageError(mt('mm4.img.emptyPrompt'), 'EMPTY_PROMPT')
     const width = req.width ?? 1024
     const height = req.height ?? 1024
     const steps = req.steps ?? 8
     const seed = req.seed ?? Math.floor(Math.random() * 2 ** 48)
-    const label = meta?.label ?? `Görsel: ${prompt.slice(0, 40)}`
+    const label = meta?.label ?? mt('mm4.img.label', { prompt: prompt.slice(0, 40) })
     // Kaynak yöneticisi izni (sırada beklerken iptal edilebilir)
     const lease = this.opts.gate ? await this.opts.gate({ label, priority: meta?.priority, steps }, signal) : null
     this.busy++
@@ -284,7 +285,7 @@ export class ComfyService {
     const wf = zImageWorkflow({ ...r, prefix })
     const sub = await fetch(`${base}/prompt`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: wf, client_id: clientId }), signal })
     const subJson = (await sub.json()) as { prompt_id?: string; error?: { message?: string }; node_errors?: unknown }
-    if (!sub.ok || !subJson.prompt_id) throw new ImageError(`ComfyUI işi reddetti: ${subJson.error?.message ?? sub.status} ${JSON.stringify(subJson.node_errors ?? '').slice(0, 300)}`, 'REJECTED')
+    if (!sub.ok || !subJson.prompt_id) throw new ImageError(mt('mm4.img.rejected', { detail: `${subJson.error?.message ?? sub.status} ${JSON.stringify(subJson.node_errors ?? '').slice(0, 300)}` }), 'REJECTED')
     const id = subJson.prompt_id
     if (this.active) this.active.promptId = id
     // İş kabul edildi: ağırlıklar GPU'ya yükleniyor/yüklü
@@ -295,9 +296,9 @@ export class ComfyService {
         // İptal: çalışan iş kesilir, sıradaysa ComfyUI kuyruğundan silinir
         await fetch(`${base}/interrupt`, { method: 'POST' }).catch(() => {})
         await fetch(`${base}/queue`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ delete: [id] }) }).catch(() => {})
-        throw new ImageError('İptal edildi', 'CANCELLED')
+        throw new ImageError(mt('mm4.img.cancelled'), 'CANCELLED')
       }
-      if (Date.now() > deadline) throw new ImageError('Görsel üretimi zaman aşımına uğradı', 'TIMEOUT')
+      if (Date.now() > deadline) throw new ImageError(mt('mm4.img.timeout'), 'TIMEOUT')
       const h = (await (await fetch(`${base}/history/${id}`)).json()) as Record<
         string,
         { status?: { status_str?: string; completed?: boolean; messages?: Array<[string, { exception_message?: string }]> }; outputs?: Record<string, { images?: Array<{ filename: string; subfolder: string; type: string }> }> }
@@ -305,13 +306,13 @@ export class ComfyService {
       const e = h[id]
       if (e?.status?.status_str === 'error') {
         const msg = e.status.messages?.find((m) => m[0] === 'execution_error')?.[1]?.exception_message
-        throw new ImageError(`Görsel üretilemedi: ${msg ?? 'ComfyUI hatası'}`, 'EXECUTION_ERROR')
+        throw new ImageError(mt('mm4.img.execError', { msg: msg ?? mt('mm4.img.comfyError') }), 'EXECUTION_ERROR')
       }
       const img = e?.outputs?.['10']?.images?.[0]
       if (e?.status?.completed && img) {
         const q = new URLSearchParams({ filename: img.filename, subfolder: img.subfolder, type: img.type })
         const resp = await fetch(`${base}/view?${q}`)
-        if (!resp.ok) throw new ImageError(`Görsel alınamadı: HTTP ${resp.status}`, 'FETCH_FAILED')
+        if (!resp.ok) throw new ImageError(mt('mm4.img.fetchFailed', { status: resp.status }), 'FETCH_FAILED')
         return Buffer.from(await resp.arrayBuffer())
       }
       await new Promise((res) => setTimeout(res, 400))

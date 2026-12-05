@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CLAUDE_CODE_PROVIDER, CLAUDE_EFFORTS, REASONING_EFFORTS, localSupportsEffort, type ReasoningEffort, type ClaudeAgentStatus, type ClaudeEffort, type ModelInfo, type ModelRef, type ProviderStatus } from '@shared/types'
 import { claudeChoices, claudeLabel } from '@shared/claude-models'
 import { call, errorMessage } from '../../lib/api'
+import { useLang, useT } from '../../lib/i18n'
 import { toast } from '../../stores/toast'
 import { useModels, findModel, formatPrice } from '../../stores/models'
 import { useApp } from '../../stores/app'
@@ -10,12 +11,13 @@ import { cn, formatBytes, formatTokens } from '../../lib/utils'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../ui/primitives'
 
 export function CapabilityIcons({ m }: { m: ModelInfo }) {
+  const t = useT()
   const c = m.capabilities
   return (
     <span className="flex items-center gap-1 text-subtle">
-      {c.tools === 'yes' && <Wrench className="size-3" aria-label="Araç çağırma" />}
-      {c.vision === 'yes' && <Eye className="size-3" aria-label="Görsel anlama" />}
-      {c.reasoning === 'yes' && <Brain className="size-3" aria-label="Akıl yürütme" />}
+      {c.tools === 'yes' && <Wrench className="size-3" aria-label={t('chat2.ModelPicker.capTools')} />}
+      {c.vision === 'yes' && <Eye className="size-3" aria-label={t('chat2.ModelPicker.capVision')} />}
+      {c.reasoning === 'yes' && <Brain className="size-3" aria-label={t('chat2.ModelPicker.capReasoning')} />}
     </span>
   )
 }
@@ -42,12 +44,13 @@ function Section({ title, badge, tone, note, testId, children }: { title: string
 }
 
 function ProviderLine({ s }: { s: ProviderStatus }) {
+  const t = useT()
   const down = /ulaşılamadı/.test(s.error ?? '')
   return (
     <div className="flex items-center gap-2 px-2 pb-0.5 pt-1 text-[11px] text-subtle">
       <span className={cn('size-1.5 rounded-full', s.connected ? 'bg-ok' : !s.enabled || down ? 'bg-subtle' : 'bg-danger')} />
       <span className="font-medium text-muted">{s.name}</span>
-      <span>{!s.enabled ? 'devre dışı' : s.connected || s.kind === 'custom' ? `${s.models.length} model` : down ? 'çalışmıyor' : 'bağlı değil'}</span>
+      <span>{!s.enabled ? t('chat2.ModelPicker.disabled') : s.connected || s.kind === 'custom' ? t('chat2.ModelPicker.modelCount', { n: s.models.length }) : down ? t('chat2.ModelPicker.down') : t('chat2.ModelPicker.notConnected')}</span>
     </div>
   )
 }
@@ -73,6 +76,7 @@ function Item({ selected, label, right, onSelect, testId, warn }: { selected: bo
  * son karar ana süreçte yeniden denetlenir.
  */
 function ClaudeAuthToggle({ st, onChanged }: { st: ClaudeAgentStatus; onChanged(next: ClaudeAgentStatus): void }) {
+  const t = useT()
   const setSettings = useApp((s) => s.setSettings)
   const [busy, setBusy] = useState(false)
   const subOk = st.subscription.allowed
@@ -82,7 +86,7 @@ function ClaudeAuthToggle({ st, onChanged }: { st: ClaudeAgentStatus; onChanged(
     try {
       setSettings(await call('claudeAgent:setAuthMode', { mode }))
       onChanged(await call('claudeAgent:status', {}))
-      toast.success(mode === 'subscription' ? 'Claude modelleri aboneliğinizle çalışacak.' : 'Claude modelleri API anahtarınızla (ücretli) çalışacak.')
+      toast.success(mode === 'subscription' ? t('chat2.ModelPicker.toastSub') : t('chat2.ModelPicker.toastApi'))
     } catch (err) {
       toast.error(errorMessage(err))
     } finally {
@@ -107,16 +111,17 @@ function ClaudeAuthToggle({ st, onChanged }: { st: ClaudeAgentStatus; onChanged(
   )
   return (
     <div data-testid="claude-auth-toggle" className="flex items-center gap-2 px-2 pb-1 text-[11px] text-subtle">
-      <span>Çalışma şekli:</span>
+      <span>{t('chat2.ModelPicker.authLabel')}</span>
       <div className="flex rounded-md border border-border bg-panel-2 p-0.5">
-        {opt('subscription', 'Abonelik', !subOk, subOk ? 'Claude aboneliğinizin kotasından düşer' : 'Abonelik henüz hazır değil: Ayarlar → Claude Agent')}
-        {opt('api_key', 'API', false, 'Kayıtlı Anthropic API anahtarınızla; token başına ücretli')}
+        {opt('subscription', t('chat2.ModelPicker.subscription'), !subOk, subOk ? t('chat2.ModelPicker.subOkTitle') : t('chat2.ModelPicker.subNotReadyTitle'))}
+        {opt('api_key', t('chat2.ModelPicker.api'), false, t('chat2.ModelPicker.apiTitle'))}
       </div>
     </div>
   )
 }
 
-const EFFORT_SHORT: Record<ClaudeEffort, string> = { default: 'Varsayılan', low: 'Düşük', medium: 'Orta', high: 'Yüksek', xhigh: 'Çok yüksek', max: 'En yüksek' }
+/** Efor kademesinin kısa etiketi (çağrı anındaki dile göre) */
+const effortLabel = (t: ReturnType<typeof useT>, k: ClaudeEffort | ReasoningEffort): string => t(`chat2.ModelPicker.effort.${k}`)
 
 /**
  * Claude Agent efor seçici (CLI --effort). Yalnızca Claude modeli seçiliyken ve kurulu CLI destekliyorsa görünür.
@@ -128,10 +133,9 @@ export function EffortPicker({ current, compact }: { current: ModelRef | null; c
   return <ClaudeEffortPicker current={current} compact={compact} />
 }
 
-const REASONING_SHORT: Record<ReasoningEffort, string> = { default: 'Varsayılan', low: 'Düşük', medium: 'Orta', high: 'Yüksek' }
-
 /** OpenRouter efor seçici (reasoning.effort). Yalnızca katalogda akıl yürütme destekleyen modellerde görünür; alt ajanlar da aynı değeri kullanır. */
 function OpenRouterEffortPicker({ current, compact }: { current: ModelRef; compact?: boolean }) {
+  const t = useT()
   const effort = useApp((s) => s.settings?.agent.reasoningEffort ?? 'default')
   const updateSettings = useApp((s) => s.updateSettings)
   const { statuses, orCatalog, loadCatalog } = useModels()
@@ -146,16 +150,16 @@ function OpenRouterEffortPicker({ current, compact }: { current: ModelRef; compa
         <button
           data-testid="effort-picker"
           className={cn('flex items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7' : 'h-8')}
-          title="Akıl yürütme eforu (OpenRouter reasoning.effort) — bir sonraki mesajdan itibaren geçerli; alt ajanlar da aynı eforu kullanır. Yüksek efor daha çok çıktı token'ı harcar."
+          title={t('chat2.ModelPicker.orEffortTitle')}
         >
           <Brain className="size-3.5 shrink-0 text-accent" />
-          <span>{REASONING_SHORT[effort]}</span>
+          <span>{effortLabel(t, effort)}</span>
           <ChevronDown className="size-3.5 shrink-0 text-subtle" />
         </button>
       </MenuTrigger>
       <MenuContent align="end" className="w-[200px]">
         {REASONING_EFFORTS.map((k) => (
-          <Item key={k} testId={`effort-${k}`} selected={effort === k} label={REASONING_SHORT[k]} onSelect={() => void updateSettings({ agent: { reasoningEffort: k } })} />
+          <Item key={k} testId={`effort-${k}`} selected={effort === k} label={effortLabel(t, k)} onSelect={() => void updateSettings({ agent: { reasoningEffort: k } })} />
         ))}
       </MenuContent>
     </Menu>
@@ -164,6 +168,7 @@ function OpenRouterEffortPicker({ current, compact }: { current: ModelRef; compa
 
 /** Yerel model efor seçici (reasoning_effort). Yalnızca akıl yürütme destekleyen yerel modelde görünür; ayar OpenRouter ile ortaktır. */
 function LocalEffortPicker({ current, compact }: { current: ModelRef; compact?: boolean }) {
+  const t = useT()
   const effort = useApp((s) => s.settings?.agent.reasoningEffort ?? 'default')
   const updateSettings = useApp((s) => s.updateSettings)
   const { statuses } = useModels()
@@ -175,10 +180,10 @@ function LocalEffortPicker({ current, compact }: { current: ModelRef; compact?: 
         disabled
         data-testid="effort-picker"
         className={cn('flex items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] opacity-50 cursor-not-allowed', compact ? 'h-7' : 'h-8')}
-        title="Bu yerel model akıl yürütme eforunu desteklemiyor (örn. gemma2). Efor yalnızca düşünme (thinking) destekleyen modellerde ayarlanabilir."
+        title={t('chat2.ModelPicker.noEffortTitle')}
       >
         <Brain className="size-3.5 shrink-0 text-subtle" />
-        <span>Efor yok</span>
+        <span>{t('chat2.ModelPicker.noEffort')}</span>
       </button>
     )
   }
@@ -188,16 +193,16 @@ function LocalEffortPicker({ current, compact }: { current: ModelRef; compact?: 
         <button
           data-testid="effort-picker"
           className={cn('flex items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7' : 'h-8')}
-          title="Akıl yürütme eforu (reasoning_effort) — bir sonraki mesajdan itibaren geçerli. Kademeli efor en iyi gpt-oss gibi modellerde çalışır; diğer düşünen modellerde yalnızca düşünmeyi etkiler. Yüksek efor yanıtı yavaşlatır."
+          title={t('chat2.ModelPicker.localEffortTitle')}
         >
           <Brain className="size-3.5 shrink-0 text-accent" />
-          <span>{REASONING_SHORT[effort]}</span>
+          <span>{effortLabel(t, effort)}</span>
           <ChevronDown className="size-3.5 shrink-0 text-subtle" />
         </button>
       </MenuTrigger>
       <MenuContent align="end" className="w-[200px]">
         {REASONING_EFFORTS.map((k) => (
-          <Item key={k} testId={`effort-${k}`} selected={effort === k} label={REASONING_SHORT[k]} onSelect={() => void updateSettings({ agent: { reasoningEffort: k } })} />
+          <Item key={k} testId={`effort-${k}`} selected={effort === k} label={effortLabel(t, k)} onSelect={() => void updateSettings({ agent: { reasoningEffort: k } })} />
         ))}
       </MenuContent>
     </Menu>
@@ -205,6 +210,7 @@ function LocalEffortPicker({ current, compact }: { current: ModelRef; compact?: 
 }
 
 function ClaudeEffortPicker({ current, compact }: { current: ModelRef | null; compact?: boolean }) {
+  const t = useT()
   const effort = useApp((s) => s.settings?.claudeAgent.effort ?? 'default')
   const updateSettings = useApp((s) => s.updateSettings)
   const isClaude = current?.providerId === CLAUDE_CODE_PROVIDER
@@ -226,16 +232,16 @@ function ClaudeEffortPicker({ current, compact }: { current: ModelRef | null; co
         <button
           data-testid="effort-picker"
           className={cn('flex items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7' : 'h-8')}
-          title={supported ? 'Efor (düşünme derinliği) — bir sonraki mesajdan itibaren geçerli; alt ajanlar da aynı eforu kullanır' : 'Efor (düşünme derinliği) — kurulu Claude CLI sürümü --effort desteğini bildirmiyor; ayar uygulanmayabilir'}
+          title={supported ? t('chat2.ModelPicker.claudeEffortTitle') : t('chat2.ModelPicker.claudeEffortUnsupportedTitle')}
         >
           <Brain className="size-3.5 shrink-0 text-accent" />
-          <span>{EFFORT_SHORT[effort]}</span>
+          <span>{effortLabel(t, effort)}</span>
           <ChevronDown className="size-3.5 shrink-0 text-subtle" />
         </button>
       </MenuTrigger>
       <MenuContent align="end" className="w-[200px]">
         {CLAUDE_EFFORTS.map((k) => (
-          <Item key={k} testId={`effort-${k}`} selected={effort === k} label={EFFORT_SHORT[k]} onSelect={() => void updateSettings({ claudeAgent: { effort: k } })} />
+          <Item key={k} testId={`effort-${k}`} selected={effort === k} label={effortLabel(t, k)} onSelect={() => void updateSettings({ claudeAgent: { effort: k } })} />
         ))}
       </MenuContent>
     </Menu>
@@ -248,6 +254,7 @@ function ClaudeEffortPicker({ current, compact }: { current: ModelRef | null; co
  * Sıra: ücretsiz/yerel modeller → Claude Code (ücretli) → OpenRouter (son kullanılan 5 model + katalog) → diğer bulut.
  */
 export function ModelPicker({ current, compact }: { current: ModelRef | null; compact?: boolean }) {
+  const t = useT()
   const { statuses, loading, refresh, loaded, orCatalog, loadCatalog, setBrowserOpen } = useModels()
   const openSettings = useApp((s) => s.openSettings)
   const requestModel = useApp((s) => s.requestModel)
@@ -256,10 +263,11 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
   const [claude, setClaude] = useState<ClaudeAgentStatus | null>(null)
   const [freeBlocked, setFreeBlocked] = useState<string | null>(null)
 
-  const choices = useMemo(() => claudeChoices(orCatalog ? orCatalog.map((m) => m.id) : null), [orCatalog])
+  const lang = useLang((s) => s.lang)
+  const choices = useMemo(() => claudeChoices(orCatalog ? orCatalog.map((m) => m.id) : null, lang), [orCatalog, lang])
   const model = findModel(statuses, current, orCatalog)
   const isClaude = current?.providerId === CLAUDE_CODE_PROVIDER
-  const label = isClaude ? claudeLabel(current!.modelId, choices, settingsModel) : (model?.displayName ?? current?.modelId ?? 'Model seç')
+  const label = isClaude ? claudeLabel(current!.modelId, choices, settingsModel, lang) : (model?.displayName ?? current?.modelId ?? t('chat2.ModelPicker.selectModel'))
   const cloud = statuses.find((s) => s.providerId === current?.providerId)?.locality === 'cloud' || current?.providerId === 'openrouter' || isClaude
   const missing = current && loaded && !model && current.providerId !== 'openrouter' && !isClaude
 
@@ -300,7 +308,7 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
         <button
           data-testid="model-picker"
           className={cn('flex max-w-[280px] items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7' : 'h-8')}
-          title={missing ? 'Seçili model şu an sağlayıcıda bulunamadı' : cloud ? 'Bulut modeli — istekler bilgisayarınızdan çıkar' : 'Modeli değiştir'}
+          title={missing ? t('chat2.ModelPicker.missingTitle') : cloud ? t('chat2.ModelPicker.cloudTitle') : t('chat2.ModelPicker.changeTitle')}
         >
           {missing ? <AlertCircle className="size-3.5 shrink-0 text-warning" /> : cloud ? <Cloud className="size-3.5 shrink-0 text-warning" /> : <Cpu className="size-3.5 shrink-0 text-accent" />}
           <span className={cn('truncate', !current && 'text-muted')}>{label}</span>
@@ -308,15 +316,15 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
         </button>
       </MenuTrigger>
       <MenuContent align="end" className="max-h-[75vh] w-[380px] overflow-y-auto">
-        {statuses.length === 0 && <div className="px-2 py-3 text-xs text-muted">{loading ? 'Sağlayıcılar kontrol ediliyor…' : 'Henüz kontrol edilmedi.'}</div>}
+        {statuses.length === 0 && <div className="px-2 py-3 text-xs text-muted">{loading ? t('chat2.ModelPicker.checking') : t('chat2.ModelPicker.notChecked')}</div>}
 
         {/* 1) Ücretsiz · yerel modeller */}
         {local.length > 0 && (
-          <Section title="Yerel modeller" badge="Ücretsiz" tone="free" note="Bilgisayarınızda çalışır; veri dışarı çıkmaz." testId="picker-local">
+          <Section title={t('chat2.ModelPicker.localTitle')} badge={t('chat2.ModelPicker.badgeFree')} tone="free" note={t('chat2.ModelPicker.localNote')} testId="picker-local">
             {local.map((s) => (
               <div key={s.providerId}>
                 <ProviderLine s={s} />
-                {s.connected && s.models.length === 0 && <div className="px-2 pb-1 pl-6 text-[11px] text-subtle">Kurulu/yüklü model yok.</div>}
+                {s.connected && s.models.length === 0 && <div className="px-2 pb-1 pl-6 text-[11px] text-subtle">{t('chat2.ModelPicker.noModels')}</div>}
                 {s.models.map((m) => (
                   <Item
                     key={m.id}
@@ -340,19 +348,19 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
         <MenuSeparator />
         <Section
           title="Claude Code"
-          badge={claude?.authMode === 'subscription' ? 'Abonelik' : 'Ücretli'}
+          badge={claude?.authMode === 'subscription' ? t('chat2.ModelPicker.subscription') : t('chat2.ModelPicker.badgePaid')}
           tone={claude?.authMode === 'subscription' ? 'cloud' : 'paid'}
           testId="claude-code-section"
           note={
             !claude ? (
-              'kontrol ediliyor…'
+              t('chat2.ModelPicker.claudeChecking')
             ) : !claude.cli.installed ? (
-              'Claude Code CLI bulunamadı (Ayarlar → Claude Agent).'
+              t('chat2.ModelPicker.cliMissing')
             ) : (
               <>
-                CLI {claude.cli.version ?? ''} · {claude.authMode === 'subscription' ? 'aboneliğinizin kotasından düşer' : 'API anahtarınızdan ücretlendirilir'} ·{' '}
+                {t('chat2.ModelPicker.cliNote', { version: claude.cli.version ?? '', mode: claude.authMode === 'subscription' ? t('chat2.ModelPicker.modeSub') : t('chat2.ModelPicker.modeApi') })}{' '}
                 <button className="text-accent hover:underline" onClick={() => openSettings('claude')}>
-                  Giriş ve ayarlar
+                  {t('chat2.ModelPicker.loginSettings')}
                 </button>
               </>
             )
@@ -374,9 +382,9 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
               <Item
                 testId="claude-code-default"
                 selected={isClaude && current!.modelId === 'default'}
-                label="Ayardaki model"
+                label={t('chat2.ModelPicker.settingsModel')}
                 onSelect={() => requestModel({ providerId: CLAUDE_CODE_PROVIDER, modelId: 'default' })}
-                right={<span className="shrink-0 text-[11px] text-subtle">{settingsModel || 'CLI varsayılanı'}</span>}
+                right={<span className="shrink-0 text-[11px] text-subtle">{settingsModel || t('chat2.ModelPicker.cliDefault')}</span>}
               />
             </>
           )}
@@ -388,29 +396,29 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
             <MenuSeparator />
             <Section
               title="OpenRouter"
-              badge="Bulut"
+              badge={t('chat2.ModelPicker.badgeCloud')}
               tone="cloud"
               testId="picker-openrouter"
               note={
                 <>
-                  {or.catalogSize ?? 0} model · ücretsiz olanlar işaretli.
-                  {freeBlocked && <span className="text-warning"> Hesap ayarınız ücretsiz modelleri engelliyor.</span>}
+                  {t('chat2.ModelPicker.orNote', { n: or.catalogSize ?? 0 })}
+                  {freeBlocked && <span className="text-warning">{t('chat2.ModelPicker.orFreeBlocked')}</span>}
                 </>
               }
             >
-              {orRecent.length > 0 && <div className="px-2 pb-0.5 pt-1 text-[11px] font-medium text-muted">Son kullanılanlar</div>}
+              {orRecent.length > 0 && <div className="px-2 pb-0.5 pt-1 text-[11px] font-medium text-muted">{t('chat2.ModelPicker.recent')}</div>}
               {orRecent.map((m) => (
                 <Item
                   key={m.id}
                   testId="picker-or-recent"
                   selected={current?.providerId === 'openrouter' && current.modelId === m.id}
                   label={m.displayName}
-                  warn={m.free && freeBlocked ? `${freeBlocked}. openrouter.ai/settings/privacy adresinden değiştirebilirsiniz.` : null}
+                  warn={m.free && freeBlocked ? t('chat2.ModelPicker.freeBlockedWarn', { reason: freeBlocked }) : null}
                   onSelect={() => requestModel({ providerId: 'openrouter', modelId: m.id })}
                   right={
                     <>
                       <CapabilityIcons m={m} />
-                      {m.free ? <span className="shrink-0 rounded bg-ok/15 px-1 text-[10px] font-semibold text-ok">Ücretsiz</span> : null}
+                      {m.free ? <span className="shrink-0 rounded bg-ok/15 px-1 text-[10px] font-semibold text-ok">{t('chat2.ModelPicker.badgeFree')}</span> : null}
                       <span className="shrink-0 text-[11px] text-subtle">{meta(m)}</span>
                     </>
                   }
@@ -418,7 +426,7 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
               ))}
               <MenuItem onSelect={() => (or.hasKey ? setBrowserOpen(true) : openSettings('openrouter'))}>
                 <Library className="text-accent" />
-                {or.hasKey ? 'OpenRouter kataloğunda ara…' : 'OpenRouter API anahtarı ekle…'}
+                {or.hasKey ? t('chat2.ModelPicker.orSearch') : t('chat2.ModelPicker.orAddKey')}
               </MenuItem>
             </Section>
           </>
@@ -428,7 +436,7 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
         {otherCloud.length > 0 && (
           <>
             <MenuSeparator />
-            <Section title="Diğer bulut sağlayıcıları" badge="Bulut" tone="cloud">
+            <Section title={t('chat2.ModelPicker.otherCloud')} badge={t('chat2.ModelPicker.badgeCloud')} tone="cloud">
               {otherCloud.map((s) => (
                 <div key={s.providerId}>
                   <ProviderLine s={s} />
@@ -443,10 +451,10 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
 
         <MenuSeparator />
         <MenuItem onSelect={() => void refresh(true)} disabled={loading}>
-          <RefreshCw className={cn(loading && 'animate-spin')} /> Sağlayıcıları yenile
+          <RefreshCw className={cn(loading && 'animate-spin')} /> {t('chat2.ModelPicker.refreshProviders')}
         </MenuItem>
         <MenuItem onSelect={() => openSettings('providers')}>
-          <Settings2 /> Sağlayıcı ayarları
+          <Settings2 /> {t('chat2.ModelPicker.providerSettings')}
         </MenuItem>
       </MenuContent>
     </Menu>

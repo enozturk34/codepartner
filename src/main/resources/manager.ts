@@ -6,6 +6,7 @@
 // - Model kendiliğinden başka modelle değiştirilmez (öneriler yalnızca bilgi); Free Mode denetimi bu katmandan ÖNCE çalışır.
 // - Veri alınamıyorsa sahte değer üretilmez (tahmin ≠ ölçüm; ikisi ayrı alanlarda ve dayanağıyla gösterilir).
 import os from 'node:os'
+import { mt } from '../agent/orchestrator/i18n'
 import type { ComfyService } from '../image/comfy-service'
 import type { TtsService } from '../voice/tts-service'
 import type { OllamaManager } from '../local-ai/ollama-manager'
@@ -170,7 +171,7 @@ export class ResourceManager {
     const c = this.ctxForPlanning()
     const e = estimateOllamaVram({ sizeBytes: i.sizeBytes, quantization: i.quantization, arch: i.arch, contextLength: c.ctx })
     // Ollama sunucusunun bağlam uzunluğu yalnızca bir model yüklüyken (/api/ps) görülebilir
-    return c.known ? e : { ...e, basis: `${e.basis} — sunucu bağlamı henüz gözlenmedi, ${c.ctx} varsayıldı` }
+    return c.known ? e : { ...e, basis: mt('mm4.res.ctxAssumed', { basis: e.basis, ctx: c.ctx }) }
   }
 
   /** Planlamada kullanılan ihtiyaç: ölçüm varsa ölçüm, yoksa tahmin */
@@ -226,7 +227,7 @@ export class ResourceManager {
       const after = await this.gpuUsedMB()
       const delta = before !== null && after !== null ? after - before : null
       // Fark yalnızca anlamlıysa ölçüm sayılır (model zaten yüklüyse ya da başka uygulama aynı anda bellek değiştirdiyse güvenilmez)
-      this.record(key, delta !== null && delta > 256 ? { vramMB: delta, loadMs, basis: 'yükleme öncesi/sonrası GPU belleği farkı (nvidia-smi)' } : { loadMs, basis: this.measurements[key]?.basis ?? 'yükleme süresi ölçüldü; VRAM farkı güvenilir değildi' })
+      this.record(key, delta !== null && delta > 256 ? { vramMB: delta, loadMs, basis: mt('mm4.res.basisLoadDelta') } : { loadMs, basis: this.measurements[key]?.basis ?? mt('mm4.res.basisLoadTime') })
       this.loadedAt.set(key, this.now())
       this.usedSinceLoad.delete(key)
       this.setTransient(key, null)
@@ -364,7 +365,7 @@ export class ResourceManager {
         void this.gpuUsedMB().then((after) => {
           const delta = before !== null && after !== null ? after - before : null
           this.loadedAt.set(key, this.now())
-          this.record(key, delta !== null && delta > 512 ? { vramMB: delta, loadMs: this.now() - t0, basis: 'ilk üretim öncesi/sonrası GPU belleği farkı (nvidia-smi; süreç payı dahil)' } : { loadMs: this.now() - t0, basis: this.measurements[key]?.basis ?? 'soğuk başlatma + üretim süresi' })
+          this.record(key, delta !== null && delta > 512 ? { vramMB: delta, loadMs: this.now() - t0, basis: mt('mm4.res.basisGenDelta') } : { loadMs: this.now() - t0, basis: this.measurements[key]?.basis ?? mt('mm4.res.basisColdStart') })
         })
       },
       release: (outcome) => {
@@ -408,7 +409,7 @@ export class ResourceManager {
   /** Elle yükleme (Model yöneticisi / panel) — zamanlayıcıdan geçer */
   async load(name: string): Promise<void> {
     const key = ollamaKey(name)
-    const lease = await this.scheduler.acquire({ kind: 'llm', priority: 'interactive', label: `Elle yükleme: ${name}`, model: key, gpu: true, needMB: await this.needFor(key) })
+    const lease = await this.scheduler.acquire({ kind: 'llm', priority: 'interactive', label: mt('mm4.res.manualLoad', { name }), model: key, gpu: true, needMB: await this.needFor(key) })
     try {
       if (!(await this.ps(0)).some((m) => m.name === name)) await this.loadOllama(name)
       else await this.d.ollama.load(name, this.keepAliveFor(key))
@@ -423,10 +424,10 @@ export class ResourceManager {
   /** Elle boşaltma: aktif görev varsa reddedilir */
   async unload(key: string): Promise<void> {
     const n = this.scheduler.leases(key)
-    if (n > 0) throw new ResourceBusyError(`Bu modelin ${n} aktif görevi var (${this.scheduler.activeLabels(key).join(', ')}). Görev bitmeden boşaltılamaz.`)
+    if (n > 0) throw new ResourceBusyError(mt('mm4.res.busyUnload', { n, labels: this.scheduler.activeLabels(key).join(', ') }))
     if (key.startsWith('ollama:')) await this.unloadOllama(key.slice(7))
     else if (key === COMFY_KEY) {
-      if (this.d.comfy?.activeJob()) throw new ResourceBusyError('Görsel üretimi sürüyor; bitmeden boşaltılamaz.')
+      if (this.d.comfy?.activeJob()) throw new ResourceBusyError(mt('mm4.res.imageBusy'))
       if (!(await this.d.comfy?.freeMemory())) this.d.comfy?.dispose()
     } else if (key === TTS_KEY) this.d.tts?.dispose()
     else throw new Error('Bilinmeyen model')
@@ -436,7 +437,7 @@ export class ResourceManager {
   /** Silme öncesi denetim (dosya silme IPC katmanında, kullanıcı onayıyla) */
   assertIdle(key: string): void {
     const n = this.scheduler.leases(key)
-    if (n > 0) throw new ResourceBusyError(`Bu modelin ${n} aktif görevi var; görev bitmeden işlem yapılamaz.`)
+    if (n > 0) throw new ResourceBusyError(mt('mm4.res.busyAction', { n }))
   }
 
   /** Sürekli bellekte tut / bırak — ayar main tarafında kaydedilir, burada keep-alive uygulanır */
@@ -500,7 +501,7 @@ export class ResourceManager {
       const est = await this.estimate(t.name).catch(() => null)
       const meas = this.measurements[key]
       const measuredMB = meas?.vramMB ?? (p?.vramBytes ? Math.round(p.vramBytes / 1048576) : null)
-      if (p && leases === 0 && !s.pinned.includes(key)) consider(p.expiresAt, `${t.name} keep-alive süresi dolunca boşalır`)
+      if (p && leases === 0 && !s.pinned.includes(key)) consider(p.expiresAt, mt('mm4.res.keepAliveExpiry', { name: t.name }))
       models.push({
         key,
         provider: 'ollama',
@@ -526,11 +527,11 @@ export class ResourceManager {
       // Kurulu değilse "hata" değil: model yalnızca bellekte değil (kurulum Ayarlar → Görsel üretimi)
       const state: ModelState = comfy.isStarting() ? 'loading' : active ? 'running' : comfy.resident() ? 'idle' : installed && !running && comfy.lastError ? 'error' : 'unloaded'
       const meas = this.measurements[COMFY_KEY]
-      consider(comfy.idleExpiresAt(), 'ComfyUI boşta kapanınca')
+      consider(comfy.idleExpiresAt(), mt('mm4.res.comfyIdle'))
       models.push({
         key: COMFY_KEY,
         provider: 'comfyui',
-        name: installed ? 'Z-Image Turbo (ComfyUI)' : 'Z-Image Turbo (ComfyUI) — kurulu değil',
+        name: installed ? 'Z-Image Turbo (ComfyUI)' : mt('mm4.res.zimageNotInstalled'),
         state,
         gpu: true,
         vram: { estimatedMB: COMFY_EST_MB, measuredMB: meas?.vramMB ?? null, measuredBasis: meas?.vramMB ? meas.basis : null },
@@ -550,10 +551,10 @@ export class ResourceManager {
       models.push({
         key: TTS_KEY,
         provider: 'tts',
-        name: 'Türkçe ses (EMA Lightning / Ahenk Cep, CPU)',
+        name: mt('mm4.res.ttsName'),
         state: leases > 0 ? 'running' : tts.running() ? 'idle' : 'unloaded',
         gpu: false,
-        vram: { estimatedMB: 0, measuredMB: null, measuredBasis: 'CPU üzerinde çalışır; VRAM kullanmaz' },
+        vram: { estimatedMB: 0, measuredMB: null, measuredBasis: mt('mm4.res.ttsCpu') },
         contextLength: null,
         activeTasks: this.scheduler.activeLabels(TTS_KEY),
         queued: this.scheduler.queuedFor(TTS_KEY),

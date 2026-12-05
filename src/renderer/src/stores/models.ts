@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { CustomProvider, ModelInfo, ModelRef, ProviderStatus } from '@shared/types'
 import { call, errorMessage } from '../lib/api'
+import { t } from '../lib/i18n'
 import { toast } from './toast'
 
 interface ModelsState {
@@ -33,7 +34,7 @@ export const useModels = create<ModelsState>((set, get) => ({
     try {
       set({ statuses: await call('providers:status', { refresh: force }), loaded: true })
     } catch (err) {
-      toast.error(`Sağlayıcı durumu alınamadı: ${errorMessage(err)}`)
+      toast.error(t('chat2.models.statusFailed', { error: errorMessage(err) }))
     } finally {
       set({ loading: false })
     }
@@ -90,7 +91,7 @@ export function allModels(statuses: ProviderStatus[]): ModelInfo[] {
 /** USD/token → "$x / 1M" */
 export function formatPrice(perToken: number): string {
   const perM = perToken * 1_000_000
-  if (perM === 0) return 'ücretsiz'
+  if (perM === 0) return t('chat2.models.free')
   return perM < 0.01 ? `$${perM.toFixed(4)}` : `$${perM.toFixed(perM < 1 ? 3 : 2)}`
 }
 

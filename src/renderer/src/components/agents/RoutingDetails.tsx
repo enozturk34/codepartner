@@ -2,7 +2,6 @@
 // alternatifler ve maliyetleri, gerekli yetenekler. Plan onayı beklerken kullanıcı görevin modelini değiştirebilir.
 import { useState } from 'react'
 import {
-  MODEL_CAP_LABEL,
   ROLE_PROFILE_LABEL,
   ROUTING_CATEGORY_LABEL,
   ROUTING_GROUP_LABEL,
@@ -18,10 +17,11 @@ import { formatTokens } from '../../lib/utils'
 import { ApiError, call, errorMessage } from '../../lib/api'
 import { toast } from '../../stores/toast'
 import { useOrchestrator } from '../../stores/orchestrator'
+import { t, useT } from '../../lib/i18n'
 import { Button } from '../ui/button'
 import { Badge } from '../ui/primitives'
 
-const money = (v: number | null | undefined): string => (v === null || v === undefined ? 'bilinmiyor' : formatCost(v))
+const money = (v: number | null | undefined): string => (v === null || v === undefined ? t('agents.RoutingDetails.unknown') : formatCost(v))
 const key = (r: ModelRef): string => `${r.providerId}|${r.modelId}`
 
 export function SourceBadge({ source }: { source: SelectionSource }) {
@@ -34,33 +34,35 @@ export function SourceBadge({ source }: { source: SelectionSource }) {
 
 /** Görev tablosundaki kısa model hücresi */
 export function RoutingCell({ r }: { r: PlanTaskRouting }) {
+  const tr = useT()
   return (
     <span className="flex flex-wrap items-center gap-1" data-testid="routing-cell" data-source={r.source}>
       <span className="text-fg" title={r.provider ?? undefined}>
-        {r.modelLabel ?? (r.blocked ? 'model yok' : '—')}
+        {r.modelLabel ?? (r.blocked ? tr('agents.RoutingDetails.noModel') : '—')}
       </span>
       <SourceBadge source={r.source} />
-      {r.requiresApproval && <Badge tone="warn">onay</Badge>}
+      {r.requiresApproval && <Badge tone="warn">{tr('agents.RoutingDetails.approval')}</Badge>}
     </span>
   )
 }
 
-export function RoutingDetails({ r, o, t }: { r: PlanTaskRouting; o?: OrchestrationView; t?: PlanTask }) {
+export function RoutingDetails({ r, o, t: task }: { r: PlanTaskRouting; o?: OrchestrationView; t?: PlanTask }) {
+  const tr = useT()
   const refresh = useOrchestrator((s) => s.load)
-  const editable = !!o && !!t && o.status === 'awaiting_approval' && (t.status === 'pending' || (t.status === 'unsupported' && r.blocked))
+  const editable = !!o && !!task && o.status === 'awaiting_approval' && (task.status === 'pending' || (task.status === 'unsupported' && r.blocked))
   const choices = r.alternatives.filter((a) => !a.excluded)
   const [pick, setPick] = useState('')
   const [cloudAsk, setCloudAsk] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const apply = async (confirmCloud: boolean): Promise<void> => {
-    if (!o || !t || !pick) return
+    if (!o || !task || !pick) return
     const [providerId, modelId] = [pick.slice(0, pick.indexOf('|')), pick.slice(pick.indexOf('|') + 1)]
     setBusy(true)
     try {
-      await call('routing:setTaskModel', { id: o.id, taskId: t.id, model: { providerId, modelId }, confirmCloud })
+      await call('routing:setTaskModel', { id: o.id, taskId: task.id, model: { providerId, modelId }, confirmCloud })
       setCloudAsk(null)
       await refresh(o.sessionId)
-      toast.success('Görev modeli değiştirildi (Manual).')
+      toast.success(t('agents.RoutingDetails.modelChanged'))
     } catch (err) {
       if (err instanceof ApiError && err.code === 'CLOUD_CONFIRM_REQUIRED') setCloudAsk(err.message)
       else toast.error(errorMessage(err))
@@ -72,33 +74,33 @@ export function RoutingDetails({ r, o, t }: { r: PlanTaskRouting; o?: Orchestrat
     <div data-testid="routing-details" className="mt-1 space-y-1 rounded border border-border/70 bg-panel p-2 text-[12px]">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span>
-          Kategori:{' '}
+          {tr('agents.RoutingDetails.category')}{' '}
           <b className="text-fg" data-testid="routing-category">
             {ROUTING_GROUP_LABEL[r.group]} · {ROUTING_CATEGORY_LABEL[r.category]}
           </b>
         </span>
         <span>
-          Rol profili: <b className="text-fg">{ROLE_PROFILE_LABEL[r.profile]}</b>
+          {tr('agents.RoutingDetails.roleProfile')} <b className="text-fg">{ROLE_PROFILE_LABEL[r.profile]}</b>
         </span>
         <span>
-          Model:{' '}
+          {tr('agents.RoutingDetails.model')}{' '}
           <b className="text-fg" data-testid="routing-model">
             {r.modelLabel ?? '—'}
           </b>
-          {r.provider && <span className="text-muted"> ({r.provider}{r.locality === 'local' ? ', yerel' : r.locality === 'cloud' ? ', bulut' : ''})</span>}
+          {r.provider && <span className="text-muted"> ({r.provider}{r.locality === 'local' ? tr('agents.RoutingDetails.localSfx') : r.locality === 'cloud' ? tr('agents.RoutingDetails.cloudSfx') : ''})</span>}
         </span>
         <SourceBadge source={r.source} />
         {r.engineLabel && (
           <span>
-            Motor: <b className="text-fg">{r.engineLabel}</b>
+            {tr('agents.RoutingDetails.engine')} <b className="text-fg">{r.engineLabel}</b>
           </span>
         )}
       </div>
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-muted">
         <span data-testid="routing-estimate">
-          Tahmini: {money(r.estimatedCostUsd)} · {formatTokens(r.estimatedTokens.input)} giriş / {formatTokens(r.estimatedTokens.output)} çıkış token
+          {tr('agents.RoutingDetails.estimate', { cost: money(r.estimatedCostUsd), input: formatTokens(r.estimatedTokens.input), output: formatTokens(r.estimatedTokens.output) })}
         </span>
-        <span>Gerekli yetenekler: {r.requiredCaps.map((c) => MODEL_CAP_LABEL[c]).join(', ') || '—'}</span>
+        <span>{tr('agents.RoutingDetails.requiredCaps', { caps: r.requiredCaps.map((c) => tr(`lbl.cap.${c}`)).join(', ') || '—' })}</span>
       </div>
       <ul data-testid="routing-rationale" className="list-disc pl-4 text-fg">
         {r.rationale.map((x, i) => (
@@ -115,7 +117,7 @@ export function RoutingDetails({ r, o, t }: { r: PlanTaskRouting; o?: Orchestrat
       {r.candidateNote && <p className="text-muted">{r.candidateNote}</p>}
       {r.options.length > 0 && (
         <div>
-          <span className="text-muted">Seçenekler:</span>
+          <span className="text-muted">{tr('agents.RoutingDetails.options')}</span>
           <ul className="list-disc pl-4">
             {r.options.map((x, i) => (
               <li key={i}>{x}</li>
@@ -127,21 +129,21 @@ export function RoutingDetails({ r, o, t }: { r: PlanTaskRouting; o?: Orchestrat
         <div data-testid="routing-fallbacks">
           {r.fallbacks.map((f, i) => (
             <p key={i} className={f.to ? 'text-warn' : 'text-danger'}>
-              Yedek: {f.from.modelId} → {f.to ? f.to.modelId : 'durdu'} — {f.reason}
+              {tr('agents.RoutingDetails.fallback', { from: f.from.modelId, to: f.to ? f.to.modelId : tr('agents.RoutingDetails.stopped'), reason: f.reason })}
             </p>
           ))}
         </div>
       )}
       <details>
-        <summary className="cursor-pointer text-muted">Alternatifler ve maliyetleri ({r.alternatives.length})</summary>
+        <summary className="cursor-pointer text-muted">{tr('agents.RoutingDetails.altSummary', { n: r.alternatives.length })}</summary>
         <table data-testid="routing-alternatives" className="mt-1 w-full border-collapse text-[11.5px]">
           <thead className="text-left text-muted">
             <tr>
-              <th className="pr-2">Model</th>
-              <th className="pr-2">Sağlayıcı</th>
-              <th className="pr-2 text-right">Tahmini</th>
-              <th className="pr-2 text-right">Puan</th>
-              <th>Durum</th>
+              <th className="pr-2">{tr('agents.RoutingDetails.thModel')}</th>
+              <th className="pr-2">{tr('agents.RoutingDetails.thProvider')}</th>
+              <th className="pr-2 text-right">{tr('agents.RoutingDetails.thEstimated')}</th>
+              <th className="pr-2 text-right">{tr('agents.RoutingDetails.thScore')}</th>
+              <th>{tr('agents.RoutingDetails.thStatus')}</th>
             </tr>
           </thead>
           <tbody>
@@ -149,11 +151,11 @@ export function RoutingDetails({ r, o, t }: { r: PlanTaskRouting; o?: Orchestrat
               <tr key={key(a.ref)} data-testid="routing-alt" data-model={a.ref.modelId} className="border-t border-border/50 align-top">
                 <td className="pr-2">{a.label}</td>
                 <td className="pr-2 text-muted">
-                  {a.provider} ({a.locality === 'local' ? 'yerel' : 'bulut'})
+                  {a.provider} ({a.locality === 'local' ? tr('agents.RoutingDetails.local') : tr('agents.RoutingDetails.cloud')})
                 </td>
                 <td className="pr-2 text-right">{money(a.estimatedCostUsd)}</td>
                 <td className="pr-2 text-right">{a.excluded ? '—' : a.score.toFixed(3)}</td>
-                <td className={a.excluded ? 'text-danger' : a.needsConsent ? 'text-warn' : 'text-ok'}>{a.excluded ?? a.needsConsent ?? 'uygun'}</td>
+                <td className={a.excluded ? 'text-danger' : a.needsConsent ? 'text-warn' : 'text-ok'}>{a.excluded ?? a.needsConsent ?? tr('agents.RoutingDetails.eligible')}</td>
               </tr>
             ))}
           </tbody>
@@ -162,22 +164,22 @@ export function RoutingDetails({ r, o, t }: { r: PlanTaskRouting; o?: Orchestrat
       {editable && (
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <select data-testid="routing-change" className="h-7 rounded border border-border bg-panel-2 px-1" value={pick} onChange={(e) => setPick(e.target.value)}>
-            <option value="">Modeli değiştir…</option>
+            <option value="">{tr('agents.RoutingDetails.changeModel')}</option>
             {choices.map((a) => (
               <option key={key(a.ref)} value={key(a.ref)}>
                 {a.label} ({a.provider}) · {money(a.estimatedCostUsd)}
-                {a.needsConsent ? ' · onay gerekir' : ''}
+                {a.needsConsent ? tr('agents.RoutingDetails.needsConsent') : ''}
               </option>
             ))}
           </select>
           <Button data-testid="routing-apply" size="sm" disabled={!pick || busy} onClick={() => void apply(false)}>
-            Uygula
+            {tr('agents.RoutingDetails.apply')}
           </Button>
           {cloudAsk && (
             <span className="flex flex-wrap items-center gap-2 text-warn" data-testid="routing-cloud-confirm">
               {cloudAsk}
               <Button size="sm" variant="danger" disabled={busy} onClick={() => void apply(true)}>
-                Onayla ve buluta gönder
+                {tr('agents.RoutingDetails.confirmCloud')}
               </Button>
             </span>
           )}

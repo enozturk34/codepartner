@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { Fragment, lazy, Suspense, useEffect } from 'react'
+import { t, useLang } from './lib/i18n'
 import { useEditor } from './stores/editor'
 import { RightPanel } from './components/layout/RightPanel'
 import { CloudConsentDialog, ModelBrowser } from './components/chat/ModelBrowser'
@@ -23,6 +24,7 @@ import { PerformanceView } from './components/performance/PerformanceView'
 import { ResourcesView } from './components/resources/ResourcesView'
 import { CreativeStudioView } from './components/creative/CreativeStudioView'
 import { UsageView } from './components/usage/UsageView'
+import { ProjectMemoryView } from './components/memory/ProjectMemoryView'
 import { SetupBanner, SetupView } from './components/setup/SetupView'
 import { ClaudeLoginDialog } from './components/settings/ClaudeLoginDialog'
 import { useSetup, wireSetupEvents } from './stores/setup'
@@ -31,6 +33,7 @@ let booted = false
 
 export function App() {
   const ready = useApp((s) => s.ready)
+  const lang = useLang((s) => s.lang)
   const view = useApp((s) => s.view)
   const project = useApp(selectActiveProject)
   const draft = useApp((s) => s.draft)
@@ -86,8 +89,12 @@ export function App() {
 
   return (
     <div className="flex h-full">
-      <Sidebar />
+      {/* Dil değişince metinler anında yenilensin diye anahtar dil: alt ağaç yeniden kurulur (terminal paneli hariç) */}
+      <Fragment key={`sidebar-${lang}`}>
+        <Sidebar />
+      </Fragment>
       <main className="flex min-w-0 flex-1 flex-col">
+        <Fragment key={lang}>
         <Header />
         {view !== 'setup' && <SetupBanner />}
         {view === 'settings' ? (
@@ -104,13 +111,15 @@ export function App() {
           <UsageView />
         ) : view === 'setup' ? (
           <SetupView />
+        ) : view === 'memory' ? (
+          <ProjectMemoryView />
         ) : draft ? (
           <NewChatView />
         ) : project ? (
           <div className="flex min-h-0 flex-1">
             <ChatView />
             {editorOpen && (
-              <Suspense fallback={<div className="flex flex-1 items-center justify-center border-l border-border text-[12px] text-subtle">Editör yükleniyor…</div>}>
+              <Suspense fallback={<div className="flex flex-1 items-center justify-center border-l border-border text-[12px] text-subtle">{t('app.editorLoading')}</div>}>
                 <EditorPane />
               </Suspense>
             )}
@@ -119,12 +128,15 @@ export function App() {
         ) : (
           <Welcome />
         )}
+        </Fragment>
         {terminalOpen && <TerminalPanel />}
       </main>
-      <ClaudeLoginDialog />
-      <Toasts />
-      <ModelBrowser />
-      <CloudConsentDialog />
+      <Fragment key={`dialogs-${lang}`}>
+        <ClaudeLoginDialog />
+        <Toasts />
+        <ModelBrowser />
+        <CloudConsentDialog />
+      </Fragment>
     </div>
   )
 }

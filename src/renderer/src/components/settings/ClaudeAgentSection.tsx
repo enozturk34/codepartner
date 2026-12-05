@@ -5,6 +5,7 @@ import { AlertTriangle, Check, Download, ExternalLink, KeyRound, Loader2, LogIn,
 import type { ClaudeAgentStatus, ClaudeEffort, SubagentRole } from '@shared/types'
 import { call, errorMessage } from '../../lib/api'
 import { cn } from '../../lib/utils'
+import { t as tt, useT, type MessageKey } from '../../lib/i18n'
 import { toast } from '../../stores/toast'
 import { useApp } from '../../stores/app'
 import { Button } from '../ui/button'
@@ -15,8 +16,8 @@ import { useSetup } from '../../stores/setup'
 
 /** CLI'ın bildirdiği giriş yöntemi, kullanıcıya anlaşılır adıyla */
 function authMethodLabel(m: string | null | undefined): string {
-  if (m === 'claude.ai') return 'Claude hesabı (abonelik)'
-  if (m === 'api_key') return 'API anahtarı (Claude Console)'
+  if (m === 'claude.ai') return tt('set1.ClaudeAgent.methodClaudeAi')
+  if (m === 'api_key') return tt('set1.ClaudeAgent.methodApiKey')
   return m ?? '?'
 }
 
@@ -25,6 +26,7 @@ function authMethodLabel(m: string | null | undefined): string {
  * bitince durum kendiliğinden yeniden denetlenir; giriş düğmesi etkinleşir.
  */
 function ClaudeInstallButton() {
+  const t = useT()
   const running = useSetup((s) => s.running)
   const current = useSetup((s) => s.current)
   const result = useSetup((s) => s.results.claude)
@@ -40,28 +42,29 @@ function ClaudeInstallButton() {
     <span className="inline-flex flex-col gap-1">
       <span className="inline-flex items-center gap-2">
         <Button size="sm" className="h-6" data-testid="claude-install-step" disabled={running} onClick={() => void useSetup.getState().install(['claude'])}>
-          {busy ? <Loader2 className="animate-spin" /> : <Download />} {busy ? 'Kuruluyor…' : "Claude Code'u kur"}
+          {busy ? <Loader2 className="animate-spin" /> : <Download />} {busy ? t('set1.ClaudeAgent.installing') : t('set1.ClaudeAgent.install')}
         </Button>
-        {running && !busy && <span className="text-[11.5px] text-subtle">Başka bir kurulum sürüyor…</span>}
+        {running && !busy && <span className="text-[11.5px] text-subtle">{t('set1.ClaudeAgent.otherInstall')}</span>}
       </span>
       {busy && lastLog && <span className="max-w-[420px] truncate font-mono text-[11px] text-subtle">{lastLog}</span>}
-      {!busy && result && !result.ok && <span className="text-[11.5px] text-danger">Kurulamadı: {result.error}</span>}
+      {!busy && result && !result.ok && <span className="text-[11.5px] text-danger">{t('set1.ClaudeAgent.installFailed', { error: result.error ?? '' })}</span>}
     </span>
   )
 }
 
 /** Geçmeyen her uygunluk kontrolü için kullanıcının yapması gereken adım */
 function SubscriptionSteps({ st, attested }: { st: ClaudeAgentStatus; attested: boolean }) {
+  const t = useT()
   const failed = new Set(st.subscription.checks.filter((c) => !c.pass).map((c) => c.id))
   const method = st.cli.auth?.authMethod
   const steps: ReactNode[] = []
   if (failed.has('binary')) {
     steps.push(
       st.cli.installed ? (
-        'Claude Code CLI resmi imzalı görünmüyor. Resmi kurulumla yeniden kurun, sonra "Yeniden denetle"ye basın.'
+        t('set1.ClaudeAgent.stepUnsigned')
       ) : (
         <>
-          Claude Code'u kurun (Anthropic'in resmî kurulumu, ~100 MB). <ClaudeInstallButton />
+          {t('set1.ClaudeAgent.stepInstall')} <ClaudeInstallButton />
         </>
       )
     )
@@ -71,29 +74,31 @@ function SubscriptionSteps({ st, attested }: { st: ClaudeAgentStatus; attested: 
       <>
         {st.cli.auth?.loggedIn && method !== 'claude.ai' ? (
           <>
-            CLI şu an <b>{authMethodLabel(method)}</b> ile giriş yapmış; abonelik için Claude hesabınızla giriş yapılmalı.{' '}
+            {t('set1.ClaudeAgent.stepWrongAuth1')}
+            <b>{authMethodLabel(method)}</b>
+            {t('set1.ClaudeAgent.stepWrongAuth2')}{' '}
           </>
         ) : (
-          'Claude hesabınızla (abonelik) giriş yapın. '
+          t('set1.ClaudeAgent.stepLogin')
         )}
         <Button
           size="sm"
           className="ml-1 h-6"
           data-testid="claude-login-step"
           disabled={!st.cli.installed}
-          title={st.cli.installed ? undefined : 'Önce Claude Code kurulmalı (1. adım)'}
+          title={st.cli.installed ? undefined : t('set1.ClaudeAgent.installFirst')}
           onClick={() => useClaudeLogin.getState().start('claudeai')}
         >
-          <LogIn /> Claude ile giriş yap
+          <LogIn /> {t('set1.ClaudeAgent.loginWithClaude')}
         </Button>
       </>
     )
   }
-  if (!attested) steps.push('Aşağıdaki iki beyan kutusunu işaretleyin.')
+  if (!attested) steps.push(t('set1.ClaudeAgent.stepAttest'))
   if (steps.length === 0) return null
   return (
     <div data-testid="claude-subscription-steps" className="rounded-md border border-border bg-panel px-3 py-2 text-fg">
-      <div className="mb-1 font-medium">Aboneliği kullanmak için yapmanız gerekenler</div>
+      <div className="mb-1 font-medium">{t('set1.ClaudeAgent.stepsTitle')}</div>
       <ol className="list-decimal space-y-1 pl-5">
         {steps.map((s, i) => (
           <li key={i}>{s}</li>
@@ -104,6 +109,7 @@ function SubscriptionSteps({ st, attested }: { st: ClaudeAgentStatus; attested: 
 }
 
 function AuthModePanel({ st, onChange }: { st: ClaudeAgentStatus | null; onChange(): void }) {
+  const t = useT()
   // Beyanlar daha önce kaydedildiyse kutular işaretli başlar (sekmeye tıklamak kayıtlı beyanı sıfırlamasın)
   const saved = (id: string): boolean => !!st?.subscription.checks.find((c) => c.id === id)?.pass
   const [commercial, setCommercial] = useState(false)
@@ -138,7 +144,7 @@ function AuthModePanel({ st, onChange }: { st: ClaudeAgentStatus | null; onChang
     setBusy(true)
     try {
       setSettings(await call('claudeAgent:setAuthMode', mode === 'subscription' ? { mode, attest: { commercialTerms: commercial, ownAccount: own } } : { mode }))
-      toast.success(mode === 'subscription' ? 'Abonelik modu etkin: Claude modelleri artık aboneliğinizle çalışır.' : 'API anahtarı modu etkin: Claude modelleri API anahtarınızla (ücretli) çalışır.')
+      toast.success(mode === 'subscription' ? t('set1.ClaudeAgent.toastSubOn') : t('set1.ClaudeAgent.toastApiOn'))
     } catch (err) {
       toast.error(errorMessage(err))
     } finally {
@@ -153,23 +159,20 @@ function AuthModePanel({ st, onChange }: { st: ClaudeAgentStatus | null; onChang
         className={cn('rounded-lg border px-3 py-2 text-[12.5px]', isSub ? 'border-ok/40 bg-ok/10' : 'border-border bg-panel')}
       >
         <div className="font-medium">
-          Claude modelleri şu an:{' '}
-          <span className={isSub ? 'text-ok' : 'text-fg'}>{isSub ? 'Claude aboneliğinizle' : 'API anahtarınızla (Claude Console)'}</span>
+          {t('set1.ClaudeAgent.activeNow')}{' '}
+          <span className={isSub ? 'text-ok' : 'text-fg'}>{isSub ? t('set1.ClaudeAgent.activeSub') : t('set1.ClaudeAgent.activeApi')}</span>
         </div>
         <div className="mt-0.5 text-muted">
-          {isSub
-            ? 'Model seçicide seçtiğiniz Claude modelleri ve Claude Agent alt ajanları abonelik kotanızdan düşer; ayrıca token başına API ücreti alınmaz.'
-            : 'Model seçicide seçtiğiniz Claude modelleri ve Claude Agent alt ajanları kayıtlı Anthropic API anahtarınızla çalışır; her token Console hesabınıza ücretlendirilir.'}{' '}
-          Bunu aşağıdaki "Kimlik doğrulama" seçimi belirler.
+          {isSub ? t('set1.ClaudeAgent.activeSubDesc') : t('set1.ClaudeAgent.activeApiDesc')} {t('set1.ClaudeAgent.activeDecidedBy')}
         </div>
       </div>
       <div data-testid="claude-auth-mode" className="flex items-center gap-2 text-[12.5px]">
-        <span className="font-medium">Kimlik doğrulama:</span>
+        <span className="font-medium">{t('set1.ClaudeAgent.authLabel')}</span>
         <Segmented
           value={st.authMode}
           options={[
-            { value: 'api_key', label: 'API anahtarı (Claude Console)' },
-            { value: 'subscription', label: 'Claude aboneliği' }
+            { value: 'api_key', label: t('set1.ClaudeAgent.methodApiKey') },
+            { value: 'subscription', label: t('set1.ClaudeAgent.authSubscription') }
           ]}
           onChange={(v) => void set(v)}
         />
@@ -178,10 +181,7 @@ function AuthModePanel({ st, onChange }: { st: ClaudeAgentStatus | null; onChang
         <AlertTriangle className="mt-0.5 size-4 shrink-0" />
         <div className="space-y-1.5">
           <div>
-            <b>{sub.enabled ? 'Abonelik modu etkin.' : 'Abonelik modu devre dışı.'}</b> Anthropic, üçüncü taraf uygulamaların claude.ai girişini sunmasına, Claude kimlik bilgilerini/oturum token'larını toplamasına
-            ve abonelik kullanımına aracılık etmesine izin vermez; son kullanıcının değiştirilmemiş Claude Code ikili dosyasına kendi aboneliğiyle, Anthropic'in kendi akışıyla giriş yapması ise
-            engellenmez. Claude Code'u bir ürün içinde çalıştırmak Ticari Koşulların kabulünü gerektirir. Aşağıdaki koşulların hepsi sağlanmadıkça abonelik kullanılmaz; emin değilseniz API anahtarı
-            modunu kullanın.
+            <b>{sub.enabled ? t('set1.ClaudeAgent.subEnabled') : t('set1.ClaudeAgent.subDisabled')}</b> {t('set1.ClaudeAgent.subPolicy')}
           </div>
           <ul data-testid="claude-compliance" className="space-y-0.5 text-fg">
             {sub.checks.map((c) => (
@@ -198,22 +198,22 @@ function AuthModePanel({ st, onChange }: { st: ClaudeAgentStatus | null; onChang
             <div className="space-y-1 text-fg">
               <label className="flex items-start gap-1.5">
                 <input data-testid="claude-attest-commercial" type="checkbox" checked={commercial} onChange={(e) => void saveAttest(e.target.checked, own)} className="mt-0.5" />
-                CodePartner'ı dağıtan taraf olarak Anthropic Ticari Koşullarını kabul ettiğimi ve "Claude Code'u ürün içinde çalıştırma" koşullarına uyduğumu beyan ederim.
+                {t('set1.ClaudeAgent.attestCommercial')}
               </label>
               <label className="flex items-start gap-1.5">
                 <input data-testid="claude-attest-own" type="checkbox" checked={own} onChange={(e) => void saveAttest(commercial, e.target.checked)} className="mt-0.5" />
-                Kendi aboneliğimle, kendi bilgisayarımda kullanıyorum; kullanım başkası adına ödenmiyor, satılmıyor veya aracılık edilmiyor.
+                {t('set1.ClaudeAgent.attestOwn')}
               </label>
               <div className="flex flex-wrap items-center gap-2 pt-1.5">
                 <Button size="sm" variant="primary" data-testid="claude-enable-subscription" disabled={!ready || busy} onClick={() => void set('subscription')}>
-                  <Check /> Abonelik modunu etkinleştir
+                  <Check /> {t('set1.ClaudeAgent.enableSub')}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={onChange}>
-                  <RefreshCw /> Yeniden denetle
+                  <RefreshCw /> {t('set1.Common.recheck')}
                 </Button>
                 {!ready && (
                   <span className="text-[11.5px] text-muted">
-                    {blockers.length > 0 ? 'Önce yukarıdaki adımları tamamlayın.' : 'İki beyan kutusunu da işaretleyin.'}
+                    {blockers.length > 0 ? t('set1.ClaudeAgent.completeSteps') : t('set1.ClaudeAgent.checkBoth')}
                   </span>
                 )}
               </div>
@@ -225,15 +225,16 @@ function AuthModePanel({ st, onChange }: { st: ClaudeAgentStatus | null; onChang
   )
 }
 
-const ROLES: Array<[SubagentRole, string]> = [
-  ['research', 'Araştırma ajanı'],
-  ['code', 'Kod ajanı'],
-  ['test', 'Test ajanı'],
-  ['review', 'İnceleme ajanı'],
-  ['creative', 'Yaratıcı içerik ajanı']
+const ROLES: Array<[SubagentRole, MessageKey]> = [
+  ['research', 'set1.ClaudeAgent.role.research'],
+  ['code', 'set1.ClaudeAgent.role.code'],
+  ['test', 'set1.ClaudeAgent.role.test'],
+  ['review', 'set1.ClaudeAgent.role.review'],
+  ['creative', 'set1.ClaudeAgent.role.creative']
 ]
 
 export function ClaudeAgentSection() {
+  const t = useT()
   const settings = useApp((s) => s.settings)
   const setSettings = useApp((s) => s.setSettings)
   const updateSettings = useApp((s) => s.updateSettings)
@@ -274,7 +275,7 @@ export function ClaudeAgentSection() {
     try {
       await call('claudeAgent:setKey', { key })
       setKey('')
-      toast.success('Anthropic API anahtarı şifreli kaydedildi.')
+      toast.success(t('set1.ClaudeAgent.toastKeySaved'))
       await load()
     } catch (err) {
       toast.error(errorMessage(err))
@@ -283,18 +284,12 @@ export function ClaudeAgentSection() {
   const cli = st?.cli
   return (
     <>
-      <Title desc="Model seçicideki Claude modellerini ve seçtiğiniz alt ajan rollerini resmi Claude Code CLI'ı ile çalıştırır (Powered by Claude). Görevler, aşağıdaki seçime göre Claude aboneliğinizle ya da Anthropic API anahtarınızla yürütülür.">
-        Claude Agent
-      </Title>
+      <Title desc={t('set1.ClaudeAgent.desc')}>{t('set1.ClaudeAgent.title')}</Title>
       <AuthModePanel st={st} onChange={() => void load(true)} />
       <Card>
         <Row
-          label="Claude'a veri gönderme onayı"
-          desc={
-            cfg.dataAck
-              ? "Açık: Claude modelleri ve Claude Agent alt ajanları mesajlarınızı ve okudukları proje dosyalarını Anthropic'e gönderebilir."
-              : "Kapalı: Claude modelleri ve Claude Agent alt ajanları çalışmaz. Açtığınızda mesajlarınız ve ajanın okuduğu proje dosyaları Anthropic'e gönderilir. Model seçicide Claude modelini seçip onaylamak da bu onayı verir."
-          }
+          label={t('set1.ClaudeAgent.dataAck')}
+          desc={cfg.dataAck ? t('set1.ClaudeAgent.dataAckOn') : t('set1.ClaudeAgent.dataAckOff')}
         >
           <div data-testid="claude-data-ack" data-on={cfg.dataAck}>
             <Switch
@@ -313,15 +308,15 @@ export function ClaudeAgentSection() {
       <ConfirmDialog
         open={logoutOpen}
         onOpenChange={setLogoutOpen}
-        title="Claude Code'dan çıkış yapılsın mı?"
-        description="Claude Code bu bilgisayarda hesabınızdan çıkar; abonelik modu yeniden giriş yapana kadar çalışmaz. API anahtarı modu etkilenmez."
-        confirmLabel="Çıkış yap"
+        title={t('set1.ClaudeAgent.logoutTitle')}
+        description={t('set1.ClaudeAgent.logoutDesc')}
+        confirmLabel={t('set1.ClaudeAgent.logout')}
         danger
         onConfirm={() =>
           void call('claudeAgent:logout')
             .then((r) => {
-              if (r.ok) toast.success('Claude Code hesabından çıkış yapıldı.')
-              else toast.error('Çıkış yapılamadı.')
+              if (r.ok) toast.success(t('set1.ClaudeAgent.toastLoggedOut'))
+              else toast.error(t('set1.ClaudeAgent.toastLogoutFailed'))
               useClaudeLogin.getState().bump()
             })
             .catch((e) => toast.error(errorMessage(e)))
@@ -330,14 +325,14 @@ export function ClaudeAgentSection() {
       <ConfirmDialog
         open={ackOpen}
         onOpenChange={setAckOpen}
-        title="Claude'a veri gönderilsin mi?"
-        description={`Claude modelleriyle çalışırken mesajlarınız, eklediğiniz dosyalar ve ajanın okuduğu proje dosyalarının içeriği Anthropic'e gönderilir. ${cfg.authMode === 'subscription' ? 'Kullanım abonelik kotanızdan düşer.' : 'Kullanım Anthropic API anahtarınızın hesabına ücretlendirilir.'} .env ve anahtar dosyaları yine gönderilmez.`}
-        confirmLabel="Onaylıyorum"
+        title={t('set1.ClaudeAgent.ackTitle')}
+        description={t('set1.ClaudeAgent.ackDesc', { billing: cfg.authMode === 'subscription' ? t('set1.ClaudeAgent.ackBillingSub') : t('set1.ClaudeAgent.ackBillingApi') })}
+        confirmLabel={t('set1.Common.confirm')}
         onConfirm={() =>
           void call('claudeAgent:setDataAck', { enabled: true, ack: true })
             .then((s) => {
               setSettings(s)
-              toast.success("Claude'a veri gönderme onayı verildi.")
+              toast.success(t('set1.ClaudeAgent.toastAckGiven'))
             })
             .catch((e) => toast.error(errorMessage(e)))
         }
@@ -350,42 +345,40 @@ export function ClaudeAgentSection() {
             cli ? (
               cli.installed ? (
                 <span data-testid="claude-cli">
-                  Kurulu · sürüm {cli.version ?? 'bilinmiyor'} · <span className="font-mono text-[11px]">{cli.path}</span>
+                  {t('set1.ClaudeAgent.cliInstalled', { version: cli.version ?? t('set1.ClaudeAgent.unknown') })}
+                  <span className="font-mono text-[11px]">{cli.path}</span>
                 </span>
               ) : (
                 <span className="inline-flex flex-wrap items-center gap-2">
-                  <span data-testid="claude-cli">Kurulu değil.</span>
+                  <span data-testid="claude-cli">{t('set1.ClaudeAgent.cliNotInstalled')}</span>
                   <ClaudeInstallButton />
                   <a className="text-[11.5px] text-subtle underline" href={st!.installUrl} target="_blank" rel="noreferrer">
-                    Resmi kurulum sayfası <ExternalLink className="inline size-3" />
+                    {t('set1.ClaudeAgent.officialPage')} <ExternalLink className="inline size-3" />
                   </a>
                 </span>
               )
             ) : (
-              'Denetleniyor…'
+              t('set1.ClaudeAgent.checking')
             )
           }
         >
           <Button size="sm" variant="ghost" onClick={() => void load(true)}>
-            <RefreshCw /> Yeniden denetle
+            <RefreshCw /> {t('set1.Common.recheck')}
           </Button>
         </Row>
-        <Row
-          label="Claude hesabı"
-          desc="Abonelik modu bu girişi kullanır. Giriş, Claude'un kendi sayfasında tarayıcıda yapılır; CodePartner şifre ya da token görmez, durumu yalnızca claude auth status ile okur."
-        >
+        <Row label={t('set1.ClaudeAgent.account')} desc={t('set1.ClaudeAgent.accountDesc')}>
           <div className="flex flex-wrap items-center justify-end gap-1.5">
             <span data-testid="claude-auth" className="text-[12px] text-muted">
-              {cli?.auth ? (cli.auth.loggedIn ? `Giriş yapılmış: ${authMethodLabel(cli.auth.authMethod)}` : 'Giriş yapılmamış') : '—'}
+              {cli?.auth ? (cli.auth.loggedIn ? t('set1.ClaudeAgent.loggedIn', { method: authMethodLabel(cli.auth.authMethod) }) : t('set1.ClaudeAgent.notLoggedIn')) : '—'}
             </span>
             {cli?.installed && (
               <>
                 <Button size="sm" variant={cli.auth?.loggedIn && cli.auth.authMethod === 'claude.ai' ? 'secondary' : 'primary'} data-testid="claude-login-btn" onClick={() => useClaudeLogin.getState().start('claudeai')}>
-                  <LogIn /> {cli.auth?.loggedIn ? 'Hesap değiştir' : 'Claude ile giriş yap'}
+                  <LogIn /> {cli.auth?.loggedIn ? t('set1.ClaudeAgent.switchAccount') : t('set1.ClaudeAgent.loginWithClaude')}
                 </Button>
                 {cli.auth?.loggedIn && (
                   <Button size="sm" variant="ghost" data-testid="claude-logout-btn" onClick={() => setLogoutOpen(true)}>
-                    Çıkış yap
+                    {t('set1.ClaudeAgent.logout')}
                   </Button>
                 )}
               </>
@@ -393,54 +386,50 @@ export function ClaudeAgentSection() {
           </div>
         </Row>
         <Row
-          label="Console girişi (API faturası)"
+          label={t('set1.ClaudeAgent.consoleLogin')}
           desc={
             <>
-              Claude Code'u abonelik yerine Claude Console (API) hesabınızla bağlar; kullanım API faturanıza yazılır. <b>Abonelik için kullanmayın.</b>
+              {t('set1.ClaudeAgent.consoleLoginDesc1')}
+              <b>{t('set1.ClaudeAgent.consoleLoginDesc2')}</b>
             </>
           }
         >
           <Button size="sm" variant="secondary" disabled={!cli?.installed} onClick={() => useClaudeLogin.getState().start('console')}>
-            <LogIn /> Console ile giriş
+            <LogIn /> {t('set1.ClaudeAgent.consoleLoginBtn')}
           </Button>
         </Row>
-        <Row label="Anthropic API anahtarı" desc={st?.hasKey ? 'Anahtar kayıtlı (Windows DPAPI ile şifreli). Değer bir daha gösterilmez.' : 'Claude Console\'dan oluşturduğunuz sk-ant-… anahtarı.'}>
+        <Row label={t('set1.ClaudeAgent.apiKey')} desc={st?.hasKey ? t('set1.ClaudeAgent.apiKeySaved') : t('set1.ClaudeAgent.apiKeyHint')}>
           <div className="flex items-center gap-1.5">
             {st?.hasKey ? (
               <>
                 <Badge tone="ok">
-                  <KeyRound className="size-3" /> Kayıtlı
+                  <KeyRound className="size-3" /> {t('set1.ClaudeAgent.keySavedBadge')}
                 </Badge>
                 <Button size="sm" variant="ghost" onClick={() => void call('claudeAgent:clearKey').then(() => load())}>
-                  Sil
+                  {t('set1.Common.delete')}
                 </Button>
               </>
             ) : (
               <>
                 <Input data-testid="claude-key" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-ant-…" className="h-8 w-56" />
                 <Button size="sm" variant="primary" disabled={key.length < 10} onClick={() => void saveKey()}>
-                  Kaydet
+                  {t('set1.Common.save')}
                 </Button>
               </>
             )}
           </div>
         </Row>
       </Card>
-      <h3 className="mb-2 mt-6 text-[13px] font-semibold">Alt ajan arka uçları</h3>
-      <p className="mb-2 text-[12px] text-muted">
-        Örnek: kod ajanı Claude Agent, araştırma ajanı yerel Gemma. İzin köprüsü: Claude Code'un yerleşik araçları (Read, Edit, Write, Bash…) kapalıdır; Claude dosya, terminal ve Git
-        işlemlerini yalnızca CodePartner MCP araçlarıyla yapabilir. Her çağrı CodePartner izin motorundan (Onay iste / Otomatik / İzinleri atla, korunan işlemler) geçer; değişiklikler
-        ajan kimliği ve SHA-256 özetleriyle değişiklik günlüğüne, komutlar çalışma dizini ve çıkış koduyla komut günlüğüne yazılır ve geri alınabilir. Projenin .claude ayar dosyaları ve
-        kancalar yüklenmez. CLI'ın iç alt ajanları raporlanmadıkça ayrı ajan olarak gösterilmez.
-      </p>
+      <h3 className="mb-2 mt-6 text-[13px] font-semibold">{t('set1.ClaudeAgent.backendsTitle')}</h3>
+      <p className="mb-2 text-[12px] text-muted">{t('set1.ClaudeAgent.backendsDesc')}</p>
       <Card>
         {ROLES.map(([role, label]) => (
-          <Row key={role} label={label}>
+          <Row key={role} label={t(label)}>
             <div data-testid={`claude-backend-${role}`}>
               <Segmented
                 value={cfg.backends[role]}
                 options={[
-                  { value: 'native', label: 'CodePartner (oturum modeli)' },
+                  { value: 'native', label: t('set1.ClaudeAgent.backendNative') },
                   { value: 'claude-agent', label: 'Claude Agent' }
                 ]}
                 onChange={(v) => void setBackend(role, v)}
@@ -448,19 +437,13 @@ export function ClaudeAgentSection() {
             </div>
           </Row>
         ))}
-        <Row label="Model" desc="CLI --model değeri (sonnet, opus, haiku, fable veya tam ad). Boş: CLI varsayılanı.">
+        <Row label={t('set1.ClaudeAgent.model')} desc={t('set1.ClaudeAgent.modelDesc')}>
           <Input defaultValue={cfg.model} className="h-8 w-40" onBlur={(e) => e.target.value !== cfg.model && void updateSettings({ claudeAgent: { model: e.target.value.trim() } })} />
         </Row>
-        <Row
-          label="Efor"
-          desc="Claude'un ne kadar düşüneceği (CLI --effort); alt ajanlar da aynı eforla çalışır. Sohbetteki model seçiciden de değiştirilebilir. Yüksek efor daha iyi sonuç ama daha çok token/kota harcar. Varsayılan: Claude Code'daki /effort ayarın ya da modelin varsayılanı."
-        >
+        <Row label={t('set1.ClaudeAgent.effort')} desc={t('set1.ClaudeAgent.effortDesc')}>
           <EffortSelect testid="claude-effort" value={cfg.effort} supported={st?.cli.supportsEffort} onChange={(v) => void updateSettings({ claudeAgent: { effort: v } })} />
         </Row>
-        <Row
-          label="Yanıtsız kalma sınırı (dk)"
-          desc="Claude Code bu kadar dakika hiçbir yanıt vermezse (araç çalışmıyorken) takılmış sayılır, durdurulur ve nedeni yazılır. 30 saniyeden uzun sessizlikler etkinlik satırında gösterilir."
-        >
+        <Row label={t('set1.ClaudeAgent.idleTimeout')} desc={t('set1.ClaudeAgent.idleTimeoutDesc')}>
           <Input
             data-testid="claude-idle-timeout"
             type="number"
@@ -478,9 +461,9 @@ export function ClaudeAgentSection() {
       <ConfirmDialog
         open={!!pending}
         onOpenChange={(o) => !o && setPending(null)}
-        title="Claude Agent'a veri gönderilsin mi?"
-        description="Bu rolün alt ajan görevleri ve okuduğu proje dosyalarının içeriği Anthropic API'sine gönderilir; oturum yerel bir modelle çalışsa bile. API anahtarı modunda kullanım anahtarınızın hesabına ücretlendirilir (maliyet CLI'ın tahminiyle izlenir ve bütçelere dahil edilir); abonelik modunda abonelik kotanızdan düşer."
-        confirmLabel="Onaylıyorum"
+        title={t('set1.ClaudeAgent.pendingTitle')}
+        description={t('set1.ClaudeAgent.pendingDesc')}
+        confirmLabel={t('set1.Common.confirm')}
         onConfirm={() => {
           if (pending) void setBackend(pending.role, pending.value, true)
           setPending(null)
@@ -490,26 +473,27 @@ export function ClaudeAgentSection() {
   )
 }
 
-const EFFORT_LABEL: Record<ClaudeEffort, string> = {
-  default: 'Varsayılan (Claude Code ayarı)',
-  low: 'Düşük',
-  medium: 'Orta',
-  high: 'Yüksek',
-  xhigh: 'Çok yüksek (xhigh)',
-  max: 'En yüksek (max)'
+const EFFORT_LABEL: Record<ClaudeEffort, MessageKey> = {
+  default: 'set1.ClaudeAgent.effort.default',
+  low: 'set1.ClaudeAgent.effort.low',
+  medium: 'set1.ClaudeAgent.effort.medium',
+  high: 'set1.ClaudeAgent.effort.high',
+  xhigh: 'set1.ClaudeAgent.effort.xhigh',
+  max: 'set1.ClaudeAgent.effort.max'
 }
 
 function EffortSelect({ value, onChange, supported, testid }: { value: ClaudeEffort; onChange: (v: ClaudeEffort) => void; supported?: boolean; testid: string }) {
+  const t = useT()
   return (
     <div className="flex flex-col items-end gap-1">
       <select data-testid={testid} className="h-8 rounded-md border border-border bg-panel px-2 text-[12.5px]" value={value} onChange={(e) => onChange(e.target.value as ClaudeEffort)}>
         {(Object.keys(EFFORT_LABEL) as ClaudeEffort[]).map((k) => (
           <option key={k} value={k}>
-            {EFFORT_LABEL[k]}
+            {t(EFFORT_LABEL[k])}
           </option>
         ))}
       </select>
-      {supported === false && <span className="text-[11px] text-warning">Kurulu Claude CLI efor seçimini desteklemiyor; güncelleyin.</span>}
+      {supported === false && <span className="text-[11px] text-warning">{t('set1.ClaudeAgent.effortUnsupported')}</span>}
     </div>
   )
 }

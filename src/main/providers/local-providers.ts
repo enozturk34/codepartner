@@ -2,6 +2,7 @@
 // Model yetenekleri asla varsayılmaz; sağlayıcı API'sinden okunur, okunamazsa 'unknown' kalır.
 import type { Capability, LocalProviderId, ModelInfo, ProviderStatus } from '@shared/types'
 import { fetchJson, streamChat, type StreamChatOptions } from './openai-compatible'
+import { mt } from '../agent/orchestrator/i18n'
 
 export interface LocalProvider {
   readonly id: LocalProviderId
@@ -166,7 +167,7 @@ export async function probeProvider(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     const friendly = /timeout|aborted|ECONNREFUSED|fetch failed/i.test(msg)
-      ? `${p.name} servisine ulaşılamadı (${baseUrl}). Uygulamanın çalıştığından emin olun.`
+      ? mt('mm5.prov.localUnreachable', { name: p.name, url: baseUrl })
       : msg
     return { ...base, error: friendly }
   }

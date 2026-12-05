@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react'
 import { Globe, MonitorCog, OctagonX, ShieldAlert } from 'lucide-react'
 import { useApp } from '../../stores/app'
 import { useComputer } from '../../stores/computer'
+import { useT } from '../../lib/i18n'
 import { Button } from '../ui/button'
 import { Badge, Dialog, Switch } from '../ui/primitives'
 import { Card, Row, Segmented, Title } from './parts'
 
 function EnableDialog({ open, onOpenChange, onConfirm }: { open: boolean; onOpenChange(v: boolean): void; onConfirm(): void }) {
+  const t = useT()
   const [ack, setAck] = useState(false)
   return (
     <Dialog
@@ -15,12 +17,12 @@ function EnableDialog({ open, onOpenChange, onConfirm }: { open: boolean; onOpen
         if (!v) setAck(false)
         onOpenChange(v)
       }}
-      title="Bilgisayar kontrolü etkinleştirilsin mi?"
-      description="Ajan, izin moduna bağlı olarak tarayıcıyı ve Windows uygulamalarını sizin adınıza kullanabilecek."
+      title={t('set1.Computer.enableTitle')}
+      description={t('set1.Computer.enableDesc')}
       footer={
         <>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            Vazgeç
+            {t('set1.Common.cancel')}
           </Button>
           <Button
             variant="primary"
@@ -32,25 +34,25 @@ function EnableDialog({ open, onOpenChange, onConfirm }: { open: boolean; onOpen
               onOpenChange(false)
             }}
           >
-            <MonitorCog /> Etkinleştir
+            <MonitorCog /> {t('set1.Computer.enable')}
           </Button>
         </>
       }
     >
       <div className="space-y-2 text-[12.5px] text-muted">
         <ul className="list-disc space-y-1 pl-5">
-          <li>Tarayıcı işlemleri CodePartner'a ait ayrı bir Edge/Chrome profilinde yapılır; kişisel oturumlarınız kullanılmaz.</li>
-          <li>Masaüstünde önce Windows UI Automation (erişilebilirlik ağacı) kullanılır; koordinat tıklaması son çaredir.</li>
-          <li>Onay iste ve Otomatik modlarında her eylem için onayınız istenir; yalnızca "İzinleri atla" modunda normal eylemler onaysız yapılır.</li>
-          <li>Parola/kart alanları, güvenlik ve parola yöneticisi uygulamaları ile CodePartner'ın kendi penceresi her zaman engellidir.</li>
-          <li>Ekran görüntüleri bulut modele gönderilmeden önce onayınız istenir.</li>
+          <li>{t('set1.Computer.point1')}</li>
+          <li>{t('set1.Computer.point2')}</li>
+          <li>{t('set1.Computer.point3')}</li>
+          <li>{t('set1.Computer.point4')}</li>
+          <li>{t('set1.Computer.point5')}</li>
           <li>
-            Acil durdurma: <kbd className="rounded border border-border px-1 font-mono">Ctrl+Shift+Q</kbd> — CodePartner arka plandayken bile tüm görevleri durdurur.
+            {t('set1.Computer.point6a')} <kbd className="rounded border border-border px-1 font-mono">Ctrl+Shift+Q</kbd> {t('set1.Computer.point6b')}
           </li>
         </ul>
         <label className="flex cursor-pointer items-start gap-2 rounded-md border border-warning/30 bg-warning/5 p-2.5 text-fg">
           <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5" data-testid="computer-enable-ack" />
-          <span>Ajanın bilgisayarımda fare/klavye ve tarayıcı işlemleri yapabileceğini anlıyorum.</span>
+          <span>{t('set1.Computer.ack')}</span>
         </label>
       </div>
     </Dialog>
@@ -58,6 +60,7 @@ function EnableDialog({ open, onOpenChange, onConfirm }: { open: boolean; onOpen
 }
 
 export function ComputerSection() {
+  const t = useT()
   const settings = useApp((s) => s.settings)
   const update = useApp((s) => s.updateSettings)
   const { status, refresh, setEnabled, closeBrowser, stop } = useComputer()
@@ -69,11 +72,11 @@ export function ComputerSection() {
   const cu = settings.computerUse
   return (
     <>
-      <Title desc="Ajanın tarayıcı (Playwright) ve Windows masaüstü uygulamaları (UI Automation) üzerinde işlem yapmasını sağlar.">Computer Use</Title>
+      <Title desc={t('set1.Computer.desc')}>Computer Use</Title>
       <Card>
-        <Row label="Bilgisayar kontrolü" desc={cu.enabled ? 'Açık — araçlar ajana sunuluyor.' : 'Kapalı — tarayıcı ve masaüstü araçları ajana hiç sunulmaz.'}>
+        <Row label={t('set1.Computer.control')} desc={cu.enabled ? t('set1.Computer.controlOn') : t('set1.Computer.controlOff')}>
           <div className="flex items-center gap-2">
-            {cu.enabled ? <Badge tone="warn">Açık</Badge> : <Badge>Kapalı</Badge>}
+            {cu.enabled ? <Badge tone="warn">{t('set1.Computer.on')}</Badge> : <Badge>{t('set1.Computer.off')}</Badge>}
             <Switch
               checked={cu.enabled}
               onCheckedChange={(v) => (v ? setDialog(true) : void setEnabled(false))}
@@ -81,10 +84,10 @@ export function ComputerSection() {
             />
           </div>
         </Row>
-        <Row label="Tarayıcı otomasyonu" desc="Playwright ile kurulu Edge/Chrome; ayrı profil, indirmeler kapalı.">
+        <Row label={t('set1.Computer.browserAuto')} desc={t('set1.Computer.browserAutoDesc')}>
           <Switch checked={cu.browser} onCheckedChange={(v) => void update({ computerUse: { browser: v } })} />
         </Row>
-        <Row label="Tarayıcı" desc="Sistemde kurulu tarayıcı kullanılır; ek indirme yapılmaz.">
+        <Row label={t('set1.Computer.browser')} desc={t('set1.Computer.browserDesc')}>
           <Segmented
             value={cu.browserChannel}
             options={[
@@ -94,36 +97,36 @@ export function ComputerSection() {
             onChange={(v) => void update({ computerUse: { browserChannel: v } })}
           />
         </Row>
-        <Row label="Masaüstü otomasyonu" desc="Windows UI Automation: pencereler, düğmeler, metin alanları, menüler.">
+        <Row label={t('set1.Computer.desktopAuto')} desc={t('set1.Computer.desktopAutoDesc')}>
           <Switch checked={cu.desktop} onCheckedChange={(v) => void update({ computerUse: { desktop: v } })} />
         </Row>
-        <Row label="Ekran görüntüleri ve bulut modeller" desc="Görüntüler kişisel bilgi içerebilir. 'Sor' seçiliyken bulut modele göndermeden önce her oturumda onay istenir.">
+        <Row label={t('set1.Computer.screenshots')} desc={t('set1.Computer.screenshotsDesc')}>
           <Segmented
             value={cu.cloudScreenshots}
             options={[
-              { value: 'ask', label: 'Her oturumda sor' },
-              { value: 'allow', label: 'Her zaman izin ver' }
+              { value: 'ask', label: t('set1.Computer.shotsAsk') },
+              { value: 'allow', label: t('set1.Computer.shotsAllow') }
             ]}
             onChange={(v) => void update({ computerUse: { cloudScreenshots: v } })}
           />
         </Row>
         <Row
-          label="Acil durdurma"
-          desc={status?.stopShortcut ? `${status.stopShortcut} — CodePartner arka plandayken de çalışır.` : 'Genel kısayol kaydedilemedi (başka bir uygulama kullanıyor olabilir); üst çubuktaki Durdur düğmesini kullanın.'}
+          label={t('set1.Computer.emergency')}
+          desc={status?.stopShortcut ? t('set1.Computer.emergencyShortcut', { shortcut: status.stopShortcut }) : t('set1.Computer.emergencyNoShortcut')}
         >
           <Button size="sm" variant="danger" onClick={() => void stop()}>
-            <OctagonX /> Şimdi durdur
+            <OctagonX /> {t('set1.Computer.stopNow')}
           </Button>
         </Row>
-        <Row label="CodePartner tarayıcısı" desc={status?.browserOpen ? 'Açık' : 'Kapalı (ilk tarayıcı aracında açılır)'}>
+        <Row label={t('set1.Computer.cpBrowser')} desc={status?.browserOpen ? t('set1.Computer.on') : t('set1.Computer.cpBrowserClosed')}>
           <Button size="sm" onClick={() => void closeBrowser()} disabled={!status?.browserOpen}>
-            <Globe /> Kapat
+            <Globe /> {t('set1.Computer.close')}
           </Button>
         </Row>
       </Card>
       {status && !status.platformSupported && (
         <div className="mt-3 flex items-center gap-2 text-[12px] text-warning">
-          <ShieldAlert className="size-4" /> Masaüstü otomasyonu yalnızca Windows'ta desteklenir.
+          <ShieldAlert className="size-4" /> {t('set1.Computer.windowsOnly')}
         </div>
       )}
       <EnableDialog open={dialog} onOpenChange={setDialog} onConfirm={() => void setEnabled(true, true)} />

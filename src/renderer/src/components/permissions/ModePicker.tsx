@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Check, ChevronDown, ShieldAlert, ShieldCheck, ShieldHalf, TriangleAlert } from 'lucide-react'
 import type { PermissionMode } from '@shared/types'
 import { selectActiveProject, selectActiveSession, useApp } from '../../stores/app'
-import { ALWAYS_BLOCKED, BYPASS_GRANTS, effectiveMode, MODE_DESC, MODE_LABEL } from '../../lib/permissions'
+import { alwaysBlocked, bypassGrants, effectiveMode, MODE_DESC, MODE_LABEL, modeSourceLabel } from '../../lib/permissions'
+import { useT } from '../../lib/i18n'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Dialog, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../ui/primitives'
@@ -11,6 +12,7 @@ export const MODE_ICON = { ask: ShieldCheck, auto: ShieldHalf, bypass: ShieldAle
 
 /** "İzinleri atla" modunu etkinleştirmeden önce neye yetki verildiğini gösteren onay diyaloğu */
 export function BypassDialog({ open, onOpenChange, onConfirm, scopeText }: { open: boolean; onOpenChange(v: boolean): void; onConfirm(): void; scopeText: string }) {
+  const t = useT()
   const [ack, setAck] = useState(false)
   return (
     <Dialog
@@ -19,12 +21,12 @@ export function BypassDialog({ open, onOpenChange, onConfirm, scopeText }: { ope
         if (!v) setAck(false)
         onOpenChange(v)
       }}
-      title='"İzinleri atla" modu etkinleştirilsin mi?'
-      description={`Kapsam: ${scopeText}. Ajan aşağıdaki işlemleri tekrar onay istemeden yapabilecek.`}
+      title={t('set2.ModePicker.bypassTitle')}
+      description={t('set2.ModePicker.bypassDesc', { scope: scopeText })}
       footer={
         <>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            Vazgeç
+            {t('set2.ModePicker.cancel')}
           </Button>
           <Button
             variant="danger"
@@ -35,31 +37,31 @@ export function BypassDialog({ open, onOpenChange, onConfirm, scopeText }: { ope
               onOpenChange(false)
             }}
           >
-            <ShieldAlert /> Etkinleştir
+            <ShieldAlert /> {t('set2.ModePicker.enable')}
           </Button>
         </>
       }
     >
       <div className="max-h-[50vh] space-y-3 overflow-y-auto text-[12.5px]">
         <div>
-          <div className="mb-1 font-medium text-warning">Onaysız yapılabilecekler</div>
+          <div className="mb-1 font-medium text-warning">{t('set2.ModePicker.grants')}</div>
           <ul className="list-disc space-y-0.5 pl-5 text-muted">
-            {BYPASS_GRANTS.map((g) => (
+            {bypassGrants().map((g) => (
               <li key={g}>{g}</li>
             ))}
           </ul>
         </div>
         <div>
-          <div className="mb-1 font-medium text-ok">Her modda engelli kalanlar</div>
+          <div className="mb-1 font-medium text-ok">{t('set2.ModePicker.blocked')}</div>
           <ul className="list-disc space-y-0.5 pl-5 text-muted">
-            {ALWAYS_BLOCKED.map((g) => (
+            {alwaysBlocked().map((g) => (
               <li key={g}>{g}</li>
             ))}
           </ul>
         </div>
         <label className="flex cursor-pointer items-start gap-2 rounded-md border border-warning/30 bg-warning/5 p-2.5">
           <input type="checkbox" className="mt-0.5 accent-[var(--color-warning)]" checked={ack} onChange={(e) => setAck(e.target.checked)} />
-          <span>Ajanın bu oturumda/projede normal işlemleri onaysız yapacağını ve değişiklikleri geri alma panelinden takip edebileceğimi anlıyorum.</span>
+          <span>{t('set2.ModePicker.ack')}</span>
         </label>
       </div>
     </Dialog>
@@ -85,6 +87,7 @@ export function useCyclePermissionMode(): () => void {
 }
 
 export function ModePicker() {
+  const t = useT()
   const session = useApp(selectActiveSession)
   const project = useApp(selectActiveProject)
   const settings = useApp((s) => s.settings)
@@ -113,14 +116,14 @@ export function ModePicker() {
               'flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-[12px] font-medium',
               mode === 'bypass' ? 'border-danger/40 bg-danger/10 text-danger' : mode === 'auto' ? 'border-warning/40 bg-warning/10 text-warning' : 'border-accent/30 bg-accent/10 text-accent'
             )}
-            title={`İzin modu (${source}): ${MODE_DESC[mode]} · Shift+Tab: Onay iste ↔ Otomatik`}
+            title={t('set2.ModePicker.pickerTitle', { source: modeSourceLabel(source), desc: MODE_DESC[mode] })}
           >
             <Icon className="size-3.5" /> {MODE_LABEL[mode]}
             <ChevronDown className="size-3 opacity-70" />
           </button>
         </MenuTrigger>
         <MenuContent align="start" className="w-[340px]">
-          <MenuLabel>{session ? 'Bu oturumun izin modu' : 'Genel varsayılan izin modu'}</MenuLabel>
+          <MenuLabel>{session ? t('set2.ModePicker.sessionMode') : t('set2.ModePicker.defaultMode')}</MenuLabel>
           {(['ask', 'auto', 'bypass'] as const).map((m) => {
             const I = MODE_ICON[m]
             const selected = session ? session.permissionMode === m : settings?.permissions.defaultMode === m
@@ -141,20 +144,20 @@ export function ModePicker() {
               <MenuSeparator />
               <MenuItem onSelect={() => choose(null)}>
                 <Check className={cn(session.permissionMode === null ? 'text-accent' : 'invisible')} />
-                Varsayılanı kullan ({MODE_LABEL[project?.settings.defaultMode ?? settings?.permissions.defaultMode ?? 'ask']})
+                {t('set2.ModePicker.useDefault', { mode: MODE_LABEL[project?.settings.defaultMode ?? settings?.permissions.defaultMode ?? 'ask'] })}
               </MenuItem>
             </>
           )}
-          <div className="px-2 pt-1.5 text-[11px] text-subtle">Kısayol: yazma kutusunda Shift+Tab — Onay iste ↔ Otomatik</div>
+          <div className="px-2 pt-1.5 text-[11px] text-subtle">{t('set2.ModePicker.shortcut')}</div>
           <div className="flex items-start gap-1.5 px-2 pb-1.5 pt-2 text-[11px] leading-snug text-subtle">
-            <TriangleAlert className="mt-px size-3 shrink-0" /> Korunan işlemler (sistem dosyası silme, disk biçimlendirme, güvenlik ayarları vb.) hiçbir modda yapılamaz.
+            <TriangleAlert className="mt-px size-3 shrink-0" /> {t('set2.ModePicker.protectedNote')}
           </div>
         </MenuContent>
       </Menu>
       <BypassDialog
         open={bypassOpen}
         onOpenChange={setBypassOpen}
-        scopeText={session ? `bu oturum ("${session.title}")` : 'tüm yeni oturumlar (genel varsayılan)'}
+        scopeText={session ? t('set2.ModePicker.scopeSession', { title: session.title }) : t('set2.ModePicker.scopeGlobal')}
         onConfirm={() => (session ? void setSessionMode('bypass', true) : void setDefaultMode('bypass', true))}
       />
     </>

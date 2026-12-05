@@ -67,6 +67,8 @@ export interface CreativeDependency {
   detail: string
   /** Eksikliği yeteneği durdurur mu (false: yalnızca bir alt özellik kapanır) */
   required: boolean
+  /** Eksikse nasıl giderileceği (kopyalanıp çalıştırılabilir adım/komut) */
+  fix?: string
 }
 
 export interface CreativeHealth {

@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import type { OrchestrationView } from '@shared/types'
 import { call, errorMessage, subscribe } from '../lib/api'
 import { toast } from './toast'
+import { t } from '../lib/i18n'
 
 interface OrchestratorState {
   /** sessionId → son kayıtlar (yeniden eskiye) */
@@ -24,7 +25,7 @@ export const useOrchestrator = create<OrchestratorState>((set) => ({
   async decide(id, decision) {
     try {
       const r = await call('orchestrator:decide', { id, decision })
-      if (!r.ok) toast.error('Plan artık onay beklemiyor.')
+      if (!r.ok) toast.error(t('agents.store.planNotWaiting'))
     } catch (err) {
       toast.error(errorMessage(err))
     }

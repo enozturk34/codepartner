@@ -13,6 +13,7 @@ import { buildPlan, estimateCost, mergeAnalysis, parsePlan, plannerPrompt, type 
 import { dispatch, isGroupTask, type TaskOutcome } from './dispatcher'
 import { isProviderFailure } from '../routing/fallback'
 import { ROLE_LABEL } from '../subagents'
+import { mt } from './i18n'
 
 /** Bir görevde art arda en fazla kaç yedek modele geçilir */
 const MAX_FALLBACK_HOPS = 4
@@ -84,6 +85,8 @@ export interface OrchestrateInput {
   limits: { maxAgents: number; maxConcurrent: number; maxTasks: number }
   budgetUsd: number | null
   preferLocal: boolean
+  /** Arayüz dili: merkezi modelin son yanıt dili */
+  lang?: 'tr' | 'en'
 }
 
 export interface OrchestrateResult {
@@ -207,7 +210,7 @@ export class Orchestrator {
     const ctx = i.central.contextLength
     const taskTokens = estimateTextTokens(i.task)
     if (ctx && taskTokens + estimateTextTokens(pPrompt) > Math.floor(ctx * 0.75)) {
-      const msg = `Görev metni merkezi modelin bağlam penceresine sığmıyor (~${taskTokens} token; ${i.central.ref.modelId} bağlamı ${ctx} token). Görevi bölün veya daha geniş bağlamlı bir merkezi model seçin.`
+      const msg = mt('mm1.eng.taskTooLarge', { tokens: taskTokens, model: i.central.ref.modelId, ctx })
       h.mainEvent('ContextLimitReached', { orchestrationId: rec.id, taskTokens, contextLength: ctx })
       const final = h.addAssistant(i.sessionId, msg, { orchestrationId: rec.id, error: msg })
       return finish('failed', final, msg)
@@ -223,14 +226,14 @@ export class Orchestrator {
       const final = await h.runDirect(rec.analysis ?? analysis)
       if (h.signal.aborted || (final?.meta as { cancelled?: boolean } | null)?.cancelled) return finish('cancelled', final, null)
       const maxed = (final?.meta as { finishReason?: string } | null)?.finishReason === 'max_steps'
-      return finish(maxed ? 'failed' : 'completed', final, maxed ? 'Maksimum adım sınırına ulaşıldı' : null)
+      return finish(maxed ? 'failed' : 'completed', final, maxed ? mt('mm1.eng.maxSteps') : null)
     }
-    if (isClearlySimple(analysis)) return direct('Basit görev: merkezi model doğrudan yapıyor (plan ve alt ajan oluşturulmadı).')
+    if (isClearlySimple(analysis)) return direct(mt('mm1.eng.directSimple'))
 
     // 3) Planlama (merkezi model, araçsız)
     rec.status = 'planning'
     save()
-    h.mainStatus('planning', 'Plan hazırlanıyor')
+    h.mainStatus('planning', mt('mm1.status.planning'))
     h.mainEvent('PlanningStarted', { orchestrationId: rec.id, phase: 'plan' })
     let user = [`# Kullanıcının talebi\n${i.task}`, `# Ön analiz (sezgisel)\nkategori: ${analysis.taskType}, karmaşıklık: ${analysis.complexity}`].join('\n\n')
     let tasks: PlanTask[] | null = null
@@ -244,7 +247,7 @@ export class Orchestrator {
         const m = err instanceof Error ? err.message : String(err)
         if (h.signal.aborted) return finish('cancelled', null, null)
         if (isContextError(m)) {
-          const msg = `Merkezi model bağlam sınırına ulaştı: ${m.slice(0, 300)}. Görevi bölün veya daha geniş bağlamlı bir model seçin.`
+          const msg = mt('mm1.eng.centralContext', { detail: m.slice(0, 300) })
           h.mainEvent('ContextLimitReached', { orchestrationId: rec.id, error: m.slice(0, 500) })
           return finish('failed', h.addAssistant(i.sessionId, msg, { orchestrationId: rec.id, error: msg }), msg)
         }
@@ -252,13 +255,13 @@ export class Orchestrator {
       }
       const parsed = parsePlan(text)
       if (!parsed.ok) {
-        lastError = `Geçersiz plan JSON'u: ${parsed.error}`
+        lastError = mt('mm1.eng.invalidPlanJson', { error: parsed.error })
       } else {
         analysis = mergeAnalysis(parsed.plan.analysis, analysis, caps)
         rec.analysis = analysis
         rec.summary = parsed.plan.summary ?? null
         if (parsed.plan.mode === 'direct' || !parsed.plan.tasks.length) {
-          return direct(parsed.plan.summary || 'Merkezi model görevi tek başına yapmaya karar verdi.')
+          return direct(parsed.plan.summary || mt('mm1.eng.directDecided'))
         }
         const central: ModelCandidate = { ref: i.central.ref, info: i.central.info, locality: i.central.locality, available: true }
         const built = buildPlan({
@@ -273,20 +276,20 @@ export class Orchestrator {
         if (built.ok) {
           tasks = built.tasks
           for (const n of built.notes) h.mainEvent('PlanNote', { orchestrationId: rec.id, note: n })
-        } else lastError = `Plan doğrulanamadı: ${built.error}`
+        } else lastError = mt('mm1.eng.planNotValidated', { error: built.error })
       }
       if (!tasks) {
         h.mainEvent('PlanInvalid', { orchestrationId: rec.id, attempt, error: lastError.slice(0, 500) })
         user = `${user}\n\n# Önceki yanıtın reddedildi\n${lastError}\nŞemaya uyan TEK bir JSON nesnesi yaz.`
       }
     }
-    if (!tasks) return direct(`Plan üretilemedi (${lastError.slice(0, 200)}); merkezi model görevi doğrudan yapıyor.`)
+    if (!tasks) return direct(mt('mm1.eng.planFailedDirect', { error: lastError.slice(0, 200) }))
 
     rec.mode = 'delegate'
     rec.tasks = tasks
     // Aşama 10.5: uzman model seçimi (zorunlu yetenek → bütçe → puan); karar kaydı ve açıklama göreve eklenir
     if (h.routeTasks) {
-      h.mainStatus('planning', 'Görevlere model seçiliyor')
+      h.mainStatus('planning', mt('mm1.status.routing'))
       await h.routeTasks(rec.id, tasks.filter((t) => !isGroupTask(tasks, t.id)), analysis)
       for (const t of tasks) {
         if (!t.routing) continue
@@ -314,13 +317,13 @@ export class Orchestrator {
     if (i.approvalMode === 'ask' || routingAsk.length) {
       rec.status = 'awaiting_approval'
       save()
-      h.mainStatus('waiting_approval', 'Plan onayı bekleniyor')
+      h.mainStatus('waiting_approval', mt('mm1.status.waitApproval'))
       const decision = await h.waitApproval(rec.id)
       if (h.signal.aborted) return finish('cancelled', null, null)
       if (decision === 'reject') {
         h.mainEvent('PlanRejected', { orchestrationId: rec.id })
         for (const t of rec.tasks) if (t.status === 'pending') t.status = 'cancelled'
-        const final = h.addAssistant(i.sessionId, 'Plan reddedildi; hiçbir alt ajan başlatılmadı. Planı değiştirmek için talebinizi yeniden yazabilirsiniz.', { orchestrationId: rec.id })
+        const final = h.addAssistant(i.sessionId, mt('mm1.eng.planRejected'), { orchestrationId: rec.id })
         return finish('cancelled', final, null, 'rejected')
       }
       h.mainEvent('PlanApproved', { orchestrationId: rec.id, by: 'kullanıcı' })
@@ -329,7 +332,7 @@ export class Orchestrator {
     // 5) Dağıtım
     rec.status = 'running'
     save()
-    h.mainStatus('running', 'Alt ajanlar çalışıyor')
+    h.mainStatus('running', mt('mm1.status.running'))
     const agentSessions = new Map<string, string>()
     const startedAt = rec.createdAt
     const subCtx = (m: ModelRef | null): number => {
@@ -392,7 +395,7 @@ export class Orchestrator {
         agentSessions.set(t.assignedAgent, r.childSessionId)
         t.agentId = r.agentId
         h.mainEvent('TaskResultReceived', { orchestrationId: rec.id, taskId: t.id, agentId: r.agentId, isError: r.isError })
-        if (r.cancelled) return { status: 'cancelled', result: r.output.slice(0, 6000), error: 'Ajan iptal edildi' }
+        if (r.cancelled) return { status: 'cancelled', result: r.output.slice(0, 6000), error: mt('mm1.eng.agentCancelled') }
         return r.isError ? { status: 'failed', result: r.output.slice(0, 6000), error: r.output.split('\n')[0]!.slice(0, 300) } : { status: 'completed', result: r.output.slice(0, 6000), error: null }
       }
     })
@@ -401,7 +404,7 @@ export class Orchestrator {
     // 6) Sentez ve kalite kontrolü
     rec.status = 'synthesizing'
     save()
-    h.mainStatus('planning', 'Sonuçlar birleştiriliyor')
+    h.mainStatus('planning', mt('mm1.status.synthesizing'))
     const notes = this.interjections(i.sessionId, startedAt)
     const table = rec.tasks
       .map((t) => `## ${t.id} — ${t.title} [${t.status}]\nAjan: ${ROLE_LABEL[t.role]} · Beklenen: ${t.expectedOutput} · Ölçüt: ${t.completionCriteria}${t.error ? `\nHata: ${t.error}` : ''}\n${t.result ?? ''}`)
@@ -414,20 +417,20 @@ export class Orchestrator {
     let text: string
     let synthError: string | null = null
     try {
-      text = await h.complete(SYNTH_PROMPT, synthUser)
+      text = await h.complete(i.lang === 'en' ? `\nWrite the final answer in English (headings: Summary, Done, Quality check, Gaps / next steps). This overrides the Turkish instruction above.` : SYNTH_PROMPT, synthUser)
     } catch (err) {
       if (h.signal.aborted) return finish('cancelled', null, null)
       synthError = err instanceof Error ? err.message : String(err)
       if (isContextError(synthError)) h.mainEvent('ContextLimitReached', { orchestrationId: rec.id, phase: 'synthesis', error: synthError.slice(0, 500) })
       // Sentez yapılamazsa sonuçlar olduğu gibi (deterministik özet) sunulur — uydurma birleştirme yok
-      text = `Sonuçlar merkezi modelle birleştirilemedi (${synthError.slice(0, 200)}). Görev sonuçları:\n\n${rec.tasks.map((t) => `- ${t.id} ${t.title}: ${t.status}${t.error ? ` — ${t.error}` : ''}`).join('\n')}`
+      text = mt('mm1.eng.synthFailed', { error: synthError.slice(0, 200), list: rec.tasks.map((t) => `- ${t.id} ${t.title}: ${t.status}${t.error ? ` — ${t.error}` : ''}`).join('\n') })
     }
     const leaves = rec.tasks.filter((t) => !rec.tasks.some((c) => c.parentTaskId === t.id))
     // Desteklenmeyen görevler de "tamamlanamadı" sayılır: kısmi sonuç başarı gibi raporlanmaz
     const bad = leaves.filter((t) => t.status !== 'completed')
     const final = h.addAssistant(i.sessionId, text.trim(), { orchestrationId: rec.id, ...(synthError ? { error: synthError } : {}) })
     h.mainEvent('OrchestrationCompleted', { orchestrationId: rec.id, completed: leaves.filter((t) => t.status === 'completed').length, failed: bad.length })
-    if (bad.length) return finish('failed', final, `${bad.length} görev tamamlanamadı: ${bad.map((t) => t.id).join(', ')}`)
+    if (bad.length) return finish('failed', final, mt('mm1.eng.tasksIncomplete', { count: bad.length, ids: bad.map((t) => t.id).join(', ') }))
     return finish('completed', final, synthError)
   }
 }

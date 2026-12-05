@@ -7,6 +7,7 @@ import { useEditor } from '../../stores/editor'
 import { selectActiveProject, selectActiveSession, useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
 import { useModels, findModel, formatCost, isCloudProvider, providerOf } from '../../stores/models'
+import { t } from '../../lib/i18n'
 import { cn, estimateTokens, formatTokens } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Badge } from '../ui/primitives'
@@ -37,32 +38,32 @@ export function Header() {
       ? { providerId: session.providerId as ModelRef['providerId'], modelId: session.modelId }
       : (settings?.defaultModel ?? null)
   const cloudName = isCloudProvider(statuses, currentRef?.providerId)
-    ? (providerOf(statuses, currentRef?.providerId)?.name ?? (currentRef?.providerId === 'openrouter' ? 'OpenRouter' : currentRef?.providerId === 'claude-agent' ? 'Claude Code' : 'bulut'))
+    ? (providerOf(statuses, currentRef?.providerId)?.name ?? (currentRef?.providerId === 'openrouter' ? 'OpenRouter' : currentRef?.providerId === 'claude-agent' ? 'Claude Code' : t('header.cloudGeneric')))
     : null
 
   return (
     <header className="drag flex h-11 shrink-0 items-center gap-3 border-b border-border bg-bg pl-4 pr-[150px]">
       <div className="flex min-w-0 items-center gap-2">
-        <span className="truncate text-[13px] font-medium">{view === 'settings' ? 'Ayarlar' : view === 'agents' ? 'Ajan Yönetim Merkezi' : view === 'performance' ? 'Model Performansı' : view === 'resources' ? 'GPU ve Sistem Kaynakları' : view === 'creative' ? 'Creative Studio' : view === 'usage' ? 'Kullanım ve bakiye' : view === 'setup' ? 'Kurulum' : (project?.name ?? 'CodePartner')}</span>
+        <span className="truncate text-[13px] font-medium">{view === 'settings' ? t('header.settings') : view === 'agents' ? t('header.agents') : view === 'performance' ? t('header.performance') : view === 'resources' ? t('header.resources') : view === 'creative' ? t('header.creative') : view === 'usage' ? t('header.usage') : view === 'setup' ? t('header.setup') : view === 'memory' ? `${t('header.memory')}${project ? ` — ${project.name}` : ''}` : (project?.name ?? 'CodePartner')}</span>
         {view === 'chat' && session && <span className="truncate text-[13px] text-subtle">/ {session.title}</span>}
       </div>
 
       <div className="flex items-center gap-1.5 text-[12px] text-muted">
         {stream?.state === 'awaiting_approval' ? (
           <>
-            <ShieldAlert className="size-3.5 text-warning" /> Onay bekliyor
+            <ShieldAlert className="size-3.5 text-warning" /> {t('header.awaitingApproval')}
           </>
         ) : stream?.state === 'paused' ? (
           <>
-            <Pause className="size-3.5 text-warning" /> Duraklatıldı
+            <Pause className="size-3.5 text-warning" /> {t('header.paused')}
           </>
         ) : stream ? (
           <>
-            <Loader2 className="size-3.5 animate-spin text-accent" /> Çalışıyor{stream.maxSteps > 0 ? ` · adım ${stream.step}/${stream.maxSteps}` : ''}
+            <Loader2 className="size-3.5 animate-spin text-accent" /> {t('header.running')}{stream.maxSteps > 0 ? ` · ${t('header.step', { step: stream.step, max: stream.maxSteps })}` : ''}
           </>
         ) : (
           <>
-            <Circle className="size-2 fill-ok text-ok" /> Hazır
+            <Circle className="size-2 fill-ok text-ok" /> {t('header.ready')}
           </>
         )}
       </div>
@@ -73,8 +74,8 @@ export function Header() {
 
       {/* Çalışma modu ve izin modu yazma kutusunda; üst çubukta yalnızca durum rozetleri */}
       {!toolsEnabled && (
-        <Badge tone="neutral" title="Araçlar Ayarlar → Agent ayarları'ndan kapatıldı. Model yalnızca sohbet eder.">
-          <ShieldOff className="size-3" /> Araçlar kapalı
+        <Badge tone="neutral" title={t('header.toolsOffTitle')}>
+          <ShieldOff className="size-3" /> {t('header.toolsOff')}
         </Badge>
       )}
       {computerActive ? (
@@ -82,34 +83,34 @@ export function Header() {
           data-testid="computer-stop"
           onClick={() => void stopComputer()}
           className="flex h-7 shrink-0 animate-pulse items-center gap-1.5 whitespace-nowrap rounded-md border border-danger/60 bg-danger/20 px-2 text-[12px] font-semibold text-danger"
-          title="Ajan şu anda tarayıcı veya masaüstü üzerinde işlem yapıyor. Durdurmak için tıklayın ya da Ctrl+Shift+Q'ya basın (CodePartner arka plandayken de çalışır)."
+          title={t('header.computerStopTitle')}
         >
-          <OctagonX className="size-3.5" /> Bilgisayar kontrolü çalışıyor · Durdur
+          <OctagonX className="size-3.5" /> {t('header.computerStop')}
         </button>
       ) : computerEnabled ? (
         <button
           onClick={() => openSettings('computer')}
           className="shrink-0"
-          title="Bilgisayar kontrolü açık: ajan izin moduna göre tarayıcı ve masaüstü uygulamalarını kullanabilir. Acil durdurma: Ctrl+Shift+Q"
+          title={t('header.computerOnTitle')}
         >
           <Badge tone="warn">
-            <Monitor className="size-3" /> <span className="hidden 2xl:inline">Bilgisayar kontrolü açık</span>
-            <span className="2xl:hidden">Açık</span>
+            <Monitor className="size-3" /> <span className="hidden 2xl:inline">{t('header.computerOn')}</span>
+            <span className="2xl:hidden">{t('header.computerOnShort')}</span>
           </Badge>
         </button>
       ) : (
-        <button onClick={() => openSettings('computer')} className="shrink-0" title="Bilgisayar kontrolü kapalı. Ayarlar → Computer Use bölümünden etkinleştirilebilir.">
+        <button onClick={() => openSettings('computer')} className="shrink-0" title={t('header.computerOffTitle')}>
           <Badge tone="neutral">
-            <MonitorOff className="size-3" /> <span className="hidden 2xl:inline">Bilgisayar kontrolü kapalı</span>
-            <span className="sr-only 2xl:hidden">Bilgisayar kontrolü kapalı</span>
+            <MonitorOff className="size-3" /> <span className="hidden 2xl:inline">{t('header.computerOff')}</span>
+            <span className="sr-only 2xl:hidden">{t('header.computerOff')}</span>
           </Badge>
         </button>
       )}
 
       {project && cloudName && (
-        <Badge tone="warn" title={`Aktif model bulutta (${cloudName}). Konuşma ve araç çıktıları bu sağlayıcıya gönderilir.`}>
-          <Cloud className="size-3" /> <span className="hidden xl:inline">Bulut: {cloudName}</span>
-          <span className="xl:hidden">Bulut</span>
+        <Badge tone="warn" title={t('header.cloudTitle', { name: cloudName })}>
+          <Cloud className="size-3" /> <span className="hidden xl:inline">{t('header.cloudNamed', { name: cloudName })}</span>
+          <span className="xl:hidden">{t('header.cloud')}</span>
         </Badge>
       )}
       {/* Model seçici yalnızca yazma kutusunda (aynı bilgi üstte tekrarlanmaz) */}
@@ -119,7 +120,7 @@ export function Header() {
         size="icon-sm"
         className={cn(terminalOpen && 'bg-hover text-fg')}
         onClick={() => toggleTerminal()}
-        title="Terminal paneli (Ctrl+`)"
+        title={t('header.terminalTitle')}
       >
         <SquareTerminal />
       </Button>
@@ -129,8 +130,8 @@ export function Header() {
           size="icon-sm"
           className={cn(rightPanel && 'bg-hover text-fg')}
           onClick={() => toggleRight()}
-          title="Görev adımları, değişiklikler ve araçlar paneli (Ctrl+B)"
-          aria-label="Sağ panel"
+          title={t('header.rightPanelTitle')}
+          aria-label={t('header.rightPanel')}
         >
           <PanelRight />
         </Button>
@@ -163,9 +164,9 @@ function ContextMeter({ currentRef }: { currentRef: ModelRef | null }) {
         data-testid="context-meter"
         className="rounded px-0.5 hover:bg-hover hover:text-fg"
         onClick={() => useEditor.getState().setRightTab('usage')}
-        title={`${max ? `Tahmini bağlam kullanımı: ~${used} / ${max} token` : 'Tahmini bağlam kullanımı (modelin bağlam penceresi bilinmiyor)'} — ayrıntılar, önbellek ve ücret için tıklayın`}
+        title={`${max ? t('header.ctxUsage', { used, max }) : t('header.ctxUsageUnknown')} — ${t('header.ctxClick')}`}
       >
-        Bağlam ~{formatTokens(used)}
+        {t('header.ctx')} ~{formatTokens(used)}
         {max ? ` / ${formatTokens(max)}` : ''}
       </button>
       {max && (
@@ -174,7 +175,7 @@ function ContextMeter({ currentRef }: { currentRef: ModelRef | null }) {
         </span>
       )}
       {hasCost && (
-        <span data-testid="session-cost" title="Bu oturumun tahmini toplam maliyeti (sağlayıcının bildirdiği veya katalog fiyatından hesaplanan)">
+        <span data-testid="session-cost" title={t('header.costTitle')}>
           · {formatCost(cost)}
         </span>
       )}
@@ -184,7 +185,7 @@ function ContextMeter({ currentRef }: { currentRef: ModelRef | null }) {
           disabled={!!stream}
           onClick={() => void compact(sessionId)}
           className="rounded p-0.5 text-subtle hover:bg-hover hover:text-fg disabled:opacity-40"
-          title="Konuşmayı özetle: eski turlar LLM ile özetlenir ve bağlam küçülür (son iki tur korunur)"
+          title={t('header.compactTitle')}
         >
           <Shrink className="size-3.5" />
         </button>

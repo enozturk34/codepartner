@@ -3,6 +3,7 @@
 import { create } from 'zustand'
 import type { AgentView } from '@shared/types'
 import { subscribe } from '../lib/api'
+import { t } from '../lib/i18n'
 
 export interface LiveStep {
   id: string
@@ -38,7 +39,7 @@ export function startAgentLiveEvents(): void {
         if (!steps.some((x) => x.id === id)) steps = [...steps, { id, summary, status: 'running' as const }].slice(-MAX_STEPS)
       } else if (event?.type === 'ToolCallCompleted' && id) {
         const st: LiveStep['status'] = d.isError === true ? 'error' : 'done'
-        steps = steps.some((x) => x.id === id) ? steps.map((x) => (x.id === id ? { ...x, status: st } : x)) : [...steps, { id, summary: summary || 'araç', status: st }].slice(-MAX_STEPS)
+        steps = steps.some((x) => x.id === id) ? steps.map((x) => (x.id === id ? { ...x, status: st } : x)) : [...steps, { id, summary: summary || t('agents.live.tool'), status: st }].slice(-MAX_STEPS)
       } else if (event && (event.type === 'AgentCompleted' || event.type === 'AgentFailed' || event.type === 'AgentCancelled')) {
         // Bitmiş ajanda "çalışıyor" kalan adım kalmaz
         steps = steps.map((x) => (x.status === 'running' ? { ...x, status: event.type === 'AgentCompleted' ? 'done' : 'error' } : x))

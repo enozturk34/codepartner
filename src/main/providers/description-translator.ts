@@ -3,11 +3,14 @@
 import { createHash } from 'node:crypto'
 import type { ModelRef } from '@shared/types'
 import { streamChat, type StreamChatOptions } from './openai-compatible'
+import { mt } from '../agent/orchestrator/i18n'
 
 const CACHE_KEY = 'catalog.descriptionsTr'
 const MAX_CACHE = 3000
 /** Tek çağrıda gönderilen en fazla açıklama metni (karakter); uzun açıklamalar ayrı çağrılara bölünür */
 const MAX_BATCH_CHARS = 5000
+/** Bir toplu çevirinin (sıra bekleme + model yükleme + üretim) en uzun süresi */
+const RUN_TIMEOUT_MS = 240_000
 
 export interface TranslatorProvider {
   locality: 'local' | 'cloud'
@@ -22,6 +25,8 @@ export interface TranslatorDeps {
   resolve(providerId: string): TranslatorProvider
   /** GPU zamanlayıcısı (Aşama 10.7): çeviri arka plan önceliğiyle sıraya girer */
   acquire?(ref: ModelRef, label: string, signal?: AbortSignal): Promise<{ release(outcome?: 'ok' | 'failed' | 'cancelled'): void }>
+  /** Toplu çeviri üst süre sınırı (ms); testler için */
+  timeoutMs?: number
   chat?: (opts: StreamChatOptions) => AsyncGenerator<{ type: string; delta?: string }>
 }
 
@@ -83,7 +88,7 @@ export class DescriptionTranslator {
     const todo = items.filter((it) => !have[it.id] && it.text.trim())
     if (!model || todo.length === 0) return { translations: have, error: null }
     const provider = this.d.resolve(model.providerId)
-    if (provider.locality !== 'local') return { translations: have, error: 'Açıklamalar yalnızca yerel bir modelle çevrilir.' }
+    if (provider.locality !== 'local') return { translations: have, error: mt('mm5.prov.tr.localOnly') }
     let error: string | null = null
     // Aynı açıklama için eşzamanlı istekler tek çağrıda birleşir
     const waits: Promise<void>[] = []
@@ -119,9 +124,50 @@ export class DescriptionTranslator {
   }
 
   private async run(model: ModelRef, provider: TranslatorProvider, batch: Array<{ id: string; text: string }>, signal?: AbortSignal): Promise<void> {
-    const lease = this.d.acquire ? await this.d.acquire(model, `Katalog açıklaması çevirisi · ${model.modelId}`, signal) : null
+    // Tüm iş (GPU sırası + model yükleme + üretim) için üst süre sınırı: hiçbir aşamada sonsuza dek beklenmez
+    const ac = new AbortController()
+    let timedOut = false
+    const onAbort = (): void => ac.abort()
+    if (signal?.aborted) ac.abort()
+    else signal?.addEventListener('abort', onAbort, { once: true })
+    const timer = setTimeout(() => {
+      timedOut = true
+      ac.abort()
+    }, this.d.timeoutMs ?? RUN_TIMEOUT_MS)
+    const aborted = new Promise<never>((_, reject) => {
+      const fail = (): void =>
+        reject(new Error(timedOut ? mt('mm5.prov.tr.timeout') : mt('mm5.prov.tr.cancelled')))
+      if (ac.signal.aborted) fail()
+      else ac.signal.addEventListener('abort', fail, { once: true })
+    })
+    aborted.catch(() => {})
+    let lease: { release(outcome?: 'ok' | 'failed' | 'cancelled'): void } | null = null
     let outcome: 'ok' | 'failed' | 'cancelled' = 'ok'
     try {
+      if (this.d.acquire) {
+        const pending = this.d.acquire(model, `Katalog açıklaması çevirisi · ${model.modelId}`, ac.signal)
+        // Zaman aşımı/iptal kazanırsa geç gelen kiralama hemen bırakılır
+        pending.then(
+          (l) => {
+            if (ac.signal.aborted) l.release('cancelled')
+          },
+          () => {}
+        )
+        lease = await Promise.race([pending, aborted])
+      }
+      await Promise.race([this.generate(model, provider, batch, ac.signal), aborted])
+    } catch (err) {
+      outcome = ac.signal.aborted && !timedOut ? 'cancelled' : 'failed'
+      throw err
+    } finally {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      lease?.release(outcome)
+    }
+  }
+
+  private async generate(model: ModelRef, provider: TranslatorProvider, batch: Array<{ id: string; text: string }>, signal: AbortSignal): Promise<void> {
+    {
       const { Authorization: _a, ...headers } = provider.authHeaders()
       let text = ''
       const chat = this.d.chat ?? streamChat
@@ -132,7 +178,7 @@ export class DescriptionTranslator {
           { role: 'system', content: SYSTEM },
           { role: 'user', content: JSON.stringify(Object.fromEntries(batch.map((it) => [it.id, it.text]))) }
         ],
-        signal: signal ?? new AbortController().signal,
+        signal,
         temperature: 0,
         apiKey: provider.apiKey(),
         headers,
@@ -141,18 +187,13 @@ export class DescriptionTranslator {
         if (ev.type === 'text' && ev.delta) text += ev.delta
       }
       const got = parseTranslations(text, batch.map((it) => it.id))
-      if (Object.keys(got).length === 0) throw new Error('Yerel model geçerli bir çeviri döndürmedi.')
+      if (Object.keys(got).length === 0) throw new Error(mt('mm5.prov.tr.noValid'))
       const c = this.cache()
       for (const it of batch) if (got[it.id]) c[it.id] = { h: hashText(it.text), t: got[it.id]! }
       // Önbellek sınırı: en eski eklenenler atılır
       const keys = Object.keys(c)
       for (const k of keys.slice(0, Math.max(0, keys.length - MAX_CACHE))) delete c[k]
       this.d.kv.set(CACHE_KEY, c)
-    } catch (err) {
-      outcome = signal?.aborted ? 'cancelled' : 'failed'
-      throw err
-    } finally {
-      lease?.release(outcome)
     }
   }
 }

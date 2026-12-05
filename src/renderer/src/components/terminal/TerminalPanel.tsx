@@ -4,6 +4,7 @@ import type { ShellId } from '@shared/types'
 import { useApp } from '../../stores/app'
 import { useTerminals } from '../../stores/terminal'
 import { cn } from '../../lib/utils'
+import { useT } from '../../lib/i18n'
 import { Button } from '../ui/button'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from '../ui/primitives'
 import { TerminalView } from './TerminalView'
@@ -11,6 +12,7 @@ import { TerminalView } from './TerminalView'
 const MIN_H = 140
 
 export function TerminalPanel() {
+  const t = useT()
   const { activeProjectId, settings, toggleTerminal } = useApp()
   const { tabs, activeId, shells, create, close, kill, select } = useTerminals()
   const [height, setHeight] = useState(280)
@@ -28,7 +30,7 @@ export function TerminalPanel() {
     if (useTerminals.getState().tabs.length === 0) void create(defaultShell, activeProjectId)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const active = tabs.find((t) => t.id === activeId)
+  const active = tabs.find((x) => x.id === activeId)
 
   return (
     <div className="relative flex shrink-0 flex-col border-t border-border bg-bg" style={{ height }}>
@@ -49,41 +51,41 @@ export function TerminalPanel() {
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
         <SquareTerminal className="ml-1 mr-1 size-4 text-subtle" />
         <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
-          {tabs.map((t, i) => (
+          {tabs.map((tab, i) => (
             <div
-              key={t.id}
+              key={tab.id}
               className={cn(
                 'group flex h-7 shrink-0 items-center gap-1.5 rounded-md pl-2.5 pr-1 text-[12px]',
-                t.id === activeId ? 'bg-elevated text-fg' : 'text-muted hover:bg-hover'
+                tab.id === activeId ? 'bg-elevated text-fg' : 'text-muted hover:bg-hover'
               )}
             >
-              <button className="flex items-center gap-1.5" onClick={() => select(t.id)}>
-                <span className={cn('size-1.5 rounded-full', t.exitCode === null ? 'bg-ok' : 'bg-subtle')} />
-                {i + 1}: {t.title}
-                {t.exitCode !== null && <span className="text-subtle">(çıkış {t.exitCode})</span>}
+              <button className="flex items-center gap-1.5" onClick={() => select(tab.id)}>
+                <span className={cn('size-1.5 rounded-full', tab.exitCode === null ? 'bg-ok' : 'bg-subtle')} />
+                {i + 1}: {tab.title}
+                {tab.exitCode !== null && <span className="text-subtle">({t('shell.TerminalPanel.exit', { code: tab.exitCode })})</span>}
               </button>
-              <button className="rounded p-0.5 opacity-60 hover:bg-hover hover:opacity-100" onClick={() => void close(t.id)} title="Sekmeyi kapat">
+              <button className="rounded p-0.5 opacity-60 hover:bg-hover hover:opacity-100" onClick={() => void close(tab.id)} title={t('shell.TerminalPanel.closeTab')}>
                 <X className="size-3" />
               </button>
             </div>
           ))}
         </div>
         <div className="flex items-center">
-          <Button variant="ghost" size="icon-sm" onClick={() => void create(defaultShell, activeProjectId)} title="Yeni terminal">
+          <Button variant="ghost" size="icon-sm" onClick={() => void create(defaultShell, activeProjectId)} title={t('shell.TerminalPanel.newTerminal')}>
             <Plus />
           </Button>
           <Menu>
             <MenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" title="Kabuk seç">
+              <Button variant="ghost" size="icon-sm" title={t('shell.TerminalPanel.pickShell')}>
                 <ChevronDown />
               </Button>
             </MenuTrigger>
             <MenuContent align="end">
-              <MenuLabel>Yeni terminal</MenuLabel>
+              <MenuLabel>{t('shell.TerminalPanel.newTerminal')}</MenuLabel>
               {shells.map((s) => (
                 <MenuItem key={s.id} disabled={!s.available} onSelect={() => void create(s.id, activeProjectId)}>
                   {s.label}
-                  {!s.available && <span className="ml-auto text-[11px] text-subtle">bulunamadı</span>}
+                  {!s.available && <span className="ml-auto text-[11px] text-subtle">{t('shell.Sidebar.missing')}</span>}
                 </MenuItem>
               ))}
             </MenuContent>
@@ -93,24 +95,24 @@ export function TerminalPanel() {
             size="icon-sm"
             disabled={!active || active.exitCode !== null}
             onClick={() => active && void kill(active.id)}
-            title="Süreci sonlandır (alt süreçlerle birlikte)"
+            title={t('shell.TerminalPanel.kill')}
           >
             <OctagonX />
           </Button>
-          <Button variant="ghost" size="icon-sm" disabled={!active} onClick={() => active && void close(active.id)} title="Terminali kapat">
+          <Button variant="ghost" size="icon-sm" disabled={!active} onClick={() => active && void close(active.id)} title={t('shell.TerminalPanel.closeTerminal')}>
             <Trash2 />
           </Button>
-          <Button variant="ghost" size="icon-sm" onClick={() => toggleTerminal(false)} title="Paneli gizle (Ctrl+`)">
+          <Button variant="ghost" size="icon-sm" onClick={() => toggleTerminal(false)} title={t('shell.TerminalPanel.hidePanel')}>
             <X />
           </Button>
         </div>
       </div>
       <div className="relative min-h-0 flex-1">
-        {tabs.map((t) => (
-          <TerminalView key={t.id} id={t.id} active={t.id === activeId} fontSize={fontSize} />
+        {tabs.map((tab) => (
+          <TerminalView key={tab.id} id={tab.id} active={tab.id === activeId} fontSize={fontSize} />
         ))}
         {tabs.length === 0 && (
-          <div className="flex h-full items-center justify-center text-[12px] text-subtle">Açık terminal yok. "+" ile yeni bir terminal açın.</div>
+          <div className="flex h-full items-center justify-center text-[12px] text-subtle">{t('shell.TerminalPanel.empty')}</div>
         )}
       </div>
     </div>

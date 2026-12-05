@@ -16,35 +16,43 @@ import { call, errorMessage } from '../../lib/api'
 import { toast } from '../../stores/toast'
 import { Button } from '../ui/button'
 import { Badge } from '../ui/primitives'
+import { t, useT, type MessageKey } from '../../lib/i18n'
 import { RoutingCell, RoutingDetails, SourceBadge } from './RoutingDetails'
 
-const STATUS: Record<OrchestrationView['status'], { label: string; tone: 'neutral' | 'accent' | 'ok' | 'warn' | 'danger' }> = {
-  analyzing: { label: 'Analiz ediliyor', tone: 'accent' },
-  planning: { label: 'Plan hazırlanıyor', tone: 'accent' },
-  awaiting_approval: { label: 'Onay bekliyor', tone: 'warn' },
-  running: { label: 'Çalışıyor', tone: 'accent' },
-  synthesizing: { label: 'Sonuçlar birleştiriliyor', tone: 'accent' },
-  completed: { label: 'Tamamlandı', tone: 'ok' },
-  failed: { label: 'Kısmen/başarısız', tone: 'danger' },
-  cancelled: { label: 'İptal edildi', tone: 'neutral' },
-  rejected: { label: 'Plan reddedildi', tone: 'neutral' }
+const STATUS: Record<OrchestrationView['status'], { label: MessageKey; tone: 'neutral' | 'accent' | 'ok' | 'warn' | 'danger' }> = {
+  analyzing: { label: 'agents.OrchestrationPanel.status.analyzing', tone: 'accent' },
+  planning: { label: 'agents.OrchestrationPanel.status.planning', tone: 'accent' },
+  awaiting_approval: { label: 'agents.OrchestrationPanel.status.awaiting_approval', tone: 'warn' },
+  running: { label: 'agents.OrchestrationPanel.status.running', tone: 'accent' },
+  synthesizing: { label: 'agents.OrchestrationPanel.status.synthesizing', tone: 'accent' },
+  completed: { label: 'agents.OrchestrationPanel.status.completed', tone: 'ok' },
+  failed: { label: 'agents.OrchestrationPanel.status.failed', tone: 'danger' },
+  cancelled: { label: 'agents.OrchestrationPanel.status.cancelled', tone: 'neutral' },
+  rejected: { label: 'agents.OrchestrationPanel.status.rejected', tone: 'neutral' }
 }
 
-const TASK_STATUS: Record<PlanTask['status'], { label: string; tone: 'neutral' | 'accent' | 'ok' | 'warn' | 'danger' }> = {
-  pending: { label: 'Bekliyor', tone: 'neutral' },
-  running: { label: 'Çalışıyor', tone: 'accent' },
-  completed: { label: 'Tamamlandı', tone: 'ok' },
-  failed: { label: 'Başarısız', tone: 'danger' },
-  cancelled: { label: 'İptal', tone: 'neutral' },
-  skipped: { label: 'Atlandı', tone: 'warn' },
-  unsupported: { label: 'Desteklenmiyor', tone: 'warn' }
+const TASK_STATUS: Record<PlanTask['status'], { label: MessageKey; tone: 'neutral' | 'accent' | 'ok' | 'warn' | 'danger' }> = {
+  pending: { label: 'agents.OrchestrationPanel.taskStatus.pending', tone: 'neutral' },
+  running: { label: 'agents.OrchestrationPanel.taskStatus.running', tone: 'accent' },
+  completed: { label: 'agents.OrchestrationPanel.taskStatus.completed', tone: 'ok' },
+  failed: { label: 'agents.OrchestrationPanel.taskStatus.failed', tone: 'danger' },
+  cancelled: { label: 'agents.OrchestrationPanel.taskStatus.cancelled', tone: 'neutral' },
+  skipped: { label: 'agents.OrchestrationPanel.taskStatus.skipped', tone: 'warn' },
+  unsupported: { label: 'agents.OrchestrationPanel.taskStatus.unsupported', tone: 'warn' }
 }
 
-const ROLE: Record<PlanTask['role'], string> = { research: 'Araştırma', code: 'Kod', test: 'Test', review: 'İnceleme', creative: 'Yaratıcı' }
+const ROLE: Record<PlanTask['role'], MessageKey> = {
+  research: 'agents.OrchestrationPanel.role.research',
+  code: 'agents.OrchestrationPanel.role.code',
+  test: 'agents.OrchestrationPanel.role.test',
+  review: 'agents.OrchestrationPanel.role.review',
+  creative: 'agents.OrchestrationPanel.role.creative'
+}
 
-const money = (v: number | null | undefined): string => (v === null || v === undefined ? 'bilinmiyor' : formatCost(v))
+const money = (v: number | null | undefined): string => (v === null || v === undefined ? t('agents.OrchestrationPanel.unknown') : formatCost(v))
 
 export function OrchestrationCard({ o, compact, embedded }: { o: OrchestrationView; compact?: boolean; /** Sohbet kartının içinde: kendi çerçevesi, başlığı ve onay düğmeleri yok */ embedded?: boolean }) {
+  const tr = useT()
   const decide = useOrchestrator((s) => s.decide)
   const [open, setOpen] = useState<string | null>(null)
   const [centralOpen, setCentralOpen] = useState(false)
@@ -58,7 +66,7 @@ export function OrchestrationCard({ o, compact, embedded }: { o: OrchestrationVi
   const stop = async (id: string): Promise<void> => {
     try {
       const r = await call('agents:control', { id, action: 'cancel' })
-      if (!r.ok) toast.error('Ajan zaten bitmiş.')
+      if (!r.ok) toast.error(tr('agents.OrchestrationPanel.alreadyDone'))
     } catch (err) {
       toast.error(errorMessage(err))
     }
@@ -69,42 +77,45 @@ export function OrchestrationCard({ o, compact, embedded }: { o: OrchestrationVi
         <Network className="size-4 text-accent" />
         <b>Orchestrator</b>
         <Badge tone={st.tone}>
-          <span data-testid="orchestration-status">{st.label}</span>
+          <span data-testid="orchestration-status">{tr(st.label)}</span>
         </Badge>
-        <span className="text-muted" title="Merkezi model (görev başındaki anlık görüntü)">
+        <span className="text-muted" title={tr('agents.OrchestrationPanel.centralTitle')}>
           {central}
         </span>
-        {o.mode === 'direct' && <Badge>Doğrudan (alt ajan yok)</Badge>}
-        {o.mode === 'delegate' && <Badge tone="accent">{o.tasks.length} görev</Badge>}
+        {o.mode === 'direct' && <Badge>{tr('agents.OrchestrationPanel.direct')}</Badge>}
+        {o.mode === 'delegate' && <Badge tone="accent">{tr('agents.OrchestrationPanel.taskCount', { n: o.tasks.length })}</Badge>}
       </div>
       {a && (
         <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 px-3 py-2 text-muted sm:grid-cols-4">
           <span>
-            Tür: <b className="text-fg">{ORCHESTRATOR_CATEGORY_LABEL[a.taskType]}</b>
+            {tr('agents.OrchestrationPanel.type')} <b className="text-fg">{ORCHESTRATOR_CATEGORY_LABEL[a.taskType]}</b>
           </span>
           <span>
-            Karmaşıklık: <b className="text-fg">{a.complexity === 'simple' ? 'basit' : a.complexity === 'moderate' ? 'orta' : 'karmaşık'}</b>
+            {tr('agents.OrchestrationPanel.complexity')}{' '}
+            <b className="text-fg">
+              {a.complexity === 'simple' ? tr('agents.OrchestrationPanel.simple') : a.complexity === 'moderate' ? tr('agents.OrchestrationPanel.moderate') : tr('agents.OrchestrationPanel.complex')}
+            </b>
           </span>
           <span>
-            Tahmini bağlam: <b className="text-fg">{formatTokens(a.estimatedContextTokens)}</b>
+            {tr('agents.OrchestrationPanel.context')} <b className="text-fg">{formatTokens(a.estimatedContextTokens)}</b>
           </span>
           <span>
-            Gizlilik: <b className="text-fg">{a.privacy === 'local_only' ? 'yalnızca yerel' : 'bulut serbest'}</b>
+            {tr('agents.OrchestrationPanel.privacy')} <b className="text-fg">{a.privacy === 'local_only' ? tr('agents.OrchestrationPanel.localOnly') : tr('agents.OrchestrationPanel.cloudOk')}</b>
           </span>
           {!compact && (
             <span className="col-span-full">
-              Yetenekler: {a.requiredCapabilities.join(', ') || '—'}
-              {a.unsupported.length > 0 && <span className="text-warn"> · kullanılamayan: {a.unsupported.join(', ')}</span>}
+              {tr('agents.OrchestrationPanel.capabilities', { caps: a.requiredCapabilities.join(', ') || '—' })}
+              {a.unsupported.length > 0 && <span className="text-warn"> {tr('agents.OrchestrationPanel.unavailable', { list: a.unsupported.join(', ') })}</span>}
             </span>
           )}
-          {!compact && <span className="col-span-full">Beklenen çıktı: {a.expectedOutput}</span>}
+          {!compact && <span className="col-span-full">{tr('agents.OrchestrationPanel.expectedOutput', { text: a.expectedOutput })}</span>}
         </div>
       )}
       {o.centralRouting && (
         <div className="px-3 pb-2" data-testid="central-routing">
           <button className="flex flex-wrap items-center gap-1 text-left text-muted hover:text-accent" onClick={() => setCentralOpen(!centralOpen)}>
             {centralOpen ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-            Merkezi model kararı: <b className="text-fg">{o.centralRouting.modelLabel ?? central}</b>
+            {tr('agents.OrchestrationPanel.centralDecision')} <b className="text-fg">{o.centralRouting.modelLabel ?? central}</b>
             <SourceBadge source={o.centralRouting.source} />
           </button>
           {centralOpen && <RoutingDetails r={o.centralRouting} />}
@@ -117,12 +128,12 @@ export function OrchestrationCard({ o, compact, embedded }: { o: OrchestrationVi
             <thead className="text-left text-[11px] text-muted">
               <tr>
                 <th className="py-1 pr-2">ID</th>
-                <th className="pr-2">Görev</th>
-                <th className="pr-2">Ajan</th>
-                <th className="pr-2">Model</th>
-                <th className="pr-2">Bağımlılık</th>
-                <th className="pr-2">Durum</th>
-                <th className="pr-2 text-right">Tahmini / gerçek</th>
+                <th className="pr-2">{tr('agents.OrchestrationPanel.thTask')}</th>
+                <th className="pr-2">{tr('agents.OrchestrationPanel.thAgent')}</th>
+                <th className="pr-2">{tr('agents.OrchestrationPanel.thModel')}</th>
+                <th className="pr-2">{tr('agents.OrchestrationPanel.thDeps')}</th>
+                <th className="pr-2">{tr('agents.OrchestrationPanel.thStatus')}</th>
+                <th className="pr-2 text-right">{tr('agents.OrchestrationPanel.thEstActual')}</th>
                 <th />
               </tr>
             </thead>
@@ -141,34 +152,34 @@ export function OrchestrationCard({ o, compact, embedded }: { o: OrchestrationVi
                         </button>
                       </td>
                       <td className="pr-2 whitespace-nowrap">
-                        {ROLE[t.role]} <span className="text-muted">({t.assignedAgent})</span>
+                        {tr(ROLE[t.role])} <span className="text-muted">({t.assignedAgent})</span>
                       </td>
                       <td className="pr-2 text-muted" title={t.modelNote ?? undefined}>
                         {t.routing ? (
                           <RoutingCell r={t.routing} />
                         ) : (
                           <>
-                            {t.preferredModel ? t.preferredModel.modelId : 'merkezi'}
+                            {t.preferredModel ? t.preferredModel.modelId : tr('agents.OrchestrationPanel.central')}
                             {t.modelNote && ' *'}
                           </>
                         )}
                       </td>
                       <td className="pr-2 text-muted">{t.dependencies.join(', ') || '—'}</td>
                       <td className="pr-2">
-                        <Badge tone={ts.tone}>{ts.label}</Badge>
+                        <Badge tone={ts.tone}>{tr(ts.label)}</Badge>
                       </td>
                       <td className="pr-2 text-right whitespace-nowrap text-muted">
                         {money(t.estimatedCostUsd)} / {actual ? money(actual.costUsd) : '—'}
                       </td>
                       <td className="whitespace-nowrap text-right">
                         {t.status === 'running' && t.agentId && (
-                          <Button data-testid="task-stop" size="sm" variant="danger" onClick={() => void stop(t.agentId!)} title="Yalnızca bu alt ajanı durdurur">
-                            <Square /> Durdur
+                          <Button data-testid="task-stop" size="sm" variant="danger" onClick={() => void stop(t.agentId!)} title={tr('agents.OrchestrationPanel.stopTitle')}>
+                            <Square /> {tr('agents.OrchestrationPanel.stop')}
                           </Button>
                         )}
                         {t.agentId && !compact && (
                           <Button size="sm" variant="ghost" onClick={() => openAgent(t.agentId!)}>
-                            Ajan
+                            {tr('agents.OrchestrationPanel.agentBtn')}
                           </Button>
                         )}
                       </td>
@@ -178,8 +189,8 @@ export function OrchestrationCard({ o, compact, embedded }: { o: OrchestrationVi
                         <td />
                         <td colSpan={7} className="pb-2 text-muted">
                           <p className="whitespace-pre-wrap text-fg">{t.description}</p>
-                          <p>Beklenen çıktı: {t.expectedOutput}</p>
-                          <p>Tamamlanma ölçütü: {t.completionCriteria}</p>
+                          <p>{tr('agents.OrchestrationPanel.expectedOutput', { text: t.expectedOutput })}</p>
+                          <p>{tr('agents.OrchestrationPanel.criteria', { text: t.completionCriteria })}</p>
                           {t.modelNote && <p className="text-warn">{t.modelNote}</p>}
                           {t.error && <p className="text-danger">{t.error}</p>}
                           {t.routing && <RoutingDetails r={t.routing} o={o} t={t} />}
@@ -195,22 +206,22 @@ export function OrchestrationCard({ o, compact, embedded }: { o: OrchestrationVi
         </div>
       )}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-3 py-2 text-muted">
-        <TokenSummary t={o.usage.central} label="Merkezi" testid="orch-usage-central" />
-        <TokenSummary t={o.usage.subagents} label="Alt ajanlar" testid="orch-usage-subagents" />
+        <TokenSummary t={o.usage.central} label={tr('agents.OrchestrationPanel.usageCentral')} testid="orch-usage-central" />
+        <TokenSummary t={o.usage.subagents} label={tr('agents.OrchestrationPanel.usageSubagents')} testid="orch-usage-subagents" />
         <span data-testid="orchestration-total">
-          Toplam: {formatCost(o.usage.total.costUsd)}
-          {o.usage.total.unknownCostCalls > 0 && ` (+${o.usage.total.unknownCostCalls} fiyatı bilinmeyen çağrı)`}
+          {tr('agents.OrchestrationPanel.total', { cost: formatCost(o.usage.total.costUsd) })}
+          {o.usage.total.unknownCostCalls > 0 && ` ${tr('agents.OrchestrationPanel.unknownPriced', { n: o.usage.total.unknownCostCalls })}`}
         </span>
-        <span>Tahmini: {money(o.estimatedCostUsd)}</span>
-        {o.budgetUsd !== null && <span>Görev bütçesi: {formatCost(o.budgetUsd)}</span>}
+        <span>{tr('agents.OrchestrationPanel.estimated', { cost: money(o.estimatedCostUsd) })}</span>
+        {o.budgetUsd !== null && <span>{tr('agents.OrchestrationPanel.taskBudget', { cost: formatCost(o.budgetUsd) })}</span>}
         {o.error && <span className="text-danger">{o.error}</span>}
         {o.status === 'awaiting_approval' && !embedded && (
           <span className="ml-auto flex gap-2">
             <Button data-testid="plan-approve" size="sm" variant="primary" onClick={() => void decide(o.id, 'approve')}>
-              <Check /> Planı onayla
+              <Check /> {tr('agents.OrchestrationPanel.approvePlan')}
             </Button>
             <Button data-testid="plan-reject" size="sm" variant="danger" onClick={() => void decide(o.id, 'reject')}>
-              <X /> Reddet
+              <X /> {tr('agents.OrchestrationPanel.reject')}
             </Button>
           </span>
         )}
@@ -238,8 +249,9 @@ function TaskIcon({ status }: { status: PlanTask['status'] }) {
 
 /** Çalışan alt ajanın canlı adımları (Claude'daki gibi: yapılanlar ✓, o an yapılan dönen simge) */
 function LiveSteps({ agentId, running }: { agentId: string; running: boolean }) {
+  const tr = useT()
   const live = useAgentLive((s) => s.byId[agentId])
-  if (!live) return running ? <p className="ml-[26px] mt-0.5 text-[11.5px] text-subtle">Başlatılıyor…</p> : null
+  if (!live) return running ? <p className="ml-[26px] mt-0.5 text-[11.5px] text-subtle">{tr('agents.OrchestrationPanel.starting')}</p> : null
   const steps: LiveStep[] = running ? live.steps : live.steps.slice(-3)
   const action = live.agent.currentAction
   const showAction = running && action && !steps.some((x) => x.status === 'running')
@@ -267,6 +279,7 @@ const ACTIVE: ReadonlyArray<OrchestrationView['status']> = ['analyzing', 'planni
 export const ORCH_ACTIVE = ACTIVE
 
 export function ChatOrchestration({ o }: { o: OrchestrationView }) {
+  const tr = useT()
   const decide = useOrchestrator((s) => s.decide)
   const tools = useChat((s) => s.tools[o.sessionId])
   const [details, setDetails] = useState(false)
@@ -279,7 +292,7 @@ export function ChatOrchestration({ o }: { o: OrchestrationView }) {
   const stop = async (id: string): Promise<void> => {
     try {
       const r = await call('agents:control', { id, action: 'cancel' })
-      if (!r.ok) toast.error('Ajan zaten bitmiş.')
+      if (!r.ok) toast.error(tr('agents.OrchestrationPanel.alreadyDone'))
     } catch (err) {
       toast.error(errorMessage(err))
     }
@@ -287,10 +300,10 @@ export function ChatOrchestration({ o }: { o: OrchestrationView }) {
   return (
     <div data-testid="orchestration-card" data-status={o.status} className="cp-fade-in rounded-xl border border-border bg-panel px-4 py-3 text-[13px]">
       <div className="mb-1.5 flex items-center gap-2">
-        <span className="text-[11.5px] font-medium uppercase tracking-wide text-subtle">Plan</span>
+        <span className="text-[11.5px] font-medium uppercase tracking-wide text-subtle">{tr('agents.OrchestrationPanel.plan')}</span>
         <span data-testid="orchestration-status" className={cn('text-[11.5px]', st.tone === 'warn' ? 'text-warning' : st.tone === 'danger' ? 'text-danger' : st.tone === 'ok' ? 'text-success' : 'text-subtle')}>
           {active && o.status !== 'awaiting_approval' && <Loader2 className="mr-1 inline size-3 animate-spin" />}
-          {st.label}
+          {tr(st.label)}
         </span>
         {o.tasks.length > 0 && (
           <span className="ml-auto flex items-center gap-2 text-[11.5px] text-subtle tabular-nums">
@@ -301,7 +314,7 @@ export function ChatOrchestration({ o }: { o: OrchestrationView }) {
           </span>
         )}
         <button data-testid="plan-details-toggle" className={cn('text-[11.5px] text-accent hover:underline', o.tasks.length === 0 && 'ml-auto')} onClick={() => setDetails(!details)}>
-          {details ? 'Sade görünüm' : 'Ayrıntılar'}
+          {details ? tr('agents.OrchestrationPanel.simpleView') : tr('agents.OrchestrationPanel.details')}
         </button>
       </div>
       {o.summary && <p className="mb-2 text-muted">{o.summary}</p>}
@@ -320,13 +333,13 @@ export function ChatOrchestration({ o }: { o: OrchestrationView }) {
                   <button className="min-w-0 flex-1 text-left" onClick={() => setOpen(open === t.id ? null : t.id)}>
                     <span className={cn(t.status === 'running' && 'cp-shimmer font-medium', (t.status === 'completed' || t.status === 'pending') && 'text-muted')}>{t.title}</span>
                     <span className="ml-1.5 text-[11.5px] text-subtle">
-                      · {ROLE[t.role]}
+                      · {tr(ROLE[t.role])}
                       {model ? ` · ${model}` : ''}
                     </span>
                   </button>
                   {t.status === 'running' && t.agentId && (
-                    <button data-testid="task-stop" className="shrink-0 text-[11.5px] text-subtle hover:text-danger" onClick={() => void stop(t.agentId!)} title="Yalnızca bu alt ajanı durdurur">
-                      <Square className="inline size-3" /> Durdur
+                    <button data-testid="task-stop" className="shrink-0 text-[11.5px] text-subtle hover:text-danger" onClick={() => void stop(t.agentId!)} title={tr('agents.OrchestrationPanel.stopTitle')}>
+                      <Square className="inline size-3" /> {tr('agents.OrchestrationPanel.stop')}
                     </button>
                   )}
                 </div>
@@ -335,7 +348,7 @@ export function ChatOrchestration({ o }: { o: OrchestrationView }) {
                 {open === t.id && (
                   <div className="ml-[26px] mt-1 space-y-1 text-[12px] text-muted">
                     <p className="whitespace-pre-wrap text-fg">{t.description}</p>
-                    <p>Beklenen çıktı: {t.expectedOutput}</p>
+                    <p>{tr('agents.OrchestrationPanel.expectedOutput', { text: t.expectedOutput })}</p>
                     {t.result && <pre data-testid="task-result" className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-panel-2 p-2 text-[11.5px] text-fg">{t.result}</pre>}
                   </div>
                 )}
@@ -353,13 +366,13 @@ export function ChatOrchestration({ o }: { o: OrchestrationView }) {
       )}
       {o.status === 'awaiting_approval' && (
         <div data-testid="plan-approval" className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-2.5">
-          <span className="text-[12.5px] text-muted">Bu planı uygulayayım mı?</span>
+          <span className="text-[12.5px] text-muted">{tr('agents.OrchestrationPanel.applyQuestion')}</span>
           <span className="ml-auto flex gap-2">
             <Button data-testid="plan-approve" size="sm" variant="primary" onClick={() => void decide(o.id, 'approve')}>
-              <Check /> Onayla
+              <Check /> {tr('agents.OrchestrationPanel.approve')}
             </Button>
             <Button data-testid="plan-reject" size="sm" variant="ghost" onClick={() => void decide(o.id, 'reject')}>
-              <X /> Reddet
+              <X /> {tr('agents.OrchestrationPanel.reject')}
             </Button>
           </span>
         </div>
@@ -367,7 +380,7 @@ export function ChatOrchestration({ o }: { o: OrchestrationView }) {
       {(o.error || o.usage.total.calls > 0) && (
         <div className="mt-2 flex flex-wrap gap-x-3 text-[11.5px] text-subtle">
           {o.error && <span className="text-danger">{o.error}</span>}
-          {o.usage.total.calls > 0 && <TokenSummary t={o.usage.total} label="Kullanım" testid="orch-usage-total" />}
+          {o.usage.total.calls > 0 && <TokenSummary t={o.usage.total} label={tr('agents.OrchestrationPanel.usage')} testid="orch-usage-total" />}
         </div>
       )}
     </div>
@@ -388,12 +401,13 @@ export function OrchestrationForAgent({ agent }: { agent: AgentView }) {
 
 /** Ajan Yönetim Merkezi: seçili oturumun orchestration geçmişi */
 export function OrchestrationList({ sessionId }: { sessionId: string }) {
+  const tr = useT()
   const list = useOrchestrator((s) => s.bySession[sessionId])
   const load = useOrchestrator((s) => s.load)
   useEffect(() => {
     void load(sessionId)
   }, [sessionId, load])
-  if (!list?.length) return <p className="text-[12.5px] text-muted">Bu sohbette orchestrator kaydı yok.</p>
+  if (!list?.length) return <p className="text-[12.5px] text-muted">{tr('agents.OrchestrationPanel.noRecord')}</p>
   return (
     <div data-testid="orchestration-list" className="space-y-3">
       {list.slice(0, 10).map((o) => (

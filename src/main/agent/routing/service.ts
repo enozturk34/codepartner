@@ -11,6 +11,7 @@ import { analyzeTask } from './analyze'
 import { selectModel } from './select'
 import { pinFor, profileFor } from './profiles'
 import { formatResetTime, parseDailyQuota, type DailyQuotaInfo } from './fallback'
+import { mt } from '../orchestrator/i18n'
 
 export interface RouterDeps {
   repos: Repos
@@ -47,7 +48,7 @@ const REGISTRY_TTL_MS = 30_000
 const ACCOUNT_BLOCK_TTL_MS = 60 * 60_000
 /** Yanıt vermeyen (bağlantı/akış zaman aşımı) bulut modeli bu süre boyunca otomatik seçilmez (1.0.0) */
 const UNRESPONSIVE_TTL_MS = 15 * 60_000
-const STREAM_TIMEOUT_RE = /bağlantı zaman aşımı|akış zaman aşımı/i
+const STREAM_TIMEOUT_RE = /bağlantı zaman aşımı|akış zaman aşımı|connection timeout|stream timeout/i
 
 /** OpenRouter: hesabın gizlilik/veri politikası modelin uç noktalarını engelledi (HTTP 404, "guardrail restrictions and data policy") */
 export const ACCOUNT_POLICY_RE = /guardrail restrictions and data policy|data policy|training violation \(account settings\)/i
@@ -107,8 +108,8 @@ export class ModelRouter {
     if (!ACCOUNT_POLICY_RE.test(message)) return false
     const at = Date.now()
     const short = message.replace(/\s+/g, ' ').slice(0, 160)
-    this.accountBlocked.set(`${ref.providerId}/${ref.modelId}`, { reason: `Hesap ayarı bu modeli engelliyor (${short})`, at })
-    if (FREE_TRAINING_RE.test(message)) this.freeBlocked.set(ref.providerId, { reason: 'Sağlayıcı hesabınızın gizlilik ayarı ücretsiz (girdileri eğitimde kullanabilen) modelleri engelliyor', at })
+    this.accountBlocked.set(`${ref.providerId}/${ref.modelId}`, { reason: mt('mm1.svc.accountBlocks', { detail: short }), at })
+    if (FREE_TRAINING_RE.test(message)) this.freeBlocked.set(ref.providerId, { reason: mt('mm1.svc.freeBlocked'), at })
     return true
   }
 
@@ -119,7 +120,7 @@ export class ModelRouter {
    */
   markUnresponsive(ref: ModelRef, message: string): boolean {
     if (!STREAM_TIMEOUT_RE.test(message)) return false
-    this.unresponsive.set(`${ref.providerId}/${ref.modelId}`, { reason: `Model yanıt vermedi (${message.replace(/\s+/g, ' ').slice(0, 120)}); 15 dk otomatik seçilmez`, at: Date.now() })
+    this.unresponsive.set(`${ref.providerId}/${ref.modelId}`, { reason: mt('mm1.svc.unresponsive', { detail: message.replace(/\s+/g, ' ').slice(0, 120) }), at: Date.now() })
     return true
   }
 
@@ -150,7 +151,7 @@ export class ModelRouter {
   quotaReason(ref: ModelRef, free: boolean): string | null {
     if (!free && !/:free$/i.test(ref.modelId)) return null
     const at = this.freeQuotaResetAt(ref.providerId)
-    return at ? `Günlük ücretsiz model kotası doldu; ${formatResetTime(at)} civarında sıfırlanır` : null
+    return at ? mt('mm1.svc.quotaReason', { time: formatResetTime(at) }) : null
   }
 
   /** Yanıt vermeme engeli (yoksa null) */
@@ -219,7 +220,7 @@ export class ModelRouter {
       current: i.current ?? null,
       budget: i.budget
     })
-    if (pinNote) d.rationale.push(`Rolün sabit modeli kullanılmadı: ${pinNote}`)
+    if (pinNote) d.rationale.push(mt('mm1.svc.pinNotUsed', { note: pinNote }))
     return d
   }
 
@@ -231,17 +232,17 @@ export class ModelRouter {
     const s = this.d.settings()
     const r = this.d.repos
     const limits: Array<{ v: number; label: string }> = []
-    if (s.router.maxCostPerTaskUsd !== null) limits.push({ v: s.router.maxCostPerTaskUsd, label: 'Görev başına maliyet sınırı' })
+    if (s.router.maxCostPerTaskUsd !== null) limits.push({ v: s.router.maxCostPerTaskUsd, label: mt('mm1.svc.budgetPerTask') })
     if (ctx.taskBudgetUsd !== null) {
       const spent = r.usage.spendByRuns([ctx.requestId]).costUsd
-      limits.push({ v: Math.max(0, ctx.taskBudgetUsd - spent - ctx.reservedUsd), label: 'Görev bütçesi (kalan)' })
+      limits.push({ v: Math.max(0, ctx.taskBudgetUsd - spent - ctx.reservedUsd), label: mt('mm1.svc.budgetTaskRemaining') })
     }
     for (const b of r.budgets.list()) {
       if (!b.enabled || !b.limitUsd) continue
       if (b.scope === 'session' && b.scopeId !== ctx.sessionId) continue
       if (b.scope === 'project' && b.scopeId !== ctx.projectId) continue
       const spent = b.scope === 'agent' ? 0 : b.scope === 'session' ? r.usage.spend({ sessionId: ctx.sessionId }).costUsd : b.scope === 'project' ? r.usage.spend({ projectId: ctx.projectId! }).costUsd : r.usage.spend({ since: startOfToday() }).costUsd
-      const label = b.scope === 'session' ? 'Oturum bütçesi (kalan)' : b.scope === 'project' ? 'Proje bütçesi (kalan)' : b.scope === 'daily' ? 'Günlük bütçe (kalan)' : 'Ajan başına bütçe'
+      const label = mt(b.scope === 'session' ? 'mm1.svc.budgetSession' : b.scope === 'project' ? 'mm1.svc.budgetProject' : b.scope === 'daily' ? 'mm1.svc.budgetDaily' : 'mm1.svc.budgetAgent')
       limits.push({ v: Math.max(0, b.limitUsd - spent), label })
     }
     if (!limits.length) return { limitUsd: null, label: null }

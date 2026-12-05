@@ -1430,19 +1430,19 @@ try {
   await step('Uzman model seçimi (10.5): yetenek kaydı kaynak etiketli; görev başına model, gerekçe ve alternatifler; manuel değişiklik; karar kaydı ve Ajan Merkezi', async () => {
     await page.getByRole('button', { name: 'Ayarlar', exact: true }).click()
     await page.getByRole('button', { name: 'Uzman model seçimi', exact: true }).click()
-    const reg = page.getByTestId('routing-registry')
-    await reg.locator('[data-testid="registry-row"][data-model="gemma4:12b"]').waitFor({ timeout: 15000 })
-    // Ollama /api/show'dan gelen tool calling "Provider Verified"
-    assert.equal(await reg.locator('[data-model="gemma4:12b"] [data-cap="tool_calling"] [data-source]').getAttribute('data-source'), 'provider_verified')
-    // Kurulu olmayan görsel motoru kayıtta var ama kullanılamaz
-    await page.getByText('Yalnızca kullanılabilir').click()
-    assert.equal(await reg.locator('[data-model="image:z-image-turbo"]').getAttribute('data-available'), 'false')
+    // 1.0.11: Ağırlıklar ve Model Yetenek Kaydı arayüzden kaldırıldı; kayıt yalnızca IPC üzerinden doğrulanır
+    assert.equal(await page.getByTestId('routing-registry').count(), 0)
+    await page.getByTestId('routing-pin-senior_coder').waitFor({ timeout: 15000 })
+    // Seçenekler routing:registry yanıtıyla asenkron dolar (önceden kayıt bölümünü beklemek bunu dolaylı sağlıyordu)
+    await page.getByTestId('routing-pin-senior_coder').locator('option').nth(1).waitFor({ state: 'attached', timeout: 15000 })
     assert.ok((await page.getByTestId('routing-pin-senior_coder').locator('option').count()) >= 2, 'sabitleme listesi dinamik')
     await page.screenshot({ path: path.join(shots, '39-routing-registry.png') })
     const registry = await page.evaluate(async () => {
       const r = await window.codepartner.invoke('routing:registry', {})
       return r.ok ? r.data.map((e) => ({ id: `${e.ref.providerId}|${e.ref.modelId}`, kind: e.kind, available: e.available, locality: e.locality, tier: e.tier })) : []
     })
+    const g = registry.find((e) => e.id.endsWith('|gemma4:12b'))
+    assert.ok(g, 'kayıtta gemma4:12b var')
     assert.ok(!registry.some((e) => e.id.startsWith('local-media|') && e.available), 'medya motorları bu E2E kullanıcı verisinde kurulu değil')
     await page.evaluate(() => window.codepartner.invoke('settings:update', { orchestrator: { enabled: true, planApproval: 'ask', centralModel: null }, routing: { enabled: true } }))
     await page.getByRole('button', { name: 'Sohbete dön' }).click()

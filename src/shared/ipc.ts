@@ -83,6 +83,7 @@ import type { PinnableRole, RegistryEntry, RoutingDecision, RoutingDecisionRecor
 import type { EffectiveMode, FreeCatalogView, GuardEventView, ModeUsageReport, ModesSettings, OperatingMode } from './mode-types'
 import type { ResourceEvent, ResourceSettings, ResourceStatus, VramAdvice, VramEstimate } from './resource-types'
 import type { CreativeHealth, CreativeRouteDecision, CreativeStatus, CreativeTask } from './creative-types'
+import type { PMActionResult, PMChange, PMChangesPreview, PMFileContent, PMFileDiff, PMFilePreview, PMHistoryDetail, PMOverview } from './project-memory-types'
 
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string }
 
@@ -146,7 +147,8 @@ export interface InvokeMap {
   }
   'customProviders:remove': { in: { id: ProviderId }; out: void }
 
-  'chat:send': { in: { sessionId: string; content: string; attachments?: string[] }; out: { requestId: string; interjected: boolean } }
+  /** immediate: görev çalışıyorsa sıraya almak yerine mevcut adımı keser ve mesajla hemen yeniden başlar ("Şimdi gönder") */
+  'chat:send': { in: { sessionId: string; content: string; attachments?: string[]; immediate?: boolean }; out: { requestId: string; interjected: boolean } }
   /** 1.0.2: dosya seçme penceresiyle ek (birden çok dosya; reddedilenler gerekçesiyle) */
   'attachments:pick': { in: void; out: { items: ChatAttachmentDraft[]; errors: string[] } }
   /** Sürükle-bırak / yapıştırma: dosya içeriği base64 */
@@ -198,6 +200,22 @@ export interface InvokeMap {
   'memory:add': { in: { projectId: string; kind: 'fact' | 'instruction'; content: string }; out: MemoryItem }
   'memory:update': { in: { id: string; content: string }; out: MemoryItem }
   'memory:remove': { in: { id: string }; out: void }
+
+  // ---------- Proje Hafızası paneli (dosya tabanlı: talimatlar, .codepartner, öneriler, geçmiş) ----------
+  'projectMemory:overview': { in: { projectId: string }; out: PMOverview }
+  'projectMemory:readFile': { in: { projectId: string; path: string }; out: PMFileContent }
+  'projectMemory:previewFile': { in: { projectId: string; path: string; content: string }; out: PMFilePreview }
+  /** baseHash: düzenleme başladığındaki içerik özeti (dosya arada değiştiyse PM_STALE_BASE); kritikse confirmed gerekir */
+  'projectMemory:writeFile': { in: { projectId: string; path: string; content: string; baseHash: string | null; confirmed?: boolean }; out: PMActionResult }
+  'projectMemory:previewChanges': { in: { projectId: string; changes: PMChange[] }; out: PMChangesPreview }
+  'projectMemory:applyChanges': { in: { projectId: string; changes: PMChange[]; reason?: string; confirmed?: boolean }; out: PMActionResult }
+  'projectMemory:approve': { in: { projectId: string; id: string; force?: boolean; confirmed?: boolean }; out: PMActionResult }
+  'projectMemory:reject': { in: { projectId: string; id: string }; out: { ok: boolean } }
+  'projectMemory:editProposal': { in: { projectId: string; id: string; changes: PMChange[]; confirmed?: boolean }; out: PMActionResult }
+  'projectMemory:historyDetail': { in: { projectId: string; id: string }; out: PMHistoryDetail }
+  'projectMemory:undo': { in: { projectId: string; id: string; force?: boolean; confirmed?: boolean }; out: PMActionResult }
+  'projectMemory:externalDiff': { in: { projectId: string; path: string }; out: PMFileDiff }
+  'projectMemory:acceptExternal': { in: { projectId: string; path: string }; out: { ok: boolean } }
 
   'mcp:list': { in: void; out: { servers: McpServerConfig[]; status: McpServerStatus[] } }
   'mcp:save': {
@@ -379,6 +397,7 @@ export interface InvokeMap {
   'creative:status': { in: { rescan?: boolean }; out: CreativeStatus }
   /** deep: gerçek küçük bir çalıştırma (ör. 1 kare oluşturma) */
   'creative:check': { in: { id: string; deep: boolean }; out: CreativeHealth }
+  'creative:install': { in: { id: string }; out: { ok: boolean; detail: string } }
   'creative:setEnabled': { in: { id: string; enabled: boolean }; out: CreativeStatus }
   /** Manual modda görev için kullanıcının seçtiği yetenek (null = seçimi kaldır) */
   'creative:setManual': { in: { task: CreativeTask; id: string | null }; out: CreativeStatus }
@@ -494,6 +513,19 @@ export const INVOKE_CHANNELS = [
   'memory:add',
   'memory:update',
   'memory:remove',
+  'projectMemory:overview',
+  'projectMemory:readFile',
+  'projectMemory:previewFile',
+  'projectMemory:writeFile',
+  'projectMemory:previewChanges',
+  'projectMemory:applyChanges',
+  'projectMemory:approve',
+  'projectMemory:reject',
+  'projectMemory:editProposal',
+  'projectMemory:historyDetail',
+  'projectMemory:undo',
+  'projectMemory:externalDiff',
+  'projectMemory:acceptExternal',
   'mcp:list',
   'mcp:save',
   'mcp:remove',
@@ -599,6 +631,7 @@ export const INVOKE_CHANNELS = [
   'resources:advise',
   'creative:status',
   'creative:check',
+  'creative:install',
   'creative:setEnabled',
   'creative:setManual',
   'creative:route',

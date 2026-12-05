@@ -2,6 +2,7 @@ import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import type { Message, ModelInfo } from '@shared/types'
 import { estimateTextTokens } from '@shared/token-estimate'
+import { t, useLang } from './i18n'
 
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs))
@@ -25,15 +26,16 @@ export function formatTokens(n: number): string {
   return String(n)
 }
 
-const rtf = new Intl.RelativeTimeFormat('tr', { numeric: 'auto' })
 export function relativeTime(ts: number): string {
+  const lang = useLang.getState().lang
+  const rtf = new Intl.RelativeTimeFormat(lang, { numeric: 'auto' })
   const diff = (ts - Date.now()) / 1000
   const abs = Math.abs(diff)
-  if (abs < 60) return 'az önce'
+  if (abs < 60) return t('misc.utils.justNow')
   if (abs < 3600) return rtf.format(Math.round(diff / 60), 'minute')
   if (abs < 86400) return rtf.format(Math.round(diff / 3600), 'hour')
   if (abs < 86400 * 7) return rtf.format(Math.round(diff / 86400), 'day')
-  return new Date(ts).toLocaleDateString('tr-TR')
+  return new Date(ts).toLocaleDateString(lang === 'en' ? 'en-US' : 'tr-TR')
 }
 
 /**

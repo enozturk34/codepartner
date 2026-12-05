@@ -6,23 +6,26 @@ import { useChat } from '../../stores/chat'
 import { cn } from '../../lib/utils'
 import { useOrchestrator } from '../../stores/orchestrator'
 import { useAgentLive } from '../../stores/agent-live'
+import { t, useT } from '../../lib/i18n'
 import { ORCH_ACTIVE } from '../agents/OrchestrationPanel'
 import type { AgentView } from '@shared/types'
 
 // ---------------- Plan kartı ----------------
 
 function StepIcon({ status }: { status: PlanStep['status'] }) {
+  const t = useT()
   if (status === 'done')
     return (
       <span className="cp-pop flex size-4 shrink-0 items-center justify-center rounded-full bg-accent text-bg">
         <Check className="size-3" strokeWidth={3} />
       </span>
     )
-  if (status === 'in_progress') return <span className="block size-4 shrink-0 animate-spin rounded-full border-2 border-accent/25 border-t-accent" aria-label="sürüyor" />
-  return <span className="block size-4 shrink-0 rounded-full border-[1.5px] border-dashed border-subtle" aria-label="bekliyor" />
+  if (status === 'in_progress') return <span className="block size-4 shrink-0 animate-spin rounded-full border-2 border-accent/25 border-t-accent" aria-label={t('chat1.AgentProgress.inProgress')} />
+  return <span className="block size-4 shrink-0 rounded-full border-[1.5px] border-dashed border-subtle" aria-label={t('chat1.AgentProgress.pending')} />
 }
 
 export function PlanCard({ steps }: { steps: PlanStep[] }) {
+  const t = useT()
   const done = steps.filter((s) => s.status === 'done').length
   // Yeni eklenen adımlar kayarak gelir; var olanlar yeniden canlandırılmaz
   const seen = useRef(new Set<string>())
@@ -37,7 +40,7 @@ export function PlanCard({ steps }: { steps: PlanStep[] }) {
   return (
     <div data-testid="plan-card" className="cp-fade-in rounded-xl border border-border bg-panel px-4 py-3">
       <div className="mb-2 flex items-center justify-between gap-3">
-        <span className="text-[11.5px] font-medium uppercase tracking-wide text-subtle">Plan</span>
+        <span className="text-[11.5px] font-medium uppercase tracking-wide text-subtle">{t('chat1.AgentProgress.plan')}</span>
         <span className="flex items-center gap-2 text-[11.5px] text-subtle tabular-nums">
           {done}/{steps.length}
           <span className="h-1 w-16 overflow-hidden rounded-full bg-panel-2">
@@ -86,10 +89,11 @@ function useElapsed(since: number): number {
   return Math.max(0, Math.floor((now - since) / 1000))
 }
 
-const fmt = (s: number): string => (s < 60 ? `${s}sn` : `${Math.floor(s / 60)}dk ${s % 60}sn`)
+const fmt = (s: number): string => (s < 60 ? t('chat1.AgentProgress.secs', { s }) : t('chat1.AgentProgress.minSecs', { m: Math.floor(s / 60), s: s % 60 }))
 
 /** Ajan çalışırken en altta: o an çalışan araç (veya düşünme) ve geçen süre */
 export function ActivityLine({ sessionId, startedAt }: { sessionId: string; startedAt: number }) {
+  const t = useT()
   const tools = useChat((s) => s.tools[sessionId])
   // Araçların başlama zamanı (görünüm durumunda yok; ilk "running" görüldüğü an)
   const starts = useRef(new Map<string, number>())
@@ -112,27 +116,27 @@ export function ActivityLine({ sessionId, startedAt }: { sessionId: string; star
     return best
   })
   let phase = 'thinking'
-  let label = 'Düşünüyor'
+  let label = t('chat1.AgentProgress.thinking')
   let detail: string | null = null
   // Orchestrator alt ajanının aracı (agentRole) aşamanın önüne geçmez; aşama etiketinin ayrıntısı olur
   if (running && !(orch && running.agentRole)) {
     phase = running.name === 'ask_user' ? 'ask' : 'tool'
-    label = running.name === 'ask_user' ? 'Yanıtınızı bekliyor' : 'Çalıştırılıyor'
+    label = running.name === 'ask_user' ? t('chat1.AgentProgress.waitingAnswer') : t('chat1.AgentProgress.running')
     detail = running.name === 'ask_user' ? null : running.summary
   } else if (orch) {
     phase = `orch-${orch.status}`
     const done = orch.tasks.filter((t) => t.status === 'completed').length
     const active = orch.tasks.filter((t) => t.status === 'running')
-    if (orch.status === 'analyzing') label = 'İstek analiz ediliyor'
-    else if (orch.status === 'planning') label = 'Plan hazırlanıyor'
-    else if (orch.status === 'awaiting_approval') label = 'Plan onayınızı bekliyor'
-    else if (orch.status === 'synthesizing') label = 'Sonuçlar birleştiriliyor'
+    if (orch.status === 'analyzing') label = t('chat1.AgentProgress.analyzing')
+    else if (orch.status === 'planning') label = t('chat1.AgentProgress.planning')
+    else if (orch.status === 'awaiting_approval') label = t('chat1.AgentProgress.awaitingApproval')
+    else if (orch.status === 'synthesizing') label = t('chat1.AgentProgress.synthesizing')
     else {
-      label = `Alt ajanlar çalışıyor · ${done}/${orch.tasks.length}`
+      label = t('chat1.AgentProgress.subagentsRunning', { done, total: orch.tasks.length })
       detail = active.map((t) => t.title).join(' · ') || null
     }
   } else if (main) {
-    detail = [main.modelId, main.currentAction ?? (main.lastAction ? `son: ${main.lastAction}` : null)].filter(Boolean).join(' · ') || null
+    detail = [main.modelId, main.currentAction ?? (main.lastAction ? t('chat1.AgentProgress.last', { action: main.lastAction }) : null)].filter(Boolean).join(' · ') || null
   }
   return (
     <div data-testid="activity-line" data-phase={phase} className="cp-fade-in flex min-w-0 items-center gap-2.5 py-1 text-[13px] text-muted">
@@ -176,6 +180,7 @@ function answerFromOutput(out?: string): string | null {
 }
 
 export function QuestionCard({ callRef, view }: { callRef: ToolCallRef; view?: ToolCallView }) {
+  const t = useT()
   const answerFn = useChat((s) => s.answer)
   const local = useChat((s) => s.answers[callRef.id])
   const args = parseArgs(view?.args ?? callRef.args)
@@ -209,7 +214,7 @@ export function QuestionCard({ callRef, view }: { callRef: ToolCallRef; view?: T
           {answered}
         </p>
       ) : !waiting ? (
-        <p className="mt-1.5 text-[12.5px] text-subtle">Yanıtlanmadı (görev durduruldu).</p>
+        <p className="mt-1.5 text-[12.5px] text-subtle">{t('chat1.AgentProgress.unanswered')}</p>
       ) : (
         <div className="mt-3 flex flex-col gap-1.5">
           {opts.map((o, i) => (
@@ -228,7 +233,7 @@ export function QuestionCard({ callRef, view }: { callRef: ToolCallRef; view?: T
               <span className="min-w-0">
                 <span className="block text-[13.5px] font-medium text-fg">
                   {o.label}
-                  {i === 0 && <span className="ml-1.5 text-[11px] font-normal text-accent">Önerilen</span>}
+                  {i === 0 && <span className="ml-1.5 text-[11px] font-normal text-accent">{t('chat1.AgentProgress.recommended')}</span>}
                 </span>
                 {o.description && <span className="block text-[12px] leading-snug text-muted">{o.description}</span>}
               </span>
@@ -249,16 +254,16 @@ export function QuestionCard({ callRef, view }: { callRef: ToolCallRef; view?: T
                 value={other}
                 onChange={(e) => setOther(e.target.value)}
                 maxLength={2000}
-                placeholder="Yanıtınızı yazın…"
+                placeholder={t('chat1.AgentProgress.answerPlaceholder')}
                 className="min-w-0 flex-1 bg-transparent text-[13.5px] outline-none placeholder:text-subtle"
               />
-              <button type="submit" disabled={!other.trim() || !!sending} className="flex items-center gap-1 rounded px-2 py-1 text-[12px] text-accent disabled:opacity-40" title="Gönder">
-                <CornerDownLeft className="size-3.5" /> Gönder
+              <button type="submit" disabled={!other.trim() || !!sending} className="flex items-center gap-1 rounded px-2 py-1 text-[12px] text-accent disabled:opacity-40" title={t('chat1.AgentProgress.send')}>
+                <CornerDownLeft className="size-3.5" /> {t('chat1.AgentProgress.send')}
               </button>
             </form>
           ) : (
             <button data-testid="question-other" onClick={() => setOtherOpen(true)} className="w-fit rounded px-1 py-0.5 text-[12.5px] text-muted hover:text-fg">
-              Diğer…
+              {t('chat1.AgentProgress.other')}
             </button>
           )}
         </div>

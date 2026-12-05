@@ -2,19 +2,25 @@ import { z, type ZodType } from 'zod'
 import { OLLAMA_MODEL_RE } from '../local-ai/ollama-manager'
 import type { InvokeChannel, InvokeMap, SendChannel, SendMap } from '@shared/ipc'
 import { CREATIVE_TASKS, type CreativeTask } from '@shared/creative-types'
-import { agentSettingsSchema, orchestratorSchema, routingSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, sessionModelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema, wslDistroSchema, resourcesSchema, notificationsSchema } from '../settings'
+import { agentSettingsSchema, orchestratorSchema, routingSchema, routerSchema, claudeAgentSchema, computerUseSchema, modelRefSchema, sessionModelRefSchema, permissionModeSchema, providerIdSchema, shellIdSchema, wslDistroSchema, resourcesSchema, notificationsSchema, projectMemorySettingsSchema } from '../settings'
+
+import type { MessageKey } from '@shared/i18n'
+import { mt } from '../agent/orchestrator/i18n'
+
+/** Doğrulama mesajı: dil hata anında çözülür (modül yüklenirken değil) */
+const m = (key: MessageKey): { error: () => string } => ({ error: () => mt(key) })
 
 const id = z.string().uuid()
 const apiKeySchema = z
   .string()
   .trim()
-  .min(8, 'API anahtarı çok kısa')
+  .min(8, m('mm5.sch.keyShort'))
   .max(500)
-  .regex(/^[\x21-\x7e]+$/, 'API anahtarı boşluk veya özel karakter içeremez')
+  .regex(/^[\x21-\x7e]+$/, m('mm5.sch.keyChars'))
 const none = z.undefined()
 const creativeId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/)
 const creativeTask = z.enum(CREATIVE_TASKS as [CreativeTask, ...CreativeTask[]])
-const ollamaModel = z.string().trim().min(1).max(300).regex(OLLAMA_MODEL_RE, 'Geçersiz model adı')
+const ollamaModel = z.string().trim().min(1).max(300).regex(OLLAMA_MODEL_RE, m('mm5.sch.badModel'))
 const usageFilters = z
   .object({
     projectId: id.optional(),
@@ -28,9 +34,27 @@ const usageFilters = z
   })
   .strict()
 
+// Proje Hafızası paneli: yol/içerik sınırları ve değişiklik şeması (çekirdek ayrıca doğrular)
+const pmPath = z.string().trim().min(1).max(500)
+const pmContent = z.string().max(512 * 1024)
+const pmHash = z.string().regex(/^[a-f0-9]{64}$/)
+const pmProposalId = z.string().regex(/^p-[a-z0-9]+-[a-f0-9]+$/)
+const pmHistoryId = z.string().regex(/^[cu]-[a-z0-9]+-[a-f0-9]+$/)
+const pmKind = z.enum(['MEMORY', 'ARCHITECTURE', 'DECISIONS', 'TASKS', 'KNOWN_ISSUES', 'LESSONS_LEARNED', 'HANDOFF'])
+const pmStatus = z.enum(['verified', 'assumption', 'deprecated'])
+const pmEntryId = z.string().min(1).max(64)
+const pmField = z.string().max(300)
+const pmChange = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('add'), kind: pmKind, entry: z.object({ text: z.string().trim().min(1).max(2000), status: pmStatus.optional(), source: pmField, topic: pmField.optional(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).strict() }).strict(),
+  z.object({ type: z.literal('update'), kind: pmKind, id: pmEntryId, patch: z.object({ text: z.string().trim().min(1).max(2000), status: pmStatus, source: pmField, topic: pmField }).partial().strict() }).strict(),
+  z.object({ type: z.literal('remove'), kind: pmKind, id: pmEntryId }).strict(),
+  z.object({ type: z.literal('replaceBlock'), kind: pmKind, content: z.string().max(20_000), source: pmField }).strict()
+])
+const pmChanges = z.array(pmChange).min(1).max(200)
+
 const partialSettings = z
   .object({
-    ui: z.object({ fontSize: z.number() }).partial(),
+    ui: z.object({ fontSize: z.number(), language: z.enum(['tr', 'en']) }).partial(),
     setup: z.object({ promptDismissedAt: z.number().int().nullable() }).partial().strict(),
     update: z.object({ autoCheck: z.boolean() }).partial().strict(),
     notifications: notificationsSchema.partial().strict(),
@@ -57,6 +81,7 @@ const partialSettings = z
     video: z.object({ enabled: z.boolean(), format: z.enum(['16:9', '9:16', '1:1']), subtitles: z.boolean(), motion: z.boolean() }).partial().strict(),
     // Sabitlemeler 'resources:pin' ile değişir; sınırlar main tarafında da şemayla korunur
     resources: resourcesSchema.omit({ pinned: true }).partial().strict(),
+    projectMemory: projectMemorySettingsSchema.partial().strict(),
     image: z
       .object({
         enabled: z.boolean(),
@@ -118,7 +143,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'providers:test': z.object({ providerId: providerIdSchema, baseUrl: z.string().url().max(500).optional() }),
   'providers:catalog': z.object({ providerId: z.literal('openrouter'), refresh: z.boolean().optional() }),
   'providers:setKey': z.object({
-    providerId: providerIdSchema.refine((p) => p !== 'ollama' && p !== 'lmstudio', 'Yerel sağlayıcı anahtar kullanmaz'),
+    providerId: providerIdSchema.refine((p) => p !== 'ollama' && p !== 'lmstudio', m('mm5.sch.localNoKey')),
     key: apiKeySchema
   }),
   'providers:clearKey': z.object({ providerId: providerIdSchema }),
@@ -132,7 +157,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
         .trim()
         .url()
         .max(500)
-        .refine((u) => /^https?:\/\//i.test(u), 'Yalnızca http/https')
+        .refine((u) => /^https?:\/\//i.test(u), m('mm5.sch.httpOnly'))
         .transform((u) => u.replace(/\/+$/, '')),
       locality: z.enum(['local', 'cloud']),
       enabled: z.boolean(),
@@ -152,18 +177,18 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
     })
     .strict()
     // Uzak (localhost olmayan) adreslere anahtar düz http üzerinden gönderilmez
-    .refine((p) => !p.apiKey || /^https:\/\//i.test(p.baseUrl) || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(p.baseUrl), 'API anahtarı yalnızca https veya localhost adresine gönderilebilir'),
+    .refine((p) => !p.apiKey || /^https:\/\//i.test(p.baseUrl) || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(p.baseUrl), m('mm5.sch.keyHttps')),
   'customProviders:remove': z.object({ id: z.string().regex(/^custom:[0-9a-f-]{36}$/) }),
-  'chat:send': z.object({ sessionId: id, content: z.string().max(200_000), attachments: z.array(id).max(10).optional() }).refine((v) => v.content.trim().length > 0 || (v.attachments?.length ?? 0) > 0, 'Mesaj boş'),
+  'chat:send': z.object({ sessionId: id, content: z.string().max(200_000), attachments: z.array(id).max(10).optional(), immediate: z.boolean().optional() }).refine((v) => v.content.trim().length > 0 || (v.attachments?.length ?? 0) > 0, m('mm5.sch.emptyMessage')),
   'attachments:pick': none,
   // 40 MB'lık PDF base64 ≈ 54M karakter
-  'attachments:add': z.object({ name: z.string().trim().min(1).max(260), dataBase64: z.string().min(1).max(56_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Geçersiz dosya verisi') }).strict(),
+  'attachments:add': z.object({ name: z.string().trim().min(1).max(260), dataBase64: z.string().min(1).max(56_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/, m('mm5.sch.badFileData')) }).strict(),
   'attachments:preview': z.object({ id }),
   'voice:sttStatus': z.object({ refresh: z.boolean().optional() }).strict(),
   // 5 dakikalık opus kaydı ≈ 3 MB; sınır 20 MB
   'voice:transcribe': z
     .object({
-      audioBase64: z.string().min(1).max(28_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Geçersiz ses verisi'),
+      audioBase64: z.string().min(1).max(28_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/, m('mm5.sch.badAudioData')),
       mime: z.string().max(100).regex(/^audio\/[a-z0-9.+-]+(;.*)?$/i),
       language: z.enum(['tr', 'en', 'auto']).optional()
     })
@@ -196,12 +221,12 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
     .object({
       scope: z.enum(['global', 'project', 'session']),
       scopeId: z.string().uuid().nullable(),
-      tool: z.string().regex(/^(\*|[a-z][a-z0-9_]{1,63})$/, 'Geçersiz araç adı'),
+      tool: z.string().regex(/^(\*|[a-z][a-z0-9_]{1,63})$/, m('mm5.sch.badToolName')),
       pattern: z.string().trim().min(1).max(500).nullable(),
       effect: z.enum(['allow', 'deny', 'ask'])
     })
     .strict()
-    .refine((r) => (r.scope === 'global') === (r.scopeId === null), 'Genel kuralda kapsam kimliği olmamalı; proje/oturum kuralında olmalı'),
+    .refine((r) => (r.scope === 'global') === (r.scopeId === null), m('mm5.sch.globalScope')),
   'permissions:removeRule': z.object({ id }),
   'permissions:pickDir': z.object({ list: z.enum(['allowed', 'denied']) }),
   'permissions:removeDir': z.object({ list: z.enum(['allowed', 'denied']), path: z.string().min(1).max(1000) }),
@@ -212,25 +237,38 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'memory:add': z.object({ projectId: id, kind: z.enum(['fact', 'instruction']), content: z.string().trim().min(2).max(4000) }),
   'memory:update': z.object({ id, content: z.string().trim().min(2).max(4000) }),
   'memory:remove': z.object({ id }),
+  'projectMemory:overview': z.object({ projectId: id }).strict(),
+  'projectMemory:readFile': z.object({ projectId: id, path: pmPath }).strict(),
+  'projectMemory:previewFile': z.object({ projectId: id, path: pmPath, content: pmContent }).strict(),
+  'projectMemory:writeFile': z.object({ projectId: id, path: pmPath, content: pmContent, baseHash: pmHash.nullable(), confirmed: z.boolean().optional() }).strict(),
+  'projectMemory:previewChanges': z.object({ projectId: id, changes: pmChanges }).strict(),
+  'projectMemory:applyChanges': z.object({ projectId: id, changes: pmChanges, reason: z.string().trim().max(300).optional(), confirmed: z.boolean().optional() }).strict(),
+  'projectMemory:approve': z.object({ projectId: id, id: pmProposalId, force: z.boolean().optional(), confirmed: z.boolean().optional() }).strict(),
+  'projectMemory:reject': z.object({ projectId: id, id: pmProposalId }).strict(),
+  'projectMemory:editProposal': z.object({ projectId: id, id: pmProposalId, changes: z.array(pmChange).max(200), confirmed: z.boolean().optional() }).strict(),
+  'projectMemory:historyDetail': z.object({ projectId: id, id: pmHistoryId }).strict(),
+  'projectMemory:undo': z.object({ projectId: id, id: pmHistoryId, force: z.boolean().optional(), confirmed: z.boolean().optional() }).strict(),
+  'projectMemory:externalDiff': z.object({ projectId: id, path: pmPath }).strict(),
+  'projectMemory:acceptExternal': z.object({ projectId: id, path: pmPath }).strict(),
   'mcp:list': none,
   'mcp:save': z
     .object({
       id: id.optional(),
-      name: z.string().trim().min(1).max(40).regex(/^[\p{L}\p{N} ._-]+$/u, 'Ad yalnızca harf, rakam, boşluk, nokta, alt çizgi ve tire içerebilir'),
+      name: z.string().trim().min(1).max(40).regex(/^[\p{L}\p{N} ._-]+$/u, m('mm5.sch.nameChars')),
       transport: z.enum(['stdio', 'http']),
       command: z.string().trim().min(1).max(500).nullable().optional(),
       args: z.array(z.string().max(2000)).max(50),
       url: z.string().trim().url().max(1000).nullable().optional(),
       enabled: z.boolean(),
       secrets: z
-        .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/, 'Geçersiz değişken/başlık adı'), z.string().max(4000).nullable())
+        .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/, m('mm5.sch.badVarName')), z.string().max(4000).nullable())
         .optional()
     })
     .strict()
-    .refine((s) => (s.transport === 'stdio' ? !!s.command : !!s.url), 'stdio için komut, http için URL gerekli')
+    .refine((s) => (s.transport === 'stdio' ? !!s.command : !!s.url), m('mm5.sch.stdioNeedsCmd'))
     .refine(
       (s) => s.transport !== 'http' || !s.url || /^https:\/\//i.test(s.url) || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(s.url),
-      'Uzak MCP sunucuları için https gerekir'
+      m('mm5.sch.remoteHttps')
     ),
   'mcp:remove': z.object({ id }),
   'mcp:reconnect': z.object({ id }),
@@ -238,7 +276,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'skills:list': z.object({ projectId: id.optional() }),
   'skills:setEnabled': z.object({ key: z.string().regex(/^(project|user):[\p{L}\p{N}._-]{1,64}$/u), enabled: z.boolean() }),
   'skills:openDir': z.object({ projectId: id.optional(), key: z.string().max(80).optional() }),
-  'skills:create': z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{1,47}$/, 'Ad küçük harf, rakam ve tire içermeli (ör. rapor-yaz)'), description: z.string().trim().min(10).max(500) }),
+  'skills:create': z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{1,47}$/, m('mm5.sch.skillName')), description: z.string().trim().min(10).max(500) }),
   'commands:list': z.object({ projectId: id.optional() }),
   'commands:expand': z.object({ projectId: id.optional(), name: z.string().min(1).max(64), args: z.string().max(8000) }),
   'mcp:project': z.object({ projectId: id }),
@@ -289,8 +327,8 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
       enabled: z.boolean()
     })
     .strict()
-    .refine((b) => (b.scope === 'session' || b.scope === 'project') === (b.scopeId !== null), 'Oturum/proje bütçesi bir kapsam kimliği gerektirir; ajan ve günlük bütçede olmamalı')
-    .refine((b) => b.limitUsd !== null || b.limitTokens !== null || b.localLimitTokens !== null, 'En az bir sınır girin'),
+    .refine((b) => (b.scope === 'session' || b.scope === 'project') === (b.scopeId !== null), m('mm5.sch.budgetScope'))
+    .refine((b) => b.limitUsd !== null || b.limitTokens !== null || b.localLimitTokens !== null, m('mm5.sch.budgetLimit')),
   'budgets:remove': z.object({ id }),
   'budgets:pending': none,
   'budgets:decide': z.object({ id, decision: z.enum(['continue', 'stop']) }),
@@ -307,8 +345,8 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'modes:get': z.object({ sessionId: id.optional() }),
   'modes:set': z
     .object({ scope: z.enum(['global', 'project', 'session']), id: id.optional(), mode: z.enum(['manual', 'intelligent', 'free']).nullable(), sessionId: id.optional() })
-    .refine((v) => v.scope === 'global' || !!v.id, 'Proje/oturum kapsamında kimlik gerekli')
-    .refine((v) => v.scope !== 'global' || v.mode !== null, 'Genel varsayılan mod boş olamaz'),
+    .refine((v) => v.scope === 'global' || !!v.id, m('mm5.sch.scopeNeedsId'))
+    .refine((v) => v.scope !== 'global' || v.mode !== null, m('mm5.sch.globalModeEmpty')),
   'modes:setFree': z.object({ allowCloud: z.boolean().optional(), cloudAck: z.boolean().optional(), allowMcp: z.boolean().optional() }).strict(),
   'modes:freeCatalog': z.object({ verify: z.boolean().optional() }),
   'modes:usage': z.object({ since: z.number().int().min(0).optional(), projectId: id.optional() }),
@@ -335,7 +373,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'benchmark:status': none,
   'benchmark:cancel': none,
   'claudeAgent:status': z.object({ refresh: z.boolean().optional() }),
-  'claudeAgent:setKey': z.object({ key: apiKeySchema.refine((k) => k.startsWith('sk-ant-'), 'Anthropic API anahtarı "sk-ant-" ile başlar') }),
+  'claudeAgent:setKey': z.object({ key: apiKeySchema.refine((k) => k.startsWith('sk-ant-'), m('mm5.sch.anthropicKey')) }),
   'claudeAgent:clearKey': none,
   'claudeAgent:setBackends': z.object({ backends: claudeAgentSchema.shape.backends, ack: z.boolean().optional() }).strict(),
   'claudeAgent:openLogin': z.object({ mode: z.enum(['claudeai', 'console']).optional() }).optional(),
@@ -365,13 +403,14 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
   'resources:advise': z.object({ name: ollamaModel }),
   'creative:status': z.object({ rescan: z.boolean().optional() }).strict(),
   'creative:check': z.object({ id: creativeId, deep: z.boolean() }).strict(),
+  'creative:install': z.object({ id: creativeId }).strict(),
   'creative:setEnabled': z.object({ id: creativeId, enabled: z.boolean() }).strict(),
   'creative:setManual': z.object({ task: creativeTask, id: creativeId.nullable() }).strict(),
   'creative:route': z.object({ task: creativeTask, mode: z.enum(['manual', 'intelligent', 'free']).optional() }).strict(),
   'creative:cancel': z.object({ runId: z.string().uuid() }).strict(),
   'localAi:load': z.object({ name: ollamaModel }),
   'localAi:unload': z.object({ name: ollamaModel }),
-  'localAi:delete': z.object({ name: ollamaModel, confirmName: z.string().max(300) }).refine((v) => v.name === v.confirmName, 'Onay için model adını birebir yazın'),
+  'localAi:delete': z.object({ name: ollamaModel, confirmName: z.string().max(300) }).refine((v) => v.name === v.confirmName, m('mm5.sch.confirmName')),
   'setup:status': z.object({ refresh: z.boolean().optional() }),
   'setup:install': z.object({ ids: z.array(z.enum(['ollama', 'model', 'ffmpeg', 'stt', 'tts', 'image', 'claude'])).min(1).max(7) }),
   'setup:cancel': none,

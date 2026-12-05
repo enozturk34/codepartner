@@ -14,8 +14,10 @@ import { BudgetApprovals } from '../agents/BudgetApprovals'
 import { ChatOrchestration } from '../agents/OrchestrationPanel'
 import { useOrchestrator } from '../../stores/orchestrator'
 import { effectiveMode } from '../../lib/permissions'
+import { useT } from '../../lib/i18n'
 
 export function ChatView() {
+  const t = useT()
   const app = useApp()
   const project = useApp(selectActiveProject)
   const session = useApp(selectActiveSession)
@@ -46,7 +48,7 @@ export function ChatView() {
       ? { providerId: session.providerId as ModelRef['providerId'], modelId: session.modelId }
       : (app.settings?.defaultModel ?? null)
 
-  const handleSend = async (text: string, attachments: string[] = []): Promise<boolean> => {
+  const handleSend = async (text: string, attachments: string[] = [], immediate = false): Promise<boolean> => {
     // Yerleşik komutlar (modele gönderilmez)
     const cmd = attachments.length ? '' : text.trim().toLowerCase()
     if (cmd === '/mcp') {
@@ -78,7 +80,7 @@ export function ChatView() {
       await chat.load(s.id)
     }
     stickRef.current = true
-    return chat.send(s.id, text, attachments)
+    return chat.send(s.id, text, attachments, immediate)
   }
 
   const list = messages ?? []
@@ -153,12 +155,12 @@ export function ChatView() {
             {session && stream?.state === 'running' && <ActivityLine sessionId={session.id} startedAt={stream.startedAt} />}
             {stream?.state === 'paused' && (
               <div className="flex items-center gap-2 text-[12.5px] text-warning">
-                <Pause className="size-4" /> Ajan duraklatıldı. Devam ettirmek için composer'daki ▶ düğmesini kullanın.
+                <Pause className="size-4" /> {t('chat1.ChatView.paused')}
               </div>
             )}
             {stream?.state === 'awaiting_approval' && (
               <div className="flex items-center gap-2 text-[12.5px] text-warning">
-                <ShieldAlert className="size-4" /> Ajan yukarıdaki işlem için onayınızı bekliyor.
+                <ShieldAlert className="size-4" /> {t('chat1.ChatView.awaitingApproval')}
               </div>
             )}
           </div>
@@ -175,7 +177,7 @@ export function ChatView() {
                 el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
               }
             }}
-            aria-label="En alta kaydır"
+            aria-label={t('chat1.ChatView.scrollToBottom')}
           >
             <ChevronDown className="size-5" />
           </button>
@@ -201,24 +203,25 @@ export function ChatView() {
 }
 
 function EmptyState({ projectName, noModels, hasModel }: { projectName: string; noModels: boolean; hasModel: boolean }) {
+  const t = useT()
   const openSettings = useApp((s) => s.openSettings)
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
       <MessageSquarePlus className="size-9 text-subtle" />
       <h2 className="text-lg font-semibold">{projectName}</h2>
       <p className="max-w-md text-[13px] text-muted">
-        Bu projede yeni bir sohbet başlatın. Ajan proje dosyalarını okuyabilir, düzenleyebilir ve komut çalıştırabilir; hangi işlemlerin onay isteyeceğini üst çubuktaki izin modu belirler.
+        {t('chat1.ChatView.emptyIntro')}
       </p>
       {(noModels || !hasModel) && (
         <div className="mt-2 flex max-w-md flex-col items-center gap-2 rounded-lg border border-border bg-panel px-4 py-3 text-[12.5px] text-muted">
           <span className="flex items-center gap-1.5">
             <Cpu className="size-4 text-accent" />
             {noModels
-              ? 'Kullanılabilir model bulunamadı. Ollama veya LM Studio\'yu başlatıp bir model yükleyin ya da OpenRouter API anahtarı ekleyin.'
-              : 'Sohbete başlamak için composer\'daki model seçiciden bir model seçin.'}
+              ? t('chat1.ChatView.noModels')
+              : t('chat1.ChatView.pickModel')}
           </span>
           <Button size="sm" variant="secondary" onClick={() => openSettings('providers')}>
-            Sağlayıcı ayarlarını aç
+            {t('chat1.ChatView.openProviderSettings')}
           </Button>
         </div>
       )}

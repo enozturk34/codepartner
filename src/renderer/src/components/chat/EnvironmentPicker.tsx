@@ -5,6 +5,7 @@ import { Terminal } from 'lucide-react'
 import { call, errorMessage } from '../../lib/api'
 import { useApp } from '../../stores/app'
 import { Segmented } from '../settings/parts'
+import { useT } from '../../lib/i18n'
 
 interface WslStatus {
   available: boolean
@@ -13,6 +14,7 @@ interface WslStatus {
 }
 
 export function EnvironmentPicker() {
+  const t = useT()
   const settings = useApp((s) => s.settings)
   const update = useApp((s) => s.updateSettings)
   const [status, setStatus] = useState<WslStatus | null>(null)
@@ -38,7 +40,7 @@ export function EnvironmentPicker() {
   return (
     <div data-testid="env-picker" className="mt-3 border-t border-border pt-2.5">
       <div className="mb-2 flex items-center gap-1.5 text-[11.5px] font-medium uppercase tracking-wide text-subtle">
-        <Terminal className="size-3.5" /> Çalışma ortamı
+        <Terminal className="size-3.5" /> {t('chat1.EnvironmentPicker.title')}
       </div>
       <div className="flex flex-wrap items-center gap-2.5">
         <Segmented<'windows' | 'wsl'>
@@ -60,7 +62,7 @@ export function EnvironmentPicker() {
             {status.distros.map((d) => (
               <option key={d.name} value={d.name}>
                 {d.name}
-                {d.name === status.defaultDistro ? ' (varsayılan)' : ''}
+                {d.name === status.defaultDistro ? t('chat1.EnvironmentPicker.defaultSuffix') : ''}
               </option>
             ))}
           </select>
@@ -68,14 +70,14 @@ export function EnvironmentPicker() {
       </div>
       <p data-testid="env-help" className="mt-1.5 text-[11.5px] text-muted">
         {checking
-          ? 'WSL kontrol ediliyor…'
+          ? t('chat1.EnvironmentPicker.checking')
           : !available
             ? error
-              ? `WSL denetlenemedi: ${error}`
-              : 'WSL bulunamadı: Windows’ta WSL ve en az bir Linux dağıtımı kurulu değil (wsl --install). WSL seçeneği bu yüzden devre dışı.'
+              ? t('chat1.EnvironmentPicker.checkFailed', { error })
+              : t('chat1.EnvironmentPicker.notFound')
             : env === 'wsl'
-              ? `Komutlar ve terminal ${distro} dağıtımında (bash) çalışır; proje yolu otomatik /mnt/... ya da /home/... olarak çevrilir.`
-              : 'Komutlar Windows’ta (PowerShell/CMD) çalışır. WSL için yukarıdan seçin.'}
+              ? t('chat1.EnvironmentPicker.helpWsl', { distro })
+              : t('chat1.EnvironmentPicker.helpWindows')}
       </p>
     </div>
   )

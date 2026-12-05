@@ -33,11 +33,13 @@ import { useChat } from '../../stores/chat'
 import { useEditor } from '../../stores/editor'
 import { useComputer } from '../../stores/computer'
 import { cn } from '../../lib/utils'
+import { useT, type MessageKey } from '../../lib/i18n'
 import { Button } from '../ui/button'
 import { ChangeDiff } from './DiffView'
 
 /** Araç çıktısındaki ekran görüntüsü önizlemesi (tıklayınca tam boyut) */
 function Screenshot({ id }: { id: string }) {
+  const t = useT()
   const image = useComputer((s) => s.image)
   const [src, setSrc] = useState<string | null>(null)
   const [big, setBig] = useState(false)
@@ -48,32 +50,39 @@ function Screenshot({ id }: { id: string }) {
       alive = false
     }
   }, [id, image])
-  if (!src) return <div className="text-[11px] text-subtle">(ekran görüntüsü yükleniyor…)</div>
+  if (!src) return <div className="text-[11px] text-subtle">{t('chat2.ToolCallCard.screenshotLoading')}</div>
   return (
     <>
       <img
         src={src}
-        alt="Ekran görüntüsü"
+        alt={t('chat2.ToolCallCard.screenshotAlt')}
         data-testid="tool-screenshot"
         onClick={() => setBig(true)}
         className="max-h-56 cursor-zoom-in rounded border border-border object-contain"
       />
       {big && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-6" onClick={() => setBig(false)}>
-          <img src={src} alt="Ekran görüntüsü (tam boyut)" className="max-h-full max-w-full rounded border border-border" />
+          <img src={src} alt={t('chat2.ToolCallCard.screenshotFullAlt')} className="max-h-full max-w-full rounded border border-border" />
         </div>
       )}
     </>
   )
 }
 
-const ROLE_LABEL: Record<SubagentRole, string> = { research: 'Araştırma ajanı', code: 'Kod ajanı', test: 'Test ajanı', review: 'İnceleme ajanı', creative: 'Yaratıcı içerik ajanı' }
+const ROLE_KEY: Record<SubagentRole, MessageKey> = {
+  research: 'chat2.ToolCallCard.role.research',
+  code: 'chat2.ToolCallCard.role.code',
+  test: 'chat2.ToolCallCard.role.test',
+  review: 'chat2.ToolCallCard.role.review',
+  creative: 'chat2.ToolCallCard.role.creative'
+}
 
 /** Alt ajanın yaptığı araç çağrıları (onay kartları dahil) ve alt ajan konuşması */
 function SubagentBody({ view }: { view: ToolCallView }) {
+  const t = useT()
   // Seçici kararlı referans döndürmeli (yeni dizi döndürmek sonsuz yeniden çizime yol açar)
   const toolsMap = useChat((s) => s.tools[view.sessionId])
-  const children = useMemo(() => Object.values(toolsMap ?? {}).filter((t) => t.parentToolCallId === view.id), [toolsMap, view.id])
+  const children = useMemo(() => Object.values(toolsMap ?? {}).filter((x) => x.parentToolCallId === view.id), [toolsMap, view.id])
   const [transcript, setTranscript] = useState<Message[] | null>(null)
   const active = view.status === 'running' || view.status === 'pending_approval'
   const pendingChild = children.some((c) => c.status === 'pending_approval')
@@ -83,7 +92,7 @@ function SubagentBody({ view }: { view: ToolCallView }) {
     <div className="border-t border-border px-3 py-2" data-testid="subagent-body">
       <button className="flex items-center gap-1 text-[11.5px] text-subtle hover:text-muted" onClick={() => setOpen(!open)}>
         <ChevronRight className={cn('size-3 transition-transform', showChildren && 'rotate-90')} />
-        {children.length} araç çağrısı{active ? ' · çalışıyor' : ''}
+        {t(active ? 'chat2.ToolCallCard.toolCallsRunning' : 'chat2.ToolCallCard.toolCalls', { n: children.length })}
       </button>
       {showChildren && children.length > 0 && (
         <div className="mt-1.5 flex flex-col gap-1 border-l-2 border-accent/30 pl-2.5">
@@ -96,7 +105,7 @@ function SubagentBody({ view }: { view: ToolCallView }) {
         <div className="mt-1.5">
           {transcript === null ? (
             <Button size="sm" variant="ghost" onClick={() => void call('messages:list', { sessionId: view.childSessionId! }).then(setTranscript).catch(() => setTranscript([]))}>
-              <MessagesSquare /> Alt ajan konuşmasını göster
+              <MessagesSquare /> {t('chat2.ToolCallCard.showTranscript')}
             </Button>
           ) : (
             <div className="selectable max-h-72 space-y-1.5 overflow-y-auto rounded border border-border bg-[#0a0c0f] p-2 text-[11.5px]">
@@ -104,7 +113,7 @@ function SubagentBody({ view }: { view: ToolCallView }) {
                 .filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content.trim()))
                 .map((m) => (
                   <div key={m.id}>
-                    <span className="font-semibold text-muted">{m.role === 'user' ? 'Görev' : 'Alt ajan'}:</span>{' '}
+                    <span className="font-semibold text-muted">{m.role === 'user' ? t('chat2.ToolCallCard.task') : t('chat2.ToolCallCard.subagent')}:</span>{' '}
                     <span className="whitespace-pre-wrap text-muted">{m.content.slice(0, 2000)}</span>
                   </div>
                 ))}
@@ -132,13 +141,13 @@ function iconFor(name: string) {
   return FileCode2
 }
 
-const STATUS: Record<ToolCallView['status'], { label: string; cls: string }> = {
-  pending_approval: { label: 'Onay bekliyor', cls: 'text-warning' },
-  running: { label: 'Çalışıyor', cls: 'text-accent' },
-  done: { label: 'Tamamlandı', cls: 'text-ok' },
-  error: { label: 'Hata', cls: 'text-danger' },
-  denied: { label: 'Reddedildi', cls: 'text-danger' },
-  cancelled: { label: 'İptal edildi', cls: 'text-subtle' }
+const STATUS: Record<ToolCallView['status'], { label: MessageKey; cls: string }> = {
+  pending_approval: { label: 'chat2.ToolCallCard.status.pending_approval', cls: 'text-warning' },
+  running: { label: 'chat2.ToolCallCard.status.running', cls: 'text-accent' },
+  done: { label: 'chat2.ToolCallCard.status.done', cls: 'text-ok' },
+  error: { label: 'chat2.ToolCallCard.status.error', cls: 'text-danger' },
+  denied: { label: 'chat2.ToolCallCard.status.denied', cls: 'text-danger' },
+  cancelled: { label: 'chat2.ToolCallCard.status.cancelled', cls: 'text-subtle' }
 }
 
 function StatusIcon({ status }: { status: ToolCallView['status'] }) {
@@ -190,6 +199,7 @@ function LiveOutput({ text }: { text: string }) {
 }
 
 export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: ToolCallView }) {
+  const t = useT()
   const approve = useChat((s) => s.approve)
   const openChange = useEditor((s) => s.openChange)
   const status = view?.status ?? 'cancelled'
@@ -211,16 +221,16 @@ export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: T
         <ChevronRight className={cn('size-3.5 shrink-0 text-subtle transition-transform', showDetails && 'rotate-90')} />
         <Icon className="size-4 shrink-0 text-muted" />
         {view?.agentRole && !view.parentToolCallId && (
-          <span className="shrink-0 rounded border border-accent/30 bg-accent/10 px-1.5 text-[10.5px] font-medium text-accent">{ROLE_LABEL[view.agentRole]}</span>
+          <span className="shrink-0 rounded border border-accent/30 bg-accent/10 px-1.5 text-[10.5px] font-medium text-accent">{t(ROLE_KEY[view.agentRole])}</span>
         )}
         <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">{view?.summary ?? callRef.name}</span>
         {view?.durationMs !== undefined && status !== 'pending_approval' && (
           <span className="flex shrink-0 items-center gap-1 text-[11px] text-subtle">
-            <Clock className="size-3" /> {(view.durationMs / 1000).toFixed(1)} sn
+            <Clock className="size-3" /> {t('chat2.ToolCallCard.seconds', { s: (view.durationMs / 1000).toFixed(1) })}
           </span>
         )}
         <span className={cn('flex shrink-0 items-center gap-1 text-[11px] font-medium', st.cls)}>
-          <StatusIcon status={status} /> {st.label}
+          <StatusIcon status={status} /> {t(st.label)}
         </span>
       </button>
 
@@ -237,7 +247,7 @@ export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: T
       {pending && view && (
         <div className="border-t border-warning/30 bg-warning/5 px-3 py-2.5">
           <div className="mb-2 text-[12.5px]">
-            <span className="font-medium text-warning">Onayınız gerekiyor:</span> <span className="text-muted">{view.reason}</span>
+            <span className="font-medium text-warning">{t('chat2.ToolCallCard.approvalNeeded')}</span> <span className="text-muted">{view.reason}</span>
           </div>
           {/* Denetim run-1: onaylanacak nesnenin TAMAMI gösterilir (yalnızca özet değil) */}
           {command ? (
@@ -249,10 +259,10 @@ export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: T
           )}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="primary" onClick={() => void approve(view.id, 'allow')}>
-              <Check /> Onayla
+              <Check /> {t('chat2.ToolCallCard.approve')}
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => void approve(view.id, 'allow_session')} title={`Bu oturumda "${view.name}" aracını tekrar sormadan çalıştır (korunan işlemler hariç)`}>
-              <CheckCheck /> Bu oturumda hep izin ver
+            <Button size="sm" variant="secondary" onClick={() => void approve(view.id, 'allow_session')} title={t('chat2.ToolCallCard.allowSessionTitle', { name: view.name })}>
+              <CheckCheck /> {t('chat2.ToolCallCard.allowSession')}
             </Button>
             <Button
               size="sm"
@@ -260,14 +270,14 @@ export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: T
               onClick={() => void approve(view.id, 'allow_project')}
               title={
                 command
-                  ? `Bu projede "${commandPrefixOf(command)}" ile başlayan komutlara kalıcı izin ver (Ayarlar → İzinler'den kaldırılabilir)`
-                  : `Bu projede "${view.name}" aracına kalıcı izin ver (Ayarlar → İzinler'den kaldırılabilir)`
+                  ? t('chat2.ToolCallCard.allowProjectCmdTitle', { prefix: commandPrefixOf(command) })
+                  : t('chat2.ToolCallCard.allowProjectToolTitle', { name: view.name })
               }
             >
-              <FolderCheck /> {command ? `Projede "${commandPrefixOf(command)}" için hep izin ver` : 'Projede hep izin ver'}
+              <FolderCheck /> {command ? t('chat2.ToolCallCard.allowProjectCmd', { prefix: commandPrefixOf(command) }) : t('chat2.ToolCallCard.allowProject')}
             </Button>
             <Button size="sm" variant="danger" onClick={() => void approve(view.id, 'deny')}>
-              <X /> Reddet
+              <X /> {t('chat2.ToolCallCard.deny')}
             </Button>
           </div>
         </div>
@@ -279,12 +289,12 @@ export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: T
         <div className="space-y-2 border-t border-border px-3 py-2.5">
           {view?.approvedBy && !pending && (
             <div className="text-[11px] text-subtle">
-              {view.approvedBy === 'kullanıcı' ? 'Sizin onayınızla çalıştırıldı.' : `Onay istenmeden çalıştırıldı: ${view.approvedBy}.`}
+              {view.approvedBy === 'kullanıcı' ? t('chat2.ToolCallCard.approvedByUser') : t('chat2.ToolCallCard.approvedAuto', { by: view.approvedBy })}
             </div>
           )}
           {!pending && (
             <details className="text-[12px]">
-              <summary className="cursor-pointer text-subtle hover:text-muted">Parametreler</summary>
+              <summary className="cursor-pointer text-subtle hover:text-muted">{t('chat2.ToolCallCard.params')}</summary>
               <pre className="selectable mt-1 max-h-60 overflow-auto rounded border border-border bg-[#0a0c0f] p-2 font-mono text-[11.5px] text-muted">
                 {argsPreview(view?.args ?? callRef.args)}
               </pre>
@@ -295,7 +305,7 @@ export function ToolCallCard({ callRef, view }: { callRef: ToolCallRef; view?: T
               <ChangeDiff diff={view?.diff} fileChangeId={view?.fileChangeId} />
               {view?.fileChangeId && (
                 <Button size="sm" variant="ghost" onClick={() => void openChange(view.fileChangeId!)}>
-                  <FileCode2 /> Diff'i editörde aç
+                  <FileCode2 /> {t('chat2.ToolCallCard.openDiff')}
                 </Button>
               )}
             </>

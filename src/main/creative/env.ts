@@ -15,13 +15,13 @@ export function firstExisting(cands: Array<string | null | undefined>): string |
   return null
 }
 
-export function dep(id: string, label: string, ok: boolean, detail: string, required = true): CreativeDependency {
-  return { id, label, ok, detail, required }
+export function dep(id: string, label: string, ok: boolean, detail: string, required = true, fix?: string): CreativeDependency {
+  return { id, label, ok, detail, required, ...(!ok && fix ? { fix } : {}) }
 }
 
-export function fileDep(id: string, label: string, abs: string, required = true): CreativeDependency {
+export function fileDep(id: string, label: string, abs: string, required = true, fix?: string): CreativeDependency {
   const ok = existsSync(abs)
-  return dep(id, label, ok, ok ? abs : `bulunamadı: ${abs}`, required)
+  return dep(id, label, ok, ok ? abs : `bulunamadı: ${abs}`, required, fix)
 }
 
 /** LICENSE dosyasından lisans türü; tanınmazsa 'unknown' (tahmin yürütülmez) */

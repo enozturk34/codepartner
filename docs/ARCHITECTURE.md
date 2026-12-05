@@ -104,3 +104,18 @@ Model Yetenek Kaydı: `src/main/agent/routing/registry.ts` (sağlayıcı katalo�
 - Main: tek merkezî logger; API anahtarları ve `Authorization` başlıkları maskeleme filtresinden geçer.
 - Renderer: ErrorBoundary + bildirim (toast).
 - DB: her yazma transaction içinde; açılışta `PRAGMA integrity_check`, başarısızsa dosya yedeklenip yeniden oluşturulur ve kullanıcı bilgilendirilir.
+
+<!-- codepartner:begin ARCHITECTURE -->
+<!-- Bu bölüm CodePartner tarafından yönetilir. Kendi notlarınızı bu bloğun dışına yazın; blok içi elle düzenlemeler korunur, çakışmada onay istenir. -->
+
+- [doğrulanmış] Çekirdek: src/main/projectMemory/ (store, document, discovery, secrets, sanitize, conflicts, policy, fsutil); Electron bağımlılığı ve model çağrısı yok, senkron fs; public API yalnızca index.ts
+  _kaynak: T7 · tarih: 2026-12-05 · id: e-22dea20143_
+- [doğrulanmış] Entegrasyon: src/main/agent/project-memory/ (service, context-builder, completion, scan, text); ProjectMemoryService main/index.ts’de tek örnek olarak oluşturulur, AgentRuntime ve IPC aynı örneği paylaşır
+  _kaynak: T7 · tarih: 2026-12-05 · id: e-b5aa7fd04b_
+- [doğrulanmış] Arayüz: src/renderer/src/components/memory/, settings/ProjectMemorySection.tsx, stores/project-memory.ts; IPC: src/main/ipc/project-memory-ipc.ts ve project-memory-panel.ts; ortak tipler src/shared/project-memory-types.ts ve project-memory-view.ts
+  _kaynak: T7 · tarih: 2026-12-05 · id: e-eb6df32a28_
+- [doğrulanmış] Disk: .codepartner/*.md depoya girer (yönetilen blok + deterministik kayıt kimlikleri); .codepartner/.state/ (state.json, proposals.json, history/) .codepartner/.gitignore ile hariç tutulur; açılış taraması önbelleği uygulama veri klasöründedir (userData/project-memory/scan-<hash>.json)
+  _kaynak: T7 · tarih: 2026-12-05 · id: e-4437b8c90b_
+- [doğrulanmış] Gizli veri maskelemesi noktaları: belgeye yazım (prepareText), öneri kuyruğu ve geçmiş meta verisi (store.ts redactChanges/redactMeta), isteme giden bağlam (context-builder cleanMemoryText, buildContext), açılış taraması (scan.ts)
+  _kaynak: T7 · tarih: 2026-12-05 · id: e-b6de1761c0_
+<!-- codepartner:end ARCHITECTURE -->

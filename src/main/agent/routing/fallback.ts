@@ -9,8 +9,9 @@
 import type { ModelRef } from '@shared/types'
 import type { CandidateScore, RoutingDecision } from '@shared/routing-types'
 import { sameRef } from './select'
+import { currentLang, mt } from '../orchestrator/i18n'
 
-const PROVIDER_FAILURE = /(HTTP\s*(5\d\d|429|404|408)|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|ulaşılamadı|zaman aşımı|timeout|timed out|socket hang up|model ['"]?[^'"]*['"]? not found|model bulunamadı|overloaded|rate limit|service unavailable|bad gateway)/i
+const PROVIDER_FAILURE = /(HTTP\s*(5\d\d|429|404|408)|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|ulaşılamadı|could not be reached|zaman aşımı|timeout|timed out|socket hang up|model ['"]?[^'"]*['"]? not found|model bulunamadı|overloaded|rate limit|service unavailable|bad gateway)/i
 
 /** Görev hatası mı sağlayıcı hatası mı? (yalnızca sağlayıcı hatasında yedek düşünülür) */
 export function isProviderFailure(message: string): boolean {
@@ -40,7 +41,8 @@ export function parseDailyQuota(message: string, now = Date.now()): DailyQuotaIn
 
 /** Kullanıcıya gösterilen sıfırlanma zamanı: Türkiye saati (UTC+3), bilgisayarın saat diliminden bağımsız */
 export function formatResetTime(resetAt: number): string {
-  return `${new Date(resetAt).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul' })} (TR saati)`
+  const date = new Date(resetAt).toLocaleString(currentLang() === 'en' ? 'en-GB' : 'tr-TR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul' })
+  return mt('mm1.fb.resetTime', { date })
 }
 
 export type FallbackResult = { action: 'switch'; to: CandidateScore; reason: string } | { action: 'stop'; reason: string; options: string[] }
@@ -59,8 +61,8 @@ export function pickFallback(d: RoutingDecision, failed: ModelRef, opts: Fallbac
   if (d.source !== 'automatic') {
     return {
       action: 'stop',
-      reason: `${d.source === 'pinned' ? 'Sabitlenen' : 'Elle seçilen'} model (${failed.providerId}/${failed.modelId}) yanıt vermedi; otomatik olarak değiştirilmedi.`,
-      options: ['Sağlayıcıyı kontrol edip görevi yeniden deneyin', 'Ayarlar → Uzman model seçimi\'nden sabitlemeyi kaldırın veya başka model seçin']
+      reason: mt('mm1.fb.fixedNoReply', { kind: mt(d.source === 'pinned' ? 'mm1.fb.kindPinned' : 'mm1.fb.kindManual'), model: `${failed.providerId}/${failed.modelId}` }),
+      options: [mt('mm1.fb.optRetry'), mt('mm1.fb.optUnpin')]
     }
   }
   const prev = d.candidates.find((c) => sameRef(c.ref, failed))
@@ -80,37 +82,37 @@ export function pickFallback(d: RoutingDecision, failed: ModelRef, opts: Fallbac
       continue
     }
     if (prev?.locality === 'local' && c.locality !== 'local') {
-      options.push(`${label} — bulutta; yerelden buluta yalnızca onayınızla geçilir`)
+      options.push(mt('mm1.fb.optLocalToCloud', { label }))
       continue
     }
     if (prevFree && c.estimatedCostUsd !== 0 && withinBudget(c)) {
       return {
         action: 'switch',
         to: c,
-        reason: `Hesap ayarı ${failed.providerId}/${failed.modelId} modelini engelledi; bütçe içindeki ${c.label} kullanıldı (tahmini ~$${c.estimatedCostUsd!.toFixed(4)} ≤ $${budget!.toFixed(4)}).`
+        reason: mt('mm1.fb.accountBlockedSwitch', { failed: `${failed.providerId}/${failed.modelId}`, label: c.label, cost: `$${c.estimatedCostUsd!.toFixed(4)}`, budget: `$${budget!.toFixed(4)}` })
       }
     }
     if (prevFree && c.estimatedCostUsd !== 0) {
-      options.push(`${label} — ücretli; ücretsiz modelden ücretliye yalnızca onayınızla geçilir`)
+      options.push(mt('mm1.fb.optPaid', { label }))
       continue
     }
     if (c.estimatedCostUsd === null && !prevFree && prevCost !== null) {
-      options.push(`${label} — maliyeti bilinmiyor; onayınız gerekir`)
+      options.push(mt('mm1.fb.optCostUnknown', { label }))
       continue
     }
     if (c.estimatedCostUsd !== null && prevCost !== null && c.estimatedCostUsd > prevCost) {
-      options.push(`${label} — daha pahalı (~$${c.estimatedCostUsd.toFixed(4)} > $${prevCost.toFixed(4)}); onayınız gerekir`)
+      options.push(mt('mm1.fb.optPricier', { label, cost: `$${c.estimatedCostUsd.toFixed(4)}`, prev: `$${prevCost.toFixed(4)}` }))
       continue
     }
     if (prevCost === null && c.estimatedCostUsd !== 0) {
-      options.push(`${label} — önceki modelin maliyeti bilinmediğinden karşılaştırılamıyor; onayınız gerekir`)
+      options.push(mt('mm1.fb.optNotComparable', { label }))
       continue
     }
-    return { action: 'switch', to: c, reason: `Sağlayıcı hatası: ${failed.providerId}/${failed.modelId} yerine aynı gizlilik sınıfında, daha pahalı olmayan ${c.label} kullanıldı.` }
+    return { action: 'switch', to: c, reason: mt('mm1.fb.switched', { failed: `${failed.providerId}/${failed.modelId}`, label: c.label }) }
   }
   return {
     action: 'stop',
-    reason: `Sağlayıcı hatası: ${failed.providerId}/${failed.modelId} yanıt vermedi ve kurallara uyan (aynı gizlilik sınıfı, daha pahalı olmayan, yetenekleri karşılayan) bir yedek model yok.`,
-    options: options.length ? options : ['Sağlayıcıyı kontrol edip görevi yeniden deneyin']
+    reason: mt('mm1.fb.stopped', { failed: `${failed.providerId}/${failed.modelId}` }),
+    options: options.length ? options : [mt('mm1.fb.optRetry')]
   }
 }

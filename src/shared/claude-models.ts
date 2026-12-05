@@ -4,6 +4,8 @@
 // - Katalogda yeni bir aile görünürse tam model kimliğiyle (claude-<aile>-<sürüm>) listelenir.
 // - Katalog yoksa aileler "en güncel" etiketiyle gösterilir (sürüm uydurulmaz).
 
+import { translate, type Lang } from './i18n'
+
 export const CLAUDE_ALIASES = ['fable', 'opus', 'sonnet', 'haiku'] as const
 
 export interface ClaudeChoice {
@@ -37,7 +39,7 @@ export function parseClaudeId(id: string): { family: string; version: string } |
   return null
 }
 
-export function claudeChoices(catalogIds: readonly string[] | null): ClaudeChoice[] {
+export function claudeChoices(catalogIds: readonly string[] | null, lang: Lang = 'tr'): ClaudeChoice[] {
   const best = new Map<string, string>()
   for (const id of catalogIds ?? []) {
     if (!id.startsWith('anthropic/')) continue
@@ -56,14 +58,14 @@ export function claudeChoices(catalogIds: readonly string[] | null): ClaudeChoic
       id: alias ? family : `claude-${family}-${version!.replace(/\./g, '-')}`,
       family,
       version,
-      label: version ? `Claude ${cap(family)} ${version}` : `Claude ${cap(family)} (en güncel)`
+      label: version ? `Claude ${cap(family)} ${version}` : `Claude ${cap(family)} ${translate(lang, 'lbl.claude.latest')}`
     }
   })
 }
 
 /** Seçili Claude Code modelinin görünen adı */
-export function claudeLabel(modelId: string, choices: readonly ClaudeChoice[], settingsModel: string): string {
-  if (modelId === 'default') return settingsModel ? `Claude Code (${settingsModel})` : 'Claude Code (CLI varsayılanı)'
+export function claudeLabel(modelId: string, choices: readonly ClaudeChoice[], settingsModel: string, lang: Lang = 'tr'): string {
+  if (modelId === 'default') return settingsModel ? `Claude Code (${settingsModel})` : translate(lang, 'lbl.claude.cliDefault')
   const c = choices.find((x) => x.id === modelId)
   if (c) return c.label
   const p = parseClaudeId(modelId.replace(/^claude-([a-z]+)-(\d+)-(\d+)$/, 'claude-$1-$2.$3'))

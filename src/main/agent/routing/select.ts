@@ -28,6 +28,7 @@ import {
 import { entryCost, type BenchStat } from './registry'
 import { engineHint } from './analyze'
 import { matchesPreferredName } from './profiles'
+import { mt } from '../orchestrator/i18n'
 
 export interface SelectInput {
   analysis: RoutingAnalysis
@@ -115,14 +116,14 @@ interface Work {
 
 /** Bütçe dışındaki zorunlu filtreler; ilk başarısız koşulun gerekçesi döner */
 function hardFilter(e: RegistryEntry, a: RoutingAnalysis): string | null {
-  if (e.kind !== 'llm') return 'Medya motoru; ajan modeli olarak kullanılamaz'
-  if (!e.available) return `Kullanılamıyor: ${e.availabilityReason ?? 'sağlayıcı bağlı değil'}`
-  if (!e.executable) return e.executableReason ?? 'Çalıştırılamaz'
-  for (const k of a.requiredCaps) if (e.capabilities[k].value === 'no') return `${MODEL_CAP_LABEL[k]} desteklemiyor (${CAPABILITY_SOURCE_LABEL[e.capabilities[k].source]})`
+  if (e.kind !== 'llm') return mt('mm1.sel.mediaEngine')
+  if (!e.available) return mt('mm1.sel.unavailable', { reason: e.availabilityReason ?? mt('mm1.sel.providerNotConnected') })
+  if (!e.executable) return e.executableReason ?? mt('mm1.sel.notExecutable')
+  for (const k of a.requiredCaps) if (e.capabilities[k].value === 'no') return mt('mm1.sel.capUnsupported', { cap: MODEL_CAP_LABEL[k], source: CAPABILITY_SOURCE_LABEL[e.capabilities[k].source] })
   if (e.contextLength && a.requiredContextTokens + a.estimatedOutputTokens > e.contextLength * 0.75) {
-    return `Bağlam penceresi yetersiz (~${a.requiredContextTokens + a.estimatedOutputTokens} token gerekli, model ${e.contextLength}); içerik kırpılmaz`
+    return mt('mm1.sel.contextShort', { need: a.requiredContextTokens + a.estimatedOutputTokens, ctx: e.contextLength })
   }
-  if (a.privacy === 'local_only' && e.locality === 'cloud') return 'Gizlilik tercihi: yalnızca yerel modeller'
+  if (a.privacy === 'local_only' && e.locality === 'cloud') return mt('mm1.sel.privacyLocalModels')
   return null
 }
 
@@ -145,8 +146,12 @@ function adjustedWeights(w: RoutingWeights, a: RoutingAnalysis): RoutingWeights 
   return x
 }
 
+function costText(e: RegistryEntry, cost: number | null): string {
+  return cost === null ? mt('mm1.sel.costUnknown') : cost === 0 ? mt(e.locality === 'local' ? 'mm1.sel.costLocal' : 'mm1.sel.costFree') : `~$${cost.toFixed(4)}`
+}
+
 function describe(e: RegistryEntry, cost: number | null): string {
-  return cost === null ? `${e.displayName}: maliyet bilinmiyor` : cost === 0 ? `${e.displayName}: ${e.locality === 'local' ? 'yerel, $0' : 'ücretsiz'}` : `${e.displayName}: ~$${cost.toFixed(4)}`
+  return `${e.displayName}: ${costText(e, cost)}`
 }
 
 function toScore(w: Work): CandidateScore {
@@ -173,10 +178,10 @@ function selectEngine(a: RoutingAnalysis, registry: RegistryEntry[]): { chosen: 
   for (const e of registry) {
     const c = e.capabilities[cap]
     let excluded: string | null = null
-    if (c.value !== 'yes') excluded = `${MODEL_CAP_LABEL[cap]} yapamaz${c.value === 'unknown' ? ' (desteği bilinmiyor)' : ''}`
+    if (c.value !== 'yes') excluded = mt(c.value === 'unknown' ? 'mm1.sel.cannotDoUnknown' : 'mm1.sel.cannotDo', { cap: MODEL_CAP_LABEL[cap] })
     else if (e.kind !== 'media' && e.executableReason) excluded = e.executableReason
-    else if (!e.available) excluded = `Kullanılamıyor: ${e.availabilityReason ?? 'kurulu değil'}`
-    else if (a.privacy === 'local_only' && e.locality === 'cloud') excluded = 'Gizlilik tercihi: yalnızca yerel'
+    else if (!e.available) excluded = mt('mm1.sel.unavailable', { reason: e.availabilityReason ?? mt('mm1.sel.notInstalled') })
+    else if (a.privacy === 'local_only' && e.locality === 'cloud') excluded = mt('mm1.sel.privacyLocal')
     const cs: CandidateScore = {
       ref: e.ref,
       label: e.displayName,
@@ -188,7 +193,7 @@ function selectEngine(a: RoutingAnalysis, registry: RegistryEntry[]): { chosen: 
       estimatedCostUsd: e.locality === 'local' ? 0 : null,
       excluded,
       needsConsent: null,
-      reasons: excluded ? [] : [`${MODEL_CAP_LABEL[cap]}: ${CAPABILITY_SOURCE_LABEL[c.source]}${c.note ? ` (${c.note})` : ''}`, e.license ? `Lisans: ${e.license}` : ''].filter(Boolean)
+      reasons: excluded ? [] : [`${MODEL_CAP_LABEL[cap]}: ${CAPABILITY_SOURCE_LABEL[c.source]}${c.note ? ` (${c.note})` : ''}`, e.license ? mt('mm1.sel.license', { license: e.license }) : ''].filter(Boolean)
     }
     if (!excluded) viable.push(e)
     // Elenenlerden yalnızca bu yeteneği iddia eden girdiler + yetenekten yoksun en ucuz birkaç LLM gösterilir (açıklanabilirlik)
@@ -202,7 +207,7 @@ function selectEngine(a: RoutingAnalysis, registry: RegistryEntry[]): { chosen: 
     .slice(0, 3)
     .map((x) => x.s)
   const chosen = viable[0] ?? null
-  return { chosen, scores: [...claimed, ...lacking], reason: chosen ? null : `${MODEL_CAP_LABEL[cap]} için kullanılabilir motor yok — ${engineHint(cap)}` }
+  return { chosen, scores: [...claimed, ...lacking], reason: chosen ? null : mt('mm1.sel.noEngine', { cap: MODEL_CAP_LABEL[cap], hint: engineHint(cap) }) }
 }
 
 /** Görev için uzman model seçer; her zaman açıklanabilir bir karar döner (seçim yapılamasa bile) */
@@ -233,16 +238,16 @@ export function selectModel(i: SelectInput): RoutingDecision {
   for (const x of works) {
     if (x.excluded || limit === null || x.e.locality === 'local') continue
     if (x.cost === null) {
-      x.excluded = 'Fiyat bilinmiyor; bütçe sınırı doğrulanamaz'
+      x.excluded = mt('mm1.sel.priceUnknownBudget')
       x.budgetExcluded = true
     } else if (x.cost > limit) {
-      x.excluded = `Tahmini maliyet bütçeyi aşıyor ($${x.cost.toFixed(4)} > $${limit.toFixed(4)})`
+      x.excluded = mt('mm1.sel.overBudget', { cost: `$${x.cost.toFixed(4)}`, limit: `$${limit.toFixed(4)}` })
       x.budgetExcluded = true
     }
   }
   // Onay gerektiren buluta geçiş
   for (const x of works) {
-    if (x.e.locality === 'cloud' && !i.autoCloudProviders.includes(x.e.ref.providerId)) x.needsConsent = 'Bulut modeli: veri paylaşımı onayı gerekir (otomatik seçilmez)'
+    if (x.e.locality === 'cloud' && !i.autoCloudProviders.includes(x.e.ref.providerId)) x.needsConsent = mt('mm1.sel.cloudConsent')
   }
 
   // 3) Puan (bütçeye takılanlar dahil — kalite farkını açıklamak için)
@@ -262,20 +267,20 @@ export function selectModel(i: SelectInput): RoutingDecision {
     const str = a.strengths.map((k) => capScore(e, k))
     const all = [...req, ...str]
     p.capability = all.length ? all.reduce((s, v) => s + v, 0) / all.length : 1
-    for (const k of a.requiredCaps) if (e.capabilities[k].value === 'unknown') r.push(`${MODEL_CAP_LABEL[k]} desteği bilinmiyor`)
+    for (const k of a.requiredCaps) if (e.capabilities[k].value === 'unknown') r.push(mt('mm1.sel.capUnknown', { cap: MODEL_CAP_LABEL[k] }))
     for (const k of a.strengths) if (e.capabilities[k].value === 'yes') r.push(`${MODEL_CAP_LABEL[k]}: ${CAPABILITY_SOURCE_LABEL[e.capabilities[k].source]}`)
     // Kalite kademesi
     p.quality = qualityFit(e.tier, a.minTier)
-    r.push(e.tier ? `Kademe ${QUALITY_TIER_LABEL[e.tier]} (${CAPABILITY_SOURCE_LABEL[e.tierSource]}); gereken ≥ ${QUALITY_TIER_LABEL[a.minTier]}` : `Kademe bilinmiyor; gereken ≥ ${QUALITY_TIER_LABEL[a.minTier]}`)
+    r.push(e.tier ? mt('mm1.sel.tierKnown', { tier: QUALITY_TIER_LABEL[e.tier], source: CAPABILITY_SOURCE_LABEL[e.tierSource], min: QUALITY_TIER_LABEL[a.minTier] }) : mt('mm1.sel.tierUnknown', { min: QUALITY_TIER_LABEL[a.minTier] }))
     // Gerçek görev başarısı
     const pr = perfRows(i.perf, e.ref, perfCat)
     const th = i.perf?.thresholds ?? { minTasks: 3, minToolCalls: 5, minCategoryTasks: 2 }
     if (pr.cat && pr.cat.tasks >= th.minCategoryTasks && pr.cat.successRate !== null) {
       p.success = pr.cat.successRate
-      r.push(`Bu görev türünde başarı %${Math.round(pr.cat.successRate * 100)} (${pr.cat.tasks} gerçek görev)`)
+      r.push(mt('mm1.sel.successCategory', { pct: Math.round(pr.cat.successRate * 100), tasks: pr.cat.tasks }))
     } else if (pr.all && pr.all.tasks >= th.minTasks && pr.all.successRate !== null) {
       p.success = pr.all.successRate
-      r.push(`Genel başarı %${Math.round(pr.all.successRate * 100)} (${pr.all.tasks} gerçek görev)`)
+      r.push(mt('mm1.sel.successOverall', { pct: Math.round(pr.all.successRate * 100), tasks: pr.all.tasks }))
     } else p.success = 0.5
     // Benchmark
     const b = i.benchmark.find((s) => s.providerId === e.ref.providerId && s.modelId === e.ref.modelId)
@@ -287,15 +292,15 @@ export function selectModel(i: SelectInput): RoutingDecision {
     if (x.cost === null) p.cost = 0.4
     else if (x.cost === 0 || !costs.length) p.cost = 1
     else p.cost = maxC > minC ? 1 - Math.log10(1 + (x.cost - minC) / minC) / Math.log10(1 + (maxC - minC) / minC) : 1
-    r.push(describe(e, x.cost).replace(`${e.displayName}: `, 'Maliyet: '))
+    r.push(mt('mm1.sel.costLabel', { value: costText(e, x.cost) }))
     // Bağlam yeterliliği
     const need = a.estimatedInputTokens + a.estimatedOutputTokens
     p.context = e.contextLength ? (need <= e.contextLength * 0.3 ? 1 : need <= e.contextLength * 0.5 ? 0.85 : 0.6) : 0.5
-    if (!e.contextLength) r.push('Bağlam penceresi bilinmiyor')
+    if (!e.contextLength) r.push(mt('mm1.sel.contextUnknown'))
     // Tool calling güvenilirliği
     if (pr.all && pr.all.toolCalls >= th.minToolCalls && pr.all.toolSuccessRate !== null) {
       p.tools = pr.all.toolSuccessRate
-      r.push(`Araç çağrısı başarısı %${Math.round(pr.all.toolSuccessRate * 100)} (${pr.all.toolCalls} çağrı)`)
+      r.push(mt('mm1.sel.toolSuccess', { pct: Math.round(pr.all.toolSuccessRate * 100), calls: pr.all.toolCalls }))
     } else p.tools = e.capabilities.tool_calling.value === 'yes' ? (e.capabilities.tool_calling.source === 'inferred' ? 0.6 : 0.75) : 0.4
     // Hız
     const d = pr.all?.avgDurationMs ?? null
@@ -303,9 +308,9 @@ export function selectModel(i: SelectInput): RoutingDecision {
     // Kullanıcı tercihi
     const pref = i.preferred.some((m) => sameRef(m, e.ref)) ? 1 : matchesPreferredName(i.profile, `${e.ref.modelId} ${e.displayName}`) ? 0.8 : sameRef(i.current, e.ref) ? 0.6 : 0.3
     p.preference = pref
-    if (pref === 1) r.push('Tercih edilen model')
-    else if (pref === 0.8) r.push('Rol profilinin tercih ettiği aile (katalogda mevcut)')
-    else if (pref === 0.6) r.push('Mevcut model (bağlam sürekliliği)')
+    if (pref === 1) r.push(mt('mm1.sel.prefPreferred'))
+    else if (pref === 0.8) r.push(mt('mm1.sel.prefFamily'))
+    else if (pref === 0.6) r.push(mt('mm1.sel.prefCurrent'))
     // Gizlilik
     p.privacy = e.locality === 'local' ? 1 : 0.6
     // Kullanılabilirlik
@@ -328,34 +333,34 @@ export function selectModel(i: SelectInput): RoutingDecision {
   const fixed = i.manual ?? i.pin
   if (fixed) {
     source = i.manual ? 'manual' : 'pinned'
-    const label = source === 'manual' ? 'Elle seçilen' : 'Sabitlenen'
+    const label = mt(source === 'manual' ? 'mm1.fb.kindManual' : 'mm1.fb.kindPinned')
     const w0 = works.find((x) => sameRef(x.e.ref, fixed))
     if (!w0) {
       requiresApproval = true
-      approvalReason = `${label} model (${refKey(fixed)}) kayıtta yok veya erişilemiyor; otomatik olarak değiştirilmedi.`
-      options.push(...autoPick.slice(0, 3).map((x) => `Bu görev için ${describe(x.e, x.cost)} kullanılabilir (onayınızla)`))
+      approvalReason = mt('mm1.sel.fixedMissing', { kind: label, model: refKey(fixed) })
+      options.push(...autoPick.slice(0, 3).map((x) => mt('mm1.sel.optUsable', { desc: describe(x.e, x.cost) })))
     } else if (!w0.e.available) {
       requiresApproval = true
-      approvalReason = `${label} model şu an kullanılamıyor (${w0.e.availabilityReason ?? 'bağlantı yok'}); otomatik olarak değiştirilmedi.`
-      options.push(...autoPick.slice(0, 3).map((x) => `Bu görev için ${describe(x.e, x.cost)} kullanılabilir (onayınızla)`))
+      approvalReason = mt('mm1.sel.fixedUnavailable', { kind: label, reason: w0.e.availabilityReason ?? mt('mm1.sel.noConnection') })
+      options.push(...autoPick.slice(0, 3).map((x) => mt('mm1.sel.optUsable', { desc: describe(x.e, x.cost) })))
     } else {
       chosen = w0
-      rationale.push(`${label} model korunuyor: ${w0.e.displayName}`)
+      rationale.push(mt('mm1.sel.fixedKept', { kind: label, name: w0.e.displayName }))
       if (w0.excluded && !w0.budgetExcluded) {
         requiresApproval = true
-        approvalReason = `${label} model bu görevin bir koşulunu karşılamıyor: ${w0.excluded}`
+        approvalReason = mt('mm1.sel.fixedCondition', { kind: label, why: w0.excluded })
       } else if (w0.budgetExcluded) {
         requiresApproval = true
-        approvalReason = `${label} model bütçe sınırını aşıyor: ${w0.excluded}`
+        approvalReason = mt('mm1.sel.fixedOverBudget', { kind: label, why: w0.excluded ?? '' })
       }
       if (approvalReason) rationale.push(approvalReason)
     }
   } else if (!unsupported) {
     chosen = autoPick[0] ?? null
     if (chosen && !meets(chosen)) {
-      rationale.push(`Gereken kalite kademesinde (≥ ${QUALITY_TIER_LABEL[a.minTier]}) onaysız seçilebilecek aday yok; en uygun aday seçildi.`)
+      rationale.push(mt('mm1.sel.noTierCandidate', { tier: QUALITY_TIER_LABEL[a.minTier] }))
       const better = viable.filter((x) => x.needsConsent && meets(x)).slice(0, 2)
-      for (const x of better) options.push(`Onayınızla daha güçlü model: ${describe(x.e, x.cost)} — ${x.needsConsent}`)
+      for (const x of better) options.push(mt('mm1.sel.optStronger', { desc: describe(x.e, x.cost), consent: x.needsConsent ?? '' }))
     }
   }
 
@@ -365,48 +370,48 @@ export function selectModel(i: SelectInput): RoutingDecision {
   if (source === 'automatic' && !unsupported) {
     if (!chosen && unconstrained?.budgetExcluded) {
       budget.status = 'insufficient'
-      budget.note = `${i.budget.label ?? 'Bütçe'} ($${limit?.toFixed(4)}) bu görev için yetmiyor; hiçbir uygun model sınırın altında değil.`
-      budget.splitSuggestion = 'Görevi daha küçük parçalara bölün, yerel bir model etkinleştirin veya bütçeyi artırın.'
+      budget.note = mt('mm1.sel.budgetInsufficientNote', { label: i.budget.label ?? mt('mm1.sel.budgetWord'), limit: `$${limit?.toFixed(4)}` })
+      budget.splitSuggestion = mt('mm1.sel.splitSuggestion')
       options.push(budget.splitSuggestion)
-      if (unconstrained.cost !== null) options.push(`${unconstrained.e.displayName} ile tahmini maliyet $${unconstrained.cost.toFixed(4)} (bütçeyi artırırsanız)`)
+      if (unconstrained.cost !== null) options.push(mt('mm1.sel.optCostIfRaised', { name: unconstrained.e.displayName, cost: `$${unconstrained.cost.toFixed(4)}` }))
     } else if (chosen && unconstrained && unconstrained.budgetExcluded && !sameRef(unconstrained.e.ref, chosen.e.ref)) {
       budget.status = 'downgraded'
       const gap = unconstrained.e.tier && chosen.e.tier ? rank(unconstrained.e.tier) - rank(chosen.e.tier) : 0
-      budget.note = `Bütçe nedeniyle daha ekonomik model seçildi: ${chosen.e.displayName} (${unconstrained.e.displayName} tahmini $${unconstrained.cost?.toFixed(4) ?? '?'} > sınır $${limit?.toFixed(4)}).`
+      budget.note = mt('mm1.sel.downgradedNote', { chosen: chosen.e.displayName, other: unconstrained.e.displayName, cost: `$${unconstrained.cost?.toFixed(4) ?? '?'}`, limit: `$${limit?.toFixed(4)}` })
       budget.qualityGap =
         gap > 0
-          ? `Kalite farkı: ${QUALITY_TIER_LABEL[unconstrained.e.tier!]} → ${QUALITY_TIER_LABEL[chosen.e.tier!]} (${gap} kademe düşük)`
-          : 'Belirgin kademe farkı yok (puan farkı: ' + (unconstrained.score - chosen.score).toFixed(3) + ')'
-      if (a.complexity !== 'simple') budget.splitSuggestion = 'Görev bölünürse güçlü model yalnızca kritik parçada kullanılabilir.'
+          ? mt('mm1.sel.qualityGap', { from: QUALITY_TIER_LABEL[unconstrained.e.tier!], to: QUALITY_TIER_LABEL[chosen.e.tier!], gap })
+          : mt('mm1.sel.noTierGap', { diff: (unconstrained.score - chosen.score).toFixed(3) })
+      if (a.complexity !== 'simple') budget.splitSuggestion = mt('mm1.sel.splitStrong')
       if (!meets(chosen) && meets(unconstrained)) {
         requiresApproval = true
-        approvalReason = `Bütçe sınırı nedeniyle gereken kalite kademesinin altında bir model seçildi (${budget.qualityGap}); onayınız gerekir.`
+        approvalReason = mt('mm1.sel.approvalBudgetTier', { gap: budget.qualityGap })
       }
     }
   }
   if (chosen && chosen.cost === null && chosen.e.locality === 'cloud' && budget.status === 'ok') {
     budget.status = 'unknown_cost'
-    budget.note = `Tahmini maliyet bilinmiyor (${chosen.e.priceNote ?? 'fiyat yok'}).`
+    budget.note = mt('mm1.sel.unknownCostNote', { note: chosen.e.priceNote ?? mt('mm1.sel.noPrice') })
   }
 
   // Gerekçe
   if (unsupported) {
-    rationale.push(`Bu görev bu kurulumda çalıştırılamaz: ${unsupported}. Yalnızca öneri üretildi.`)
+    rationale.push(mt('mm1.sel.cannotRun', { reason: unsupported }))
     const sugg = engine.scores.filter((s) => s.excluded && i.registry.find((e) => sameRef(e.ref, s.ref))?.capabilities[a.engineCap ?? 'music'].value === 'yes')
     for (const s of sugg) options.push(`${s.label}: ${s.excluded}`)
     if (a.engineCap) options.push(engineHint(a.engineCap))
   } else if (chosen && source === 'automatic') {
-    rationale.push(`${chosen.e.displayName} (${chosen.e.providerName}) en yüksek puanı aldı (${chosen.score.toFixed(3)}).`)
+    rationale.push(mt('mm1.sel.topScore', { name: chosen.e.displayName, provider: chosen.e.providerName, score: chosen.score.toFixed(3) }))
     rationale.push(...chosen.reasons.slice(0, 4))
     const pricier = viable.filter((x) => x !== chosen && (x.cost ?? 0) > (chosen!.cost ?? 0) && x.e.tier && chosen!.e.tier && rank(x.e.tier) > rank(chosen!.e.tier))
-    if (pricier.length) rationale.push(`Daha pahalı/güçlü adaylar gerekmedi: görev ${QUALITY_TIER_LABEL[a.minTier]} kademeyle karşılanıyor.`)
+    if (pricier.length) rationale.push(mt('mm1.sel.noNeedPricier', { tier: QUALITY_TIER_LABEL[a.minTier] }))
   } else if (!chosen && source === 'automatic') {
     const consent = viable.filter((x) => x.needsConsent)
-    rationale.push(budget.status === 'insufficient' ? (budget.note ?? 'Bütçe yetersiz') : 'Kurallara uyan ve onay gerektirmeyen kullanılabilir model yok.')
+    rationale.push(budget.status === 'insufficient' ? (budget.note ?? mt('mm1.sel.budgetInsufficient')) : mt('mm1.sel.noEligibleModel'))
     for (const x of consent.slice(0, 3)) options.push(`${describe(x.e, x.cost)} — ${x.needsConsent}`)
   }
-  if (engine.chosen) rationale.unshift(`Motor: ${engine.chosen.displayName} (${engine.chosen.license ?? 'lisans bilinmiyor'}); ${MODEL_CAP_LABEL[a.engineCap!]} yapamayan modeller motor olarak elendi.`)
-  for (const l of a.limitations) rationale.push(`Sınırlama: ${l}`)
+  if (engine.chosen) rationale.unshift(mt('mm1.sel.engineLine', { name: engine.chosen.displayName, license: engine.chosen.license ?? mt('mm1.sel.licenseUnknown'), cap: MODEL_CAP_LABEL[a.engineCap!] }))
+  for (const l of a.limitations) rationale.push(mt('mm1.sel.limitation', { text: l }))
 
   const candidates = [...viable, ...works.filter((x) => x.excluded && !x.budgetExcluded), ...scored.filter((x) => x.budgetExcluded)].map(toScore)
   // Görünüm: önce uygun adaylar (puan sırası), sonra elenenlerden en ilgili olanlar
@@ -416,8 +421,8 @@ export function selectModel(i: SelectInput): RoutingDecision {
     viableCount >= 3
       ? null
       : viableCount === 0
-        ? 'Uygun aday bulunamadı.'
-        : `Yalnızca ${viableCount} uygun aday değerlendirilebildi (en az 3 hedeflenir); diğerleri yetenek, bağlam, gizlilik, bütçe veya kullanılabilirlik nedeniyle elendi.`
+        ? mt('mm1.sel.noCandidates')
+        : mt('mm1.sel.fewCandidates', { count: viableCount })
   if (source === 'automatic' && chosen && chosen.needsConsent) requiresApproval = true
 
   const c = chosen?.e ?? null

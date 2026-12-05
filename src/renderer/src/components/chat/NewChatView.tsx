@@ -6,6 +6,7 @@ import { FolderOpen, FolderPlus, MessageSquarePlus, X } from 'lucide-react'
 import type { ModelRef } from '@shared/types'
 import { useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
+import { useT } from '../../lib/i18n'
 import { effectiveMode } from '../../lib/permissions'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
@@ -15,6 +16,7 @@ import { EnvironmentPicker } from './EnvironmentPicker'
 const GENERAL_PROJECT = 'Genel sohbetler'
 
 export function NewChatView() {
+  const t = useT()
   const app = useApp()
   const draft = useApp((s) => s.draft)
   const projects = useApp((s) => s.projects)
@@ -36,10 +38,10 @@ export function NewChatView() {
         <div className="w-full max-w-2xl">
           <div className="mb-5 flex items-center gap-2.5">
             <MessageSquarePlus className="size-6 text-accent" />
-            <h1 className="text-xl font-semibold tracking-tight">Yeni sohbet</h1>
+            <h1 className="text-xl font-semibold tracking-tight">{t('chat2.NewChatView.title')}</h1>
           </div>
           <div className="rounded-xl border border-border bg-panel px-4 py-3">
-            <div className="mb-2 text-[11.5px] font-medium uppercase tracking-wide text-subtle">Çalışma klasörü</div>
+            <div className="mb-2 text-[11.5px] font-medium uppercase tracking-wide text-subtle">{t('chat2.NewChatView.folderLabel')}</div>
             {chosen ? (
               <div data-testid="new-chat-chosen" className="flex items-center gap-2 rounded-lg border border-accent/40 bg-accent/5 px-3 py-2">
                 <FolderOpen className="size-4 shrink-0 text-accent" />
@@ -47,18 +49,18 @@ export function NewChatView() {
                   <span className="block truncate text-[13px] font-medium">{chosen.name}</span>
                   <span className="block truncate text-[11px] text-subtle">{chosen.path}</span>
                 </span>
-                <Button size="sm" variant="ghost" data-testid="new-chat-clear-folder" onClick={() => app.setDraftProject(null)} title="Klasörü kaldır (klasörsüz sohbet)">
-                  <X /> Kaldır
+                <Button size="sm" variant="ghost" data-testid="new-chat-clear-folder" onClick={() => app.setDraftProject(null)} title={t('chat2.NewChatView.removeTitle')}>
+                  <X /> {t('chat2.NewChatView.remove')}
                 </Button>
               </div>
             ) : (
               <p data-testid="new-chat-no-folder" className="text-[12.5px] text-muted">
-                Klasör seçilmedi. Doğrudan yazarsanız sohbet klasörsüz başlar; ajanın oluşturduğu dosyalar Belgeler › CodePartner Sohbetleri klasörüne kaydedilir.
+                {t('chat2.NewChatView.noFolder')}
               </p>
             )}
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
               <Button size="sm" variant="secondary" data-testid="new-chat-pick-folder" onClick={() => void app.pickDraftFolder()}>
-                <FolderPlus /> Klasör seç…
+                <FolderPlus /> {t('chat2.NewChatView.pickFolder')}
               </Button>
               {recent.map((p) => (
                 <button

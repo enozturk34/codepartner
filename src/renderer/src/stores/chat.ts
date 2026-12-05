@@ -5,6 +5,7 @@ import { toast } from './toast'
 import { useApp } from './app'
 import { useSpeech } from './speech'
 import { useModes } from './modes'
+import { t } from '../lib/i18n'
 
 export interface StreamState {
   requestId: string
@@ -41,7 +42,7 @@ interface ChatState {
   revertAll(sessionId: string): Promise<void>
   compact(sessionId: string): Promise<void>
   refreshChanges(sessionId: string): Promise<void>
-  send(sessionId: string, content: string, attachments?: string[]): Promise<boolean>
+  send(sessionId: string, content: string, attachments?: string[], immediate?: boolean): Promise<boolean>
   cancel(sessionId: string): Promise<void>
   pause(sessionId: string): Promise<void>
   resume(sessionId: string): Promise<void>
@@ -82,7 +83,7 @@ export const useChat = create<ChatState>((set, get) => ({
   async createCheckpoint(projectId) {
     try {
       await call('checkpoints:create', { projectId })
-      toast.success('Checkpoint oluşturuldu.')
+      toast.success(t('chat1.store.checkpointCreated'))
       await get().loadCheckpoints(projectId)
     } catch (err) {
       toast.error(errorMessage(err))
@@ -92,7 +93,7 @@ export const useChat = create<ChatState>((set, get) => ({
   async restoreCheckpoint(projectId, id) {
     try {
       const r = await call('checkpoints:restore', { id })
-      toast.success(r.safety ? 'Geri yüklendi. Önceki durum için de bir checkpoint alındı.' : 'Geri yüklendi.')
+      toast.success(r.safety ? t('chat1.store.restoredWithSafety') : t('chat1.store.restored'))
       await get().loadCheckpoints(projectId)
     } catch (err) {
       toast.error(errorMessage(err))
@@ -103,7 +104,7 @@ export const useChat = create<ChatState>((set, get) => ({
     try {
       await call('files:revert', { id: changeId, force })
       await get().refreshChanges(sessionId)
-      toast.success('Değişiklik geri alındı.')
+      toast.success(t('chat1.store.reverted'))
       return 'ok'
     } catch (err) {
       if (err instanceof ApiError && err.code === 'CONFLICT') return 'conflict'
@@ -116,8 +117,8 @@ export const useChat = create<ChatState>((set, get) => ({
     try {
       const r = await call('files:revertSession', { sessionId })
       await get().refreshChanges(sessionId)
-      if (r.skipped.length) toast.error(`${r.reverted} değişiklik geri alındı; ${r.skipped.length} tanesi atlandı: ${r.skipped.map((s) => `${s.path} (${s.reason})`).join('; ')}`)
-      else toast.success(`${r.reverted} değişiklik geri alındı.`)
+      if (r.skipped.length) toast.error(t('chat1.store.revertedSkipped', { reverted: r.reverted, skipped: r.skipped.length, list: r.skipped.map((s) => `${s.path} (${s.reason})`).join('; ') }))
+      else toast.success(t('chat1.store.revertedN', { n: r.reverted }))
     } catch (err) {
       toast.error(errorMessage(err))
     }
@@ -127,9 +128,9 @@ export const useChat = create<ChatState>((set, get) => ({
     try {
       const r = await call('chat:compact', { sessionId })
       if (r.compacted) {
-        toast.success(`Bağlam sıkıştırıldı: ${r.messageCount} mesaj özetlendi.`)
+        toast.success(t('chat1.store.compacted', { n: r.messageCount }))
         await get().load(sessionId)
-      } else toast.info('Sıkıştırılacak kadar uzun bir geçmiş yok (son iki tur her zaman korunur).')
+      } else toast.info(t('chat1.store.compactTooShort'))
     } catch (err) {
       toast.error(errorMessage(err))
     }
@@ -163,10 +164,10 @@ export const useChat = create<ChatState>((set, get) => ({
     }
   },
 
-  async send(sessionId, content, attachments) {
+  async send(sessionId, content, attachments, immediate) {
     try {
-      const r = await call('chat:send', { sessionId, content, ...(attachments?.length ? { attachments } : {}) })
-      if (r.interjected) toast.info('Mesajınız çalışan göreve iletildi; ajan bir sonraki adımda dikkate alacak.')
+      const r = await call('chat:send', { sessionId, content, ...(attachments?.length ? { attachments } : {}), ...(immediate ? { immediate: true } : {}) })
+      if (r.interjected) toast.info(t('chat1.store.interjected'))
       return true
     } catch (err) {
       toast.error(errorMessage(err))
@@ -203,7 +204,7 @@ export const useChat = create<ChatState>((set, get) => ({
   async approve(toolCallId, decision) {
     try {
       const r = await call('agent:approve', { toolCallId, decision })
-      if (!r.ok) toast.error('Bu onay isteği artık geçerli değil.')
+      if (!r.ok) toast.error(t('chat1.store.approvalExpired'))
     } catch (err) {
       toast.error(errorMessage(err))
     }
@@ -213,7 +214,7 @@ export const useChat = create<ChatState>((set, get) => ({
     try {
       const r = await call('agent:answer', { toolCallId, answer })
       if (!r.ok) {
-        toast.error('Bu soru artık yanıt beklemiyor.')
+        toast.error(t('chat1.store.questionExpired'))
         return false
       }
       set((s) => ({ answers: { ...s.answers, [toolCallId]: answer } }))
@@ -274,9 +275,9 @@ export const useChat = create<ChatState>((set, get) => ({
         break
       case 'route':
         if (ev.applied) {
-          toast.info(`Model yönlendirici: ${ev.to.modelId} seçildi — ${ev.reason}`)
+          toast.info(t('chat1.store.routerApplied', { model: ev.to.modelId, reason: ev.reason }))
           void useApp.getState().refreshSessions()
-        } else toast.info(`Model önerisi: ${ev.to.modelId}. ${ev.reason}`)
+        } else toast.info(t('chat1.store.routerSuggestion', { model: ev.to.modelId, reason: ev.reason }))
         break
       case 'mode':
         // Aşama 10.6: görevin çalışma modu ve kullandığı model; notlar (Manual: yetenek eksikliği, Free: otomatik seçim) kullanıcıya gösterilir
@@ -299,7 +300,7 @@ export const useChat = create<ChatState>((set, get) => ({
           const list = s.messages[sid] ?? []
           return { streams: rest, messages: ev.message ? { ...s.messages, [sid]: [...list, ev.message] } : s.messages }
         })
-        if (ev.type === 'error') toast.error(`Model hatası: ${ev.error}`)
+        if (ev.type === 'error') toast.error(t('chat1.store.modelError', { error: ev.error }))
         // Otomatik sesli okuma: yalnızca görünen oturumun tamamlanan asistan yanıtı
         if (ev.type === 'done' && ev.message?.role === 'assistant' && ev.message.content && useApp.getState().settings?.voice.autoRead && useSpeech.getState().installed && useApp.getState().activeSessionId === sid) {
           void useSpeech.getState().speak(ev.message.id, ev.message.content)

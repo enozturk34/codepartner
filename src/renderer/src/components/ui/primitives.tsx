@@ -2,6 +2,7 @@ import { forwardRef, type InputHTMLAttributes, type ReactNode } from 'react'
 import { Dialog as RDialog, DropdownMenu as RMenu, Switch as RSwitch } from 'radix-ui'
 import { X } from 'lucide-react'
 import { cn } from '../../lib/utils'
+import { useT } from '../../lib/i18n'
 import { Button } from './button'
 
 // ---------- Input ----------
@@ -80,6 +81,7 @@ export function Dialog({
   /** İçerik genişliğini belirler (ör. katalog tablosu) */
   wide?: boolean
 }) {
+  const t = useT()
   return (
     <RDialog.Root open={open} onOpenChange={onOpenChange}>
       <RDialog.Portal>
@@ -96,7 +98,7 @@ export function Dialog({
               {description && <RDialog.Description className="mt-1 text-[13px] text-muted">{description}</RDialog.Description>}
             </div>
             <RDialog.Close asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Kapat">
+              <Button variant="ghost" size="icon-sm" aria-label={t('misc.ui.close')}>
                 <X />
               </Button>
             </RDialog.Close>
@@ -118,6 +120,7 @@ export function ConfirmDialog(props: {
   danger?: boolean
   onConfirm(): void
 }) {
+  const t = useT()
   return (
     <Dialog
       open={props.open}
@@ -127,7 +130,7 @@ export function ConfirmDialog(props: {
       footer={
         <>
           <Button variant="ghost" onClick={() => props.onOpenChange(false)}>
-            Vazgeç
+            {t('misc.ui.cancel')}
           </Button>
           <Button
             variant={props.danger ? 'danger' : 'primary'}

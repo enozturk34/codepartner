@@ -41,6 +41,7 @@ function deps(over: Partial<SetupDeps> = {}): SetupDeps & { events: SetupEvent[]
     ramGB: () => 32,
     freeDiskGB: async () => 500,
     waitMs: async () => {},
+    modelsDir: () => path.join(base, 'models'),
     emit: (e) => events.push(e),
     ...over
   }
@@ -62,6 +63,32 @@ const fetchOf = (bytes: Buffer, calls: string[] = []): typeof fetch =>
     calls.push(String(url))
     return new Response(new Uint8Array(bytes), { status: 200 })
   }) as unknown as typeof fetch
+
+describe('yeniden başlatma sonrası (Ollama kapalı)', () => {
+  it('sunucu kapalıyken diskteki manifests dizininden model kurulu sayılır', async () => {
+    const dir = path.join(base, 'models', 'manifests', 'registry.ollama.ai', 'library', 'gemma4')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(path.join(dir, '12b'), '{}')
+    const st = await new SetupService(deps()).status()
+    expect(st.components.find((c) => c.id === 'model')?.state).toBe('installed')
+    expect(st.model).toBe('gemma4:12b')
+  })
+  it('kurulu ama kapalı Ollama otomatik başlatılır ve beklenir', async () => {
+    let up = false
+    let started = 0
+    const d = deps({
+      autoStartOllama: true,
+      startOllama: () => {
+        started++
+        up = true
+      },
+      ollama: { version: async () => (up ? '0.1' : null), list: async () => [], pull: async () => {} }
+    })
+    const st = await new SetupService(d).status()
+    expect(started).toBe(1)
+    expect(st.components.find((c) => c.id === 'ollama')?.state).toBe('installed')
+  })
+})
 
 describe('model önerisi (donanıma göre)', () => {
   it('ekran kartı belleğine göre boyut seçer', () => {

@@ -1,7 +1,8 @@
 // Kaynak yönetimi ayarları (Aşama 10.7). Sınırlar main tarafında şemayla da korunur.
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import type { ResourceSettings, WorkloadPriority } from '@shared/types'
-import { PRIORITY_LABEL, RESOURCE_LIMITS } from '@shared/types'
+import { RESOURCE_LIMITS } from '@shared/types'
+import { useT } from '../../lib/i18n'
 import { useApp } from '../../stores/app'
 import { Button } from '../ui/button'
 import { Input, Switch } from '../ui/primitives'
@@ -32,9 +33,17 @@ function NumberField({ k, value, suffix, onChange }: { k: NumKey; value: number;
 }
 
 export function ResourcesSection() {
+  const t = useT()
   const s = useApp((x) => x.settings?.resources)
   const update = useApp((x) => x.updateSettings)
   if (!s) return null
+  const priorityLabel: Record<WorkloadPriority, string> = {
+    interactive: t('set2.ResourcesSection.prio.interactive'),
+    orchestrator: t('set2.ResourcesSection.prio.orchestrator'),
+    coding: t('set2.ResourcesSection.prio.coding'),
+    media: t('set2.ResourcesSection.prio.media'),
+    background: t('set2.ResourcesSection.prio.background')
+  }
   const set = (patch: Partial<ResourceSettings>): void => void update({ resources: patch })
   const move = (i: number, d: -1 | 1): void => {
     const p = [...s.priorities]
@@ -45,51 +54,49 @@ export function ResourcesSection() {
   }
   return (
     <>
-      <Title desc="Yerel modellerin ve medya üretiminin GPU, VRAM ve RAM kullanımını planlar. Çalışan görevler hiçbir zaman sonlandırılmaz; yer açmak için yalnızca boştaki modeller boşaltılır. Canlı durum için kenar çubuğundaki Kaynaklar panelini kullanın.">
-        Kaynak yönetimi
-      </Title>
+      <Title desc={t('set2.ResourcesSection.titleDesc')}>{t('set2.ResourcesSection.title')}</Title>
       <Card>
-        <Row label="GPU belleği (VRAM) hedefi" desc={`Planlanan VRAM kullanımı toplam belleğin bu yüzdesini aşmaz; kalan pay masaüstü ve diğer uygulamalar içindir (${RESOURCE_LIMITS.maxGpuPercent[0]}–${RESOURCE_LIMITS.maxGpuPercent[1]}).`}>
+        <Row label={t('set2.ResourcesSection.vram')} desc={t('set2.ResourcesSection.vramDesc', { min: RESOURCE_LIMITS.maxGpuPercent[0], max: RESOURCE_LIMITS.maxGpuPercent[1] })}>
           <NumberField k="maxGpuPercent" value={s.maxGpuPercent} suffix="%" onChange={(v) => set({ maxGpuPercent: v })} />
         </Row>
-        <Row label="RAM hedefi" desc="Sistem RAM'i bu yüzdenin üstündeyken yeni model ve medya işleri, çalışan işler bitene kadar sırada bekler.">
+        <Row label={t('set2.ResourcesSection.ram')} desc={t('set2.ResourcesSection.ramDesc')}>
           <NumberField k="maxRamPercent" value={s.maxRamPercent} suffix="%" onChange={(v) => set({ maxRamPercent: v })} />
         </Row>
-        <Row label="Eşzamanlı model sayısı" desc="GPU'da aynı anda yüklü model (Ollama modelleri ve ComfyUI).">
+        <Row label={t('set2.ResourcesSection.concurrentModels')} desc={t('set2.ResourcesSection.concurrentModelsDesc')}>
           <NumberField k="maxConcurrentModels" value={s.maxConcurrentModels} onChange={(v) => set({ maxConcurrentModels: v })} />
         </Row>
-        <Row label="Eşzamanlı medya görevi" desc="Aynı anda çalışan görsel, ses ve FFmpeg işi. GPU kullanmayan işler (ses, FFmpeg) GPU kuyruğuna girmez.">
+        <Row label={t('set2.ResourcesSection.concurrentMedia')} desc={t('set2.ResourcesSection.concurrentMediaDesc')}>
           <NumberField k="maxConcurrentMedia" value={s.maxConcurrentMedia} onChange={(v) => set({ maxConcurrentMedia: v })} />
         </Row>
-        <Row label="Ollama paralel istek" desc="Aynı modele aynı anda gönderilen istek sayısı (alt ajanlar dahil).">
+        <Row label={t('set2.ResourcesSection.ollamaParallel')} desc={t('set2.ResourcesSection.ollamaParallelDesc')}>
           <NumberField k="ollamaParallel" value={s.ollamaParallel} onChange={(v) => set({ ollamaParallel: v })} />
         </Row>
-        <Row label="Model keep-alive süresi" desc="Görev bittikten sonra model bu kadar bellekte kalır. 0 = otomatik boşaltma açıksa hemen boşalt. Sabitlenen modeller süresiz kalır.">
-          <NumberField k="keepAliveMin" value={s.keepAliveMin} suffix="dk" onChange={(v) => set({ keepAliveMin: v })} />
+        <Row label={t('set2.ResourcesSection.keepAlive')} desc={t('set2.ResourcesSection.keepAliveDesc')}>
+          <NumberField k="keepAliveMin" value={s.keepAliveMin} suffix={t('set2.ResourcesSection.minShort')} onChange={(v) => set({ keepAliveMin: v })} />
         </Row>
-        <Row label="Otomatik model boşaltma" desc="Yer gerektiğinde boştaki (aktif görevi olmayan, sabitlenmemiş) modelleri boşalt.">
+        <Row label={t('set2.ResourcesSection.autoUnload')} desc={t('set2.ResourcesSection.autoUnloadDesc')}>
           <Switch checked={s.autoUnload} onCheckedChange={(v) => set({ autoUnload: v })} />
         </Row>
-        <Row label="Otomatik görev sıralama" desc="Kaynak yetersizse ve çalışan işler bitince yer açılacaksa yeni işi sıraya al. Kapalıysa iş hemen başlar; model kısmen CPU'da çalışabilir.">
+        <Row label={t('set2.ResourcesSection.autoQueue')} desc={t('set2.ResourcesSection.autoQueueDesc')}>
           <Switch checked={s.autoQueue} onCheckedChange={(v) => set({ autoQueue: v })} />
         </Row>
       </Card>
-      <h3 className="mb-2 mt-6 text-[13px] font-semibold">Görev öncelikleri</h3>
+      <h3 className="mb-2 mt-6 text-[13px] font-semibold">{t('set2.ResourcesSection.priorities')}</h3>
       <Card>
         {s.priorities.map((p, i) => (
-          <Row key={p} label={`${i + 1}. ${PRIORITY_LABEL[p]}`}>
+          <Row key={p} label={`${i + 1}. ${priorityLabel[p]}`}>
             <span className="flex gap-1">
-              <Button size="sm" variant="ghost" disabled={i === 0} data-testid={`res-prio-up-${p}`} onClick={() => move(i, -1)} title="Yukarı">
+              <Button size="sm" variant="ghost" disabled={i === 0} data-testid={`res-prio-up-${p}`} onClick={() => move(i, -1)} title={t('set2.ResourcesSection.up')}>
                 <ArrowUp />
               </Button>
-              <Button size="sm" variant="ghost" disabled={i === s.priorities.length - 1} onClick={() => move(i, 1)} title="Aşağı">
+              <Button size="sm" variant="ghost" disabled={i === s.priorities.length - 1} onClick={() => move(i, 1)} title={t('set2.ResourcesSection.down')}>
                 <ArrowDown />
               </Button>
             </span>
           </Row>
         ))}
       </Card>
-      {s.pinned.length > 0 && <p className="mt-3 text-[12px] text-muted">Sürekli bellekte tutulan: {s.pinned.map((k) => k.replace(/^ollama:/, '')).join(', ')}</p>}
+      {s.pinned.length > 0 && <p className="mt-3 text-[12px] text-muted">{t('set2.ResourcesSection.pinned', { list: s.pinned.map((k) => k.replace(/^ollama:/, '')).join(', ') })}</p>}
     </>
   )
 }

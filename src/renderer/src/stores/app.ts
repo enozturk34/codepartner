@@ -6,6 +6,7 @@ import { MODE_LABEL } from '../lib/permissions'
 import { toast } from './toast'
 import { isCloudProvider, useModels } from './models'
 import { useChat } from './chat'
+import { t } from '../lib/i18n'
 
 export type SettingsSection =
   | 'general'
@@ -22,6 +23,7 @@ export type SettingsSection =
   | 'computer'
   | 'mcp'
   | 'memory'
+  | 'projectMemory'
   | 'permissions'
   | 'project'
   | 'terminal'
@@ -34,10 +36,9 @@ export type SettingsSection =
   | 'notifications'
   | 'skills'
   | 'patchnotes'
-  | 'developer'
 
 /** Ana görünüm: sohbet, ayarlar, Ajan Yönetim Merkezi (9.0), Model Performansı (9.1) */
-export type AppView = 'chat' | 'settings' | 'agents' | 'performance' | 'resources' | 'creative' | 'usage' | 'setup'
+export type AppView = 'chat' | 'settings' | 'agents' | 'performance' | 'resources' | 'creative' | 'usage' | 'setup' | 'memory'
 
 const LAST_PROJECT_KEY = 'cp.lastProject'
 const SCOPE_KEY = 'cp.sidebarScope'
@@ -251,7 +252,7 @@ export const useApp = create<AppState>((set, get) => ({
         if (last && projects.some((p) => p.id === last && !p.missing)) await get().openProject(last)
       }
     } catch (err) {
-      toast.error(`Başlatma hatası: ${errorMessage(err)}`)
+      toast.error(t('shell.appStore.startupError', { error: errorMessage(err) }))
     } finally {
       set({ ready: true })
     }
@@ -325,7 +326,7 @@ export const useApp = create<AppState>((set, get) => ({
       if (get().activeProjectId === id) get().closeProject()
       set({ projects: await call('projects:list') })
       if (get().sidebarScope === 'all') void get().refreshAllSessions()
-      toast.info('Proje listeden kaldırıldı (dosyalar silinmedi).')
+      toast.info(t('shell.appStore.projectRemoved'))
     } catch (err) {
       toast.error(errorMessage(err))
     }
@@ -394,7 +395,7 @@ export const useApp = create<AppState>((set, get) => ({
       } else {
         set((st) => ({ sessions: [r.session, ...st.sessions], activeSessionId: r.session.id, view: 'chat' }))
       }
-      toast.success(`Dal oluşturuldu (${r.copied} mesaj kopyalandı).`)
+      toast.success(t('shell.appStore.forkCreated', { n: r.copied }))
     } catch (err) {
       toast.error(errorMessage(err))
     }
@@ -485,7 +486,7 @@ export const useApp = create<AppState>((set, get) => ({
     if (!id) return
     try {
       get().patchSession(await call('sessions:setMode', { id, mode, acknowledged }))
-      toast.info(mode ? `Bu oturumun izin modu: ${MODE_LABEL[mode]}` : 'Oturum varsayılan izin modunu kullanıyor.')
+      toast.info(mode ? t('shell.appStore.sessionMode', { mode: MODE_LABEL[mode] }) : t('shell.appStore.sessionModeDefault'))
     } catch (err) {
       toast.error(errorMessage(err))
     }

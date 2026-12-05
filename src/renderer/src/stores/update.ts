@@ -2,6 +2,7 @@
 import { create } from 'zustand'
 import type { UpdateState } from '@shared/types'
 import { call, errorMessage, subscribe } from '../lib/api'
+import { t } from '../lib/i18n'
 import { toast } from './toast'
 
 interface UpdateStore {
@@ -37,7 +38,7 @@ export const useUpdate = create<UpdateStore>((set) => ({
   },
   async install() {
     try {
-      if (!(await call('update:install'))) toast.error('Güncelleme henüz indirilmedi.')
+      if (!(await call('update:install'))) toast.error(t('set2.update.store.notDownloaded'))
     } catch (err) {
       toast.error(errorMessage(err))
     }
@@ -54,9 +55,9 @@ export function startUpdateEvents(): void {
     // Yeni sürüm bir kez duyurulur (sessiz otomatik denetimde de)
     if (s.phase === 'available' && s.latest && announced !== s.latest) {
       announced = s.latest
-      toast.info(`CodePartner ${s.latest} sürümü yayımlandı. Ayarlar → Güncellemeler'den indirebilirsiniz.`)
+      toast.info(t('set2.update.store.released', { version: s.latest }))
     }
-    if (s.phase === 'downloaded') toast.success(`CodePartner ${s.latest ?? ''} indirildi. Kurmak için "Yeniden başlat ve kur".`)
+    if (s.phase === 'downloaded') toast.success(t('set2.update.store.downloaded', { version: s.latest ?? '' }))
   })
   void useUpdate.getState().load()
 }

@@ -5,6 +5,7 @@
 // - Yer açmak için yalnızca BOŞTAKİ (çalışan işi olmayan) ve sabitlenmemiş modeller boşaltılır; çalışan iş asla sonlandırılmaz.
 // - Bekletmek yalnızca bizim çalışan işlerimiz bitince yer açılacaksa anlamlıdır; açılmayacaksa (ör. VRAM'i başka uygulama
 //   kullanıyor) iş uyarıyla başlar — sonsuza dek bekleyen kuyruk oluşmaz.
+import { mt } from '../agent/orchestrator/i18n'
 import type { GpuSample, ResourceSettings, WorkloadKind, WorkloadPriority, WorkloadView } from '@shared/types'
 
 export interface JobSpec {
@@ -88,17 +89,17 @@ export function decide(job: Pick<JobSpec, 'kind' | 'model' | 'gpu' | 'needMB'>, 
   const isResident = !!job.model && resident.some((r) => r.key === job.model)
   // 1) Eşzamanlılık sınırları (her zaman bekletir; bunlar kesin üst sınırdır)
   if (job.kind === 'llm' && job.model && c.running.filter((r) => r.kind === 'llm' && r.model === job.model).length >= s.ollamaParallel) {
-    return { action: 'wait', cause: 'limit', reason: `Aynı modele en fazla ${s.ollamaParallel} eşzamanlı istek` }
+    return { action: 'wait', cause: 'limit', reason: mt('mm4.sch.sameModelLimit', { n: s.ollamaParallel }) }
   }
   if (isMedia(job.kind) && c.running.filter((r) => isMedia(r.kind)).length >= s.maxConcurrentMedia) {
-    return { action: 'wait', cause: 'limit', reason: `En fazla ${s.maxConcurrentMedia} eşzamanlı medya işi` }
+    return { action: 'wait', cause: 'limit', reason: mt('mm4.sch.mediaLimit', { n: s.maxConcurrentMedia }) }
   }
   const ourBusy = c.running.length > 0
   const warnings: string[] = []
   // 2) RAM hedefi: yeni model yüklemesi ya da medya işi
   if ((isMedia(job.kind) || !isResident) && c.probe.ramPercent !== null && c.probe.ramPercent > s.maxRamPercent) {
-    if (ourBusy && s.autoQueue) return { action: 'wait', cause: 'ram', reason: `RAM %${Math.round(c.probe.ramPercent)} (hedef %${s.maxRamPercent}); çalışan işler bitince devam edecek` }
-    warnings.push(`RAM %${Math.round(c.probe.ramPercent)} — hedef %${s.maxRamPercent} aşıldı`)
+    if (ourBusy && s.autoQueue) return { action: 'wait', cause: 'ram', reason: mt('mm4.sch.ramWait', { pct: Math.round(c.probe.ramPercent), target: s.maxRamPercent }) }
+    warnings.push(mt('mm4.sch.ramWarn', { pct: Math.round(c.probe.ramPercent), target: s.maxRamPercent }))
   }
   if (!job.gpu || isResident) return { action: 'run', evict: [], warning: warnings.join(' · ') || null }
 
@@ -109,8 +110,8 @@ export function decide(job: Pick<JobSpec, 'kind' | 'model' | 'gpu' | 'needMB'>, 
   if (resident.length >= s.maxConcurrentModels) {
     const over = resident.length - s.maxConcurrentModels + 1
     if (s.autoUnload && evictable.length >= over) evict.push(...evictable.slice(0, over).map((r) => r.key))
-    else if (busyGpu && s.autoQueue) return { action: 'wait', cause: 'gpu', reason: `En fazla ${s.maxConcurrentModels} model aynı anda yüklü; çalışan model boşalınca devam edecek` }
-    else warnings.push(`Yüklü model sınırı (${s.maxConcurrentModels}) aşılıyor`)
+    else if (busyGpu && s.autoQueue) return { action: 'wait', cause: 'gpu', reason: mt('mm4.sch.modelLimitWait', { n: s.maxConcurrentModels }) }
+    else warnings.push(mt('mm4.sch.modelLimitWarn', { n: s.maxConcurrentModels }))
   }
   const gpu = c.probe.gpu
   if (gpu) {
@@ -120,8 +121,8 @@ export function decide(job: Pick<JobSpec, 'kind' | 'model' | 'gpu' | 'needMB'>, 
     if (job.needMB > avail()) {
       if (s.autoUnload) for (const r of evictable) if (!evict.includes(r.key) && job.needMB > avail()) evict.push(r.key)
       if (job.needMB > avail()) {
-        if (busyGpu && s.autoQueue) return { action: 'wait', cause: 'gpu', reason: `VRAM yetersiz (gereken ≈${Math.round(job.needMB)} MB, kullanılabilir ≈${Math.max(0, Math.round(avail()))} MB); çalışan GPU işleri bitince devam edecek` }
-        warnings.push(`VRAM yetersiz (gereken ≈${Math.round(job.needMB)} MB, kullanılabilir ≈${Math.max(0, Math.round(avail()))} MB): model kısmen CPU'da çalışabilir`)
+        if (busyGpu && s.autoQueue) return { action: 'wait', cause: 'gpu', reason: mt('mm4.sch.vramWait', { need: Math.round(job.needMB), avail: Math.max(0, Math.round(avail())) }) }
+        warnings.push(mt('mm4.sch.vramWarn', { need: Math.round(job.needMB), avail: Math.max(0, Math.round(avail())) }))
       }
     }
   }
@@ -155,8 +156,8 @@ export class WorkloadScheduler {
   }
 
   acquire(spec: JobSpec, signal?: AbortSignal): Promise<Lease> {
-    if (this.disposed) return Promise.reject(new SchedulerError('Uygulama kapanıyor', 'DISPOSED'))
-    if (signal?.aborted) return Promise.reject(new SchedulerError('İptal edildi', 'CANCELLED'))
+    if (this.disposed) return Promise.reject(new SchedulerError(mt('mm4.sch.closing'), 'DISPOSED'))
+    if (signal?.aborted) return Promise.reject(new SchedulerError(mt('mm4.sch.cancelled'), 'CANCELLED'))
     return new Promise<Lease>((resolve, reject) => {
       const job: Job = { ...spec, id: `w${++this.seq}`, state: 'queued', enqueuedAt: this.now(), startedAt: null, reason: null, warning: null, reservedMB: 0, resolve, reject, signal }
       if (signal) {
@@ -165,7 +166,7 @@ export class WorkloadScheduler {
             this.jobs.delete(job.id)
             this.stats.cancelled++
             this.d.onEvent?.({ phase: 'cancelled', workload: this.view(job) })
-            reject(new SchedulerError('İptal edildi', 'CANCELLED'))
+            reject(new SchedulerError(mt('mm4.sch.cancelled'), 'CANCELLED'))
             this.kick()
           }
         }
@@ -229,7 +230,7 @@ export class WorkloadScheduler {
       const needsLoad = job.gpu && !(job.model && probe.resident.some((r) => r.key === job.model))
       // Öndeki GPU işi bekliyorsa arkadakiler sırayı atlayamaz
       if (needsLoad && gpuBlocked) {
-        this.setWaiting(job, 'Öncelikli GPU işi bekliyor')
+        this.setWaiting(job, mt('mm4.sch.priorityWaiting'))
         continue
       }
       const running = [...this.jobs.values()].filter((j) => j.state === 'running')
@@ -242,7 +243,7 @@ export class WorkloadScheduler {
       if (dec.evict.length) {
         let ok = true
         for (const key of dec.evict) {
-          const done = await this.d.evict(key, `${job.label} için yer açılıyor`).catch(() => false)
+          const done = await this.d.evict(key, mt('mm4.sch.makingRoom', { label: job.label })).catch(() => false)
           if (done) this.stats.evictions++
           else ok = false
         }
@@ -315,7 +316,7 @@ export class WorkloadScheduler {
       if (job.signal && job.onAbort) job.signal.removeEventListener('abort', job.onAbort)
       this.stats.cancelled++
       this.d.onEvent?.({ phase: 'cancelled', workload: this.view(job) })
-      job.reject(new SchedulerError('Kullanıcı tarafından iptal edildi', 'CANCELLED'))
+      job.reject(new SchedulerError(mt('mm4.sch.cancelledByUser'), 'CANCELLED'))
       this.kick()
       return true
     }
@@ -352,7 +353,7 @@ export class WorkloadScheduler {
     for (const j of [...this.jobs.values()]) {
       if (j.state === 'queued') {
         this.jobs.delete(j.id)
-        j.reject(new SchedulerError('Uygulama kapanıyor', 'DISPOSED'))
+        j.reject(new SchedulerError(mt('mm4.sch.closing'), 'DISPOSED'))
       } else j.abort?.()
     }
   }

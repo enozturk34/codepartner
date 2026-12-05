@@ -3,13 +3,14 @@
 // Her indirme sabit sürüm + SHA-256 ile doğrulanır. Ollama ve Claude Code dışındaki her şey uygulamanın kendi
 // klasörüne (userData/runtimes) kurulur; sistem ayarlarına ve PATH'e dokunulmaz.
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, type Dirent } from 'node:fs'
 import { statfs } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { GpuInfo, OllamaPullProgress, SetupComponent, SetupComponentId, SetupEvent, SetupStatus } from '@shared/types'
 import type { ClaudeCliStatus } from '../providers/claude-agent'
 import { COMFY_VERSION, ZIMAGE_FILES } from '../image/comfy-install'
+import { mt } from '../agent/orchestrator/i18n'
 import { createLogger } from '../logger'
 import {
   ensureBasePython,
@@ -64,6 +65,10 @@ export interface SetupDeps {
   runInstaller?: (file: string, args: string[], signal: AbortSignal) => Promise<number>
   startOllama?: () => void
   waitMs?: (ms: number) => Promise<void>
+  /** Ollama kuruluysa ama çalışmıyorsa durum denetiminde otomatik başlat (üretimde true; testlerde kapalı) */
+  autoStartOllama?: boolean
+  /** Ollama model dizini (varsayılan: OLLAMA_MODELS veya %USERPROFILE%\.ollama\models) */
+  modelsDir?: () => string
   /** Testler için sabit indirme tanımlarının yerine */
   pins?: { ffmpeg?: PinnedDownload; ollama?: PinnedDownload }
 }
@@ -95,10 +100,33 @@ export class SetupService {
     return !!this.running
   }
 
+  private starting: Promise<string | null> | null = null
+
+  /** Ollama kuruluysa ama sunucu kapalıysa başlatır ve hazır olana kadar (en çok ~20 sn) bekler */
+  private ensureOllamaRunning(): Promise<string | null> {
+    if (this.starting) return this.starting
+    const run = async (): Promise<string | null> => {
+      let v = await this.d.ollama.version().catch(() => null)
+      if (v || !this.d.autoStartOllama || this.running || !(this.d.startOllama || ollamaServeCommand())) return v
+      log.info('Ollama kurulu ama çalışmıyor; başlatılıyor')
+      ;(this.d.startOllama ?? defaultStartOllama)()
+      const wait = this.d.waitMs ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+      for (let i = 0; i < 20 && !v; i++) {
+        await wait(1000)
+        v = await this.d.ollama.version().catch(() => null)
+      }
+      return v
+    }
+    this.starting = run().finally(() => {
+      this.starting = null
+    })
+    return this.starting
+  }
+
   async status(refresh = false): Promise<SetupStatus> {
     const [gpus, ollamaVer, ff, stt, claude, freeDiskGB] = await Promise.all([
       this.d.gpus().catch(() => [] as GpuInfo[]),
-      this.d.ollama.version().catch(() => null),
+      this.ensureOllamaRunning(),
       this.d.ffmpeg.find(refresh).catch(() => null),
       this.d.stt.status(refresh).catch(() => ({ available: false, python: null, reason: null })),
       this.d.claude(refresh).catch(() => null),
@@ -106,7 +134,12 @@ export class SetupService {
     ])
     const ram = this.ramGB()
     const rec = recommendedModel(gpus, ram)
-    const models = ollamaVer ? await this.d.ollama.list().catch(() => [] as Array<{ name: string }>) : []
+    let models: Array<{ name: string }> = ollamaVer ? await this.d.ollama.list().catch(() => [] as Array<{ name: string }>) : []
+    // Sunucu yanıt vermese de model dosyaları diskte durur: manifests dizininden doğrula
+    if (!models.some((m) => /gemma4/i.test(m.name))) {
+      const onDisk = diskModelNames((this.d.modelsDir ?? ollamaModelsDir)())
+      models = [...models, ...onDisk.filter((n) => !models.some((m) => m.name === n)).map((name) => ({ name }))]
+    }
     const gpu = gpus[0] ?? null
     const vramGB = gpu ? round1(gpu.totalMB / 1024) : null
     const haveModel = models.find((m) => /gemma4/i.test(m.name)) ?? null
@@ -116,10 +149,10 @@ export class SetupService {
     const components: SetupComponent[] = [
       comp({
         id: 'ollama',
-        title: 'Ollama (yerel model motoru)',
-        purpose: 'Yapay zekâ modellerini internetsiz, ücretsiz olarak bu bilgisayarda çalıştırır. Free Mode, resim açıklama ve yerel ajanlar bunu kullanır.',
+        title: mt('mm2.setup.ollama.title'),
+        purpose: mt('mm2.setup.ollama.purpose'),
         state: ollamaVer ? 'installed' : 'missing',
-        detail: ollamaVer ? `Sürüm ${ollamaVer}` : ollamaInstalled ? 'Kurulu ama çalışmıyor — "Kur" uygulamayı başlatır' : null,
+        detail: ollamaVer ? mt('mm2.setup.version', { v: ollamaVer }) : ollamaInstalled ? mt('mm2.setup.ollama.stopped') : null,
         downloadGB: ollamaVer ? 0 : ollamaInstalled ? 0 : round1(OLLAMA.size / GB),
         recommended: true,
         dependsOn: [],
@@ -127,21 +160,21 @@ export class SetupService {
       }),
       comp({
         id: 'model',
-        title: `Yerel model (${haveModel?.name ?? rec.name})`,
-        purpose: 'Görsel de okuyabilen Gemma 4. Boyutu ekran kartınıza göre seçildi; ücretsiz sohbet, resim açıklama ve hafif işler için.',
+        title: mt('mm2.setup.model.title', { name: haveModel?.name ?? rec.name }),
+        purpose: mt('mm2.setup.model.purpose'),
         state: haveModel ? 'installed' : 'missing',
-        detail: haveModel ? 'İndirilmiş' : vramGB ? `Ekran kartı belleği ${vramGB} GB → ${rec.name}` : `Ekran kartı bulunamadı (RAM ${Math.round(ram)} GB) → ${rec.name}, işlemciyle çalışır`,
+        detail: haveModel ? mt('mm2.setup.model.downloaded') : vramGB ? mt('mm2.setup.model.detailGpu', { vram: vramGB, name: rec.name }) : mt('mm2.setup.model.detailNoGpu', { ram: Math.round(ram), name: rec.name }),
         downloadGB: haveModel ? 0 : rec.sizeGB,
         recommended: true,
         dependsOn: ['ollama'],
-        license: 'Gemma kullanım koşulları'
+        license: mt('mm2.setup.model.license')
       }),
       comp({
         id: 'ffmpeg',
-        title: 'FFmpeg (ses ve video işleme)',
-        purpose: 'Sesli mesajın çözülmesi, video oluşturma ve görsel dönüştürme için gerekir.',
+        title: mt('mm2.setup.ffmpeg.title'),
+        purpose: mt('mm2.setup.ffmpeg.purpose'),
         state: ff ? 'installed' : 'missing',
-        detail: ff ? `Sürüm ${ff.version}` : null,
+        detail: ff ? mt('mm2.setup.version', { v: ff.version }) : null,
         downloadGB: ff ? 0 : round1(FFMPEG.size / GB),
         recommended: true,
         dependsOn: [],
@@ -149,8 +182,8 @@ export class SetupService {
       }),
       comp({
         id: 'stt',
-        title: 'Sesli mesaj (konuşmayı yazıya çevirme)',
-        purpose: 'Mikrofonla söylediğinizi internetsiz yazıya çevirir (Whisper). Ses dosyası eklerini de okur.',
+        title: mt('mm2.setup.stt.title'),
+        purpose: mt('mm2.setup.stt.purpose'),
         state: stt.available ? 'installed' : 'missing',
         detail: stt.available ? null : stt.reason,
         downloadGB: stt.available ? 0 : 0.65,
@@ -160,19 +193,19 @@ export class SetupService {
       }),
       comp({
         id: 'claude',
-        title: 'Claude Code (abonelikle Claude)',
-        purpose: 'Claude aboneliğinizle (Pro/Max) Claude modellerini kullanmak için. API anahtarıyla kullanacaksanız gerekmez.',
+        title: mt('mm2.setup.claude.title'),
+        purpose: mt('mm2.setup.claude.purpose'),
         state: !claude?.installed ? 'missing' : claude.auth?.loggedIn ? 'installed' : 'needs-login',
-        detail: !claude?.installed ? null : claude.auth?.loggedIn ? `Sürüm ${claude.version ?? '?'} · giriş yapılmış` : `Sürüm ${claude.version ?? '?'} · giriş yapılmamış`,
+        detail: !claude?.installed ? null : claude.auth?.loggedIn ? mt('mm2.setup.claude.loggedIn', { v: claude.version ?? '?' }) : mt('mm2.setup.claude.loggedOut', { v: claude.version ?? '?' }),
         downloadGB: claude?.installed ? 0 : 0.1,
         recommended: false,
         dependsOn: [],
-        license: 'Anthropic ticari koşulları'
+        license: mt('mm2.setup.claude.license')
       }),
       comp({
         id: 'tts',
-        title: 'Türkçe sesli okuma',
-        purpose: 'Yanıtları ve videoları Türkçe seslendirir.',
+        title: mt('mm2.setup.tts.title'),
+        purpose: mt('mm2.setup.tts.purpose'),
         state: this.d.tts.installed() ? 'installed' : 'missing',
         detail: null,
         downloadGB: this.d.tts.installed() ? 0 : 0.3,
@@ -182,10 +215,10 @@ export class SetupService {
       }),
       comp({
         id: 'image',
-        title: 'Görsel üretimi (ComfyUI + Z-Image)',
-        purpose: 'Metinden görsel üretir. NVIDIA ekran kartı (en az 8 GB, önerilen 12 GB) gerekir.',
+        title: mt('mm2.setup.image.title'),
+        purpose: mt('mm2.setup.image.purpose'),
         state: this.d.image.installed() ? 'installed' : imageOk ? 'missing' : 'unsupported',
-        detail: this.d.image.installed() ? null : imageOk ? `ComfyUI ${COMFY_VERSION}` : gpu ? `Ekran kartı belleği yetersiz (${vramGB} GB)` : 'NVIDIA ekran kartı bulunamadı',
+        detail: this.d.image.installed() ? null : imageOk ? `ComfyUI ${COMFY_VERSION}` : gpu ? mt('mm2.setup.image.lowVram', { vram: vramGB ?? 0 }) : mt('mm2.setup.image.noGpu'),
         downloadGB: this.d.image.installed() ? 0 : round1(ZIMAGE_FILES.reduce((a, f) => a + f.size, 0) / GB + 3.5),
         recommended: false,
         dependsOn: [],
@@ -221,7 +254,7 @@ export class SetupService {
     const needGB = queue.reduce((a, id) => a + (byId.get(id)?.downloadGB ?? 0), 0)
     // Açılan dosyalar indirmeden büyük olur: indirme × 2 + 1 GB pay
     if (st.freeDiskGB !== null && st.freeDiskGB < needGB * 2 + 1) {
-      throw Object.assign(new Error(`Diskte yeterli yer yok: ≈${round1(needGB * 2 + 1)} GB gerekli, ${st.freeDiskGB} GB boş.`), { code: 'NO_SPACE' })
+      throw Object.assign(new Error(mt('mm2.setup.noSpace', { need: round1(needGB * 2 + 1), free: st.freeDiskGB })), { code: 'NO_SPACE' })
     }
     const ac = new AbortController()
     this.running = { id: null, queue, ac }
@@ -258,7 +291,7 @@ export class SetupService {
         if (blocker) {
           failed.add(id)
           ok = false
-          this.d.emit({ type: 'item-done', id, ok: false, error: 'Gerekli bileşen kurulamadığı için atlandı' })
+          this.d.emit({ type: 'item-done', id, ok: false, error: mt('mm2.setup.skipped') })
           continue
         }
         try {
@@ -266,7 +299,7 @@ export class SetupService {
           this.d.emit({ type: 'item-done', id, ok: true })
           log.info(`kuruldu: ${id}`)
         } catch (err) {
-          const msg = ac.signal.aborted ? 'İptal edildi' : err instanceof Error ? err.message : String(err)
+          const msg = ac.signal.aborted ? mt('mm2.setup.cancelled') : err instanceof Error ? err.message : String(err)
           log.warn(`kurulamadı ${id}: ${msg}`)
           failed.add(id)
           ok = false
@@ -288,20 +321,20 @@ export class SetupService {
     switch (id) {
       case 'ffmpeg': {
         const FFMPEG = this.d.pins?.ffmpeg ?? FFMPEG_PIN
-        o.onLog(`▶ FFmpeg ${FFMPEG.version} indiriliyor (${Math.round(FFMPEG.size / 1e6)} MB)`)
+        o.onLog(mt('mm2.setup.log.ffmpegDownloading', { version: FFMPEG.version, mb: Math.round(FFMPEG.size / 1e6) }))
         const zip = await fetchPinned(FFMPEG, this.d.dirs.downloads, o.onProgress, o.signal, this.d.fetchImpl)
         const tmp = path.join(this.d.dirs.runtimes, 'ffmpeg.tmp')
         rmSync(tmp, { recursive: true, force: true })
         await extractZip(zip, tmp, ro)
         const bin = path.join(singleRoot(tmp), 'bin')
-        if (!existsSync(path.join(bin, 'ffmpeg.exe')) || !existsSync(path.join(bin, 'ffprobe.exe'))) throw new Error('Arşivde ffmpeg.exe / ffprobe.exe bulunamadı')
+        if (!existsSync(path.join(bin, 'ffmpeg.exe')) || !existsSync(path.join(bin, 'ffprobe.exe'))) throw new Error(mt('mm2.setup.ffmpegMissingBins'))
         rmSync(this.d.ffmpeg.dir, { recursive: true, force: true })
         mkdirSync(path.dirname(this.d.ffmpeg.dir), { recursive: true })
         renameSync(bin, this.d.ffmpeg.dir)
         rmSync(tmp, { recursive: true, force: true })
         rmSync(zip, { force: true })
         const ff = await this.d.ffmpeg.find(true)
-        if (!ff) throw new Error('FFmpeg kuruldu ama çalıştırılamadı')
+        if (!ff) throw new Error(mt('mm2.setup.ffmpegNotRunnable'))
         o.onLog(`✔ FFmpeg ${ff.version}`)
         return
       }
@@ -309,15 +342,15 @@ export class SetupService {
         const OLLAMA = this.d.pins?.ollama ?? OLLAMA_PIN
         if (!(await this.d.ollama.version())) {
           if (!existsSync(ollamaAppPath())) {
-            o.onLog(`▶ Ollama ${OLLAMA.version} indiriliyor (${round1(OLLAMA.size / GB)} GB)`)
+            o.onLog(mt('mm2.setup.log.ollamaDownloading', { version: OLLAMA.version, gb: round1(OLLAMA.size / GB) }))
             const exe = await fetchPinned(OLLAMA, this.d.dirs.downloads, o.onProgress, o.signal, this.d.fetchImpl)
-            o.onLog('▶ Ollama kuruluyor (yönetici izni gerekmez)')
+            o.onLog(mt('mm2.setup.log.ollamaInstalling'))
             // Inno Setup sessiz kurulum: kullanıcı klasörüne
             const code = await (this.d.runInstaller ?? defaultRunInstaller)(exe, ['/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES', '/SP-'], o.signal)
             rmSync(exe, { force: true })
-            if (code !== 0) throw new Error(`Ollama kurulumu başarısız (çıkış kodu ${code})`)
+            if (code !== 0) throw new Error(mt('mm2.setup.ollamaInstallFail', { code }))
           }
-          o.onLog('▶ Ollama başlatılıyor')
+          o.onLog(mt('mm2.setup.log.ollamaStarting'))
           ;(this.d.startOllama ?? defaultStartOllama)()
           const wait = this.d.waitMs ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
           let v: string | null = null
@@ -325,14 +358,14 @@ export class SetupService {
             await wait(1000)
             v = await this.d.ollama.version()
           }
-          if (o.signal.aborted) throw new Error('İptal edildi')
-          if (!v) throw new Error('Ollama kuruldu ama başlamadı. Başlat menüsünden Ollama\'yı açıp "Yeniden denetle"ye basın.')
-          o.onLog(`✔ Ollama ${v} çalışıyor`)
+          if (o.signal.aborted) throw new Error(mt('mm2.setup.cancelled'))
+          if (!v) throw new Error(mt('mm2.setup.ollamaNoStart'))
+          o.onLog(mt('mm2.setup.log.ollamaRunning', { v }))
         }
         return
       }
       case 'model': {
-        o.onLog(`▶ ${o.model} indiriliyor`)
+        o.onLog(mt('mm2.setup.log.modelDownloading', { model: o.model }))
         let lastStatus = ''
         await this.d.ollama.pull(
           o.model,
@@ -345,7 +378,7 @@ export class SetupService {
           },
           o.signal
         )
-        o.onLog(`✔ ${o.model} hazır`)
+        o.onLog(mt('mm2.setup.log.modelReady', { model: o.model }))
         return
       }
       case 'stt': {
@@ -353,16 +386,16 @@ export class SetupService {
         const uenv = uvEnv(this.d.dirs, env)
         const venv = this.d.stt.venvDir
         const py = path.join(venv, process.platform === 'win32' ? 'Scripts\\python.exe' : 'bin/python')
-        if (!existsSync(py)) await runOrThrow(`Python ${PYTHON_VERSION} ortamı hazırlanıyor`, uv, ['venv', '--python', PYTHON_VERSION, venv], { ...ro, env: uenv })
-        await runOrThrow('faster-whisper kuruluyor', uv, ['pip', 'install', '--python', py, STT_PACKAGE], { ...ro, env: uenv })
+        if (!existsSync(py)) await runOrThrow(mt('mm2.setup.pyEnvPreparing', { version: PYTHON_VERSION }), uv, ['venv', '--python', PYTHON_VERSION, venv], { ...ro, env: uenv })
+        await runOrThrow(mt('mm2.setup.fasterWhisperInstalling'), uv, ['pip', 'install', '--python', py, STT_PACKAGE], { ...ro, env: uenv })
         // Model Hugging Face önbelleğine iner (sonraki kullanımlar internetsiz)
-        await runOrThrow(`Whisper "${STT_MODEL}" modeli indiriliyor (≈480 MB)`, py, ['-c', `from faster_whisper import download_model; print(download_model(${JSON.stringify(STT_MODEL)}))`], {
+        await runOrThrow(mt('mm2.setup.whisperDownloading', { model: STT_MODEL }), py, ['-c', `from faster_whisper import download_model; print(download_model(${JSON.stringify(STT_MODEL)}))`], {
           ...ro,
           env: { ...env, HF_HUB_DISABLE_PROGRESS_BARS: '1', HF_HUB_DISABLE_TELEMETRY: '1' }
         })
         const st = await this.d.stt.status(true)
-        if (!st.available) throw new Error(`Sesli mesaj ortamı doğrulanamadı: ${st.reason ?? 'bilinmeyen neden'}`)
-        o.onLog('✔ Sesli mesaj hazır')
+        if (!st.available) throw new Error(mt('mm2.setup.sttVerifyFail', { reason: st.reason ?? mt('mm2.setup.unknownReason') }))
+        o.onLog(mt('mm2.setup.log.sttReady'))
         return
       }
       case 'claude': {
@@ -370,14 +403,14 @@ export class SetupService {
         if (st.installed) return
         const winget = await runProcess('winget', ['--version'], { env })
         if (winget.code === 0) {
-          await runOrThrow('Claude Code kuruluyor (winget)', 'winget', ['install', '--id', CLAUDE_WINGET_ID, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'], ro)
+          await runOrThrow(mt('mm2.setup.claudeInstallWinget'), 'winget', ['install', '--id', CLAUDE_WINGET_ID, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity'], ro)
         } else {
           // Anthropic'in resmî kurulum betiği (claude.ai/install.ps1): kullanıcının .local\bin klasörüne kurar
-          await runOrThrow('Claude Code kuruluyor (resmî betik)', 'powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `irm ${CLAUDE_INSTALL_PS1} | iex`], ro)
+          await runOrThrow(mt('mm2.setup.claudeInstallScript'), 'powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `irm ${CLAUDE_INSTALL_PS1} | iex`], ro)
         }
         const after = await this.d.claude(true)
-        if (!after.installed) throw new Error('Claude Code kuruldu ama bulunamadı. CodePartner\'ı yeniden başlatıp tekrar deneyin.')
-        o.onLog(`✔ Claude Code ${after.version ?? ''} kuruldu. Şimdi giriş yapın: Ayarlar → Claude Code`)
+        if (!after.installed) throw new Error(mt('mm2.setup.claudeNotFound'))
+        o.onLog(mt('mm2.setup.log.claudeInstalled', { version: after.version ?? '' }))
         return
       }
       case 'tts':
@@ -390,9 +423,9 @@ export class SetupService {
             if (await gitAvailable(env)) return
             // git yoksa sabit etiketin kaynak arşivi
             const zipUrl = `https://github.com/comfyanonymous/ComfyUI/archive/refs/tags/${COMFY_VERSION}.zip`
-            o.onLog(`▶ ComfyUI ${COMFY_VERSION} indiriliyor (git yok, zip arşivi)`)
+            o.onLog(mt('mm2.setup.log.comfyDownloading', { version: COMFY_VERSION }))
             const res = await (this.d.fetchImpl ?? fetch)(zipUrl, { signal: o.signal, redirect: 'follow' })
-            if (!res.ok) throw new Error(`ComfyUI indirilemedi: HTTP ${res.status}`)
+            if (!res.ok) throw new Error(mt('mm2.setup.comfyFail', { status: res.status }))
             const zip = path.join(this.d.dirs.downloads, 'comfyui.zip')
             const { writeFile } = await import('node:fs/promises')
             await writeFile(zip, Buffer.from(await res.arrayBuffer()))
@@ -411,6 +444,35 @@ export class SetupService {
 
 export function ollamaAppPath(): string {
   return path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'), 'Programs', 'Ollama', 'ollama app.exe')
+}
+
+/** Ollama'nın model dizini: OLLAMA_MODELS varsa o, yoksa %USERPROFILE%\.ollama\models */
+export function ollamaModelsDir(): string {
+  return process.env.OLLAMA_MODELS?.trim() || path.join(os.homedir(), '.ollama', 'models')
+}
+
+/** manifests/<kayıt>/<ad alanı>/<model>/<etiket> dosyalarından "model:etiket" adlarını çıkarır (sunucu gerekmez) */
+export function diskModelNames(modelsDir: string): string[] {
+  const out: string[] = []
+  const walk = (dir: string, parts: string[]): void => {
+    let entries: Dirent[]
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      if (e.isDirectory()) walk(path.join(dir, e.name), [...parts, e.name])
+      else if (parts.length >= 3) {
+        const [host, ns, ...model] = parts
+        const official = host === 'registry.ollama.ai'
+        const base = [official ? '' : host, official && ns === 'library' ? '' : ns, ...model].filter(Boolean).join('/')
+        out.push(`${base}:${e.name}`)
+      }
+    }
+  }
+  walk(path.join(modelsDir, 'manifests'), [])
+  return out
 }
 
 function defaultRunInstaller(file: string, args: string[], signal: AbortSignal): Promise<number> {

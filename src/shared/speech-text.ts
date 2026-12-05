@@ -1,19 +1,20 @@
 // Sesli okuma için metin hazırlama (Aşama 10.1 devamı). Node/DOM API'si içermez.
 // Markdown yanıtını konuşulabilir düz metne çevirir ve TTS'e sırayla gönderilecek parçalara böler.
+import { translate, type Lang } from './i18n'
 
 /** Markdown → konuşulabilir metin: kod blokları, bağlantı adresleri, biçim işaretleri okunmaz */
-export function toSpeechText(md: string): string {
+export function toSpeechText(md: string, lang: Lang = 'tr'): string {
   let t = md.replace(/\r\n/g, '\n')
   // Metin protokolü araç blokları ve düşünce etiketleri
   t = t.replace(/```tool_call[\s\S]*?(```|$)/g, ' ')
   t = t.replace(/<think>[\s\S]*?<\/think>/gi, ' ')
   // Çok satırlı kod blokları okunmaz
-  t = t.replace(/```[\s\S]*?(```|$)/g, '\n(kod bloğu)\n')
+  t = t.replace(/```[\s\S]*?(```|$)/g, `\n${translate(lang, 'misc.speech.codeBlock')}\n`)
   // Görseller ve bağlantılar: yalnızca görünen metin
   t = t.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
   t = t.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
   // Çıplak adresler
-  t = t.replace(/\bhttps?:\/\/[^\s)>\]]+/gi, 'bağlantı')
+  t = t.replace(/\bhttps?:\/\/[^\s)>\]]+/gi, translate(lang, 'misc.speech.link'))
   // HTML etiketleri
   t = t.replace(/<\/?[a-zA-Z][^>]*>/g, ' ')
   // Satır içi kod: içerik kalır, ters tırnaklar gider

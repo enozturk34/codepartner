@@ -4,6 +4,7 @@
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
+import { mt } from '../agent/orchestrator/i18n'
 
 export const TTS_PACKAGES = {
   torchIndex: 'https://download.pytorch.org/whl/cpu',
@@ -24,11 +25,11 @@ export function installPlan(basePython: { file: string; args: string[] }, runtim
   const py = process.platform === 'win32' ? path.join(venv, 'Scripts', 'python.exe') : path.join(venv, 'bin', 'python')
   const pip = (...a: string[]): string[] => ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', ...a]
   return [
-    { title: 'Sanal ortam oluşturuluyor', file: basePython.file, args: [...basePython.args, '-m', 'venv', venv] },
-    { title: 'pip güncelleniyor', file: py, args: pip('--upgrade', 'pip') },
+    { title: mt('mm4.inst.venv'), file: basePython.file, args: [...basePython.args, '-m', 'venv', venv] },
+    { title: mt('mm4.inst.pip'), file: py, args: pip('--upgrade', 'pip') },
     { title: 'PyTorch (CPU) indiriliyor', file: py, args: pip('torch', '--index-url', TTS_PACKAGES.torchIndex) },
-    { title: 'EMA Lightning ve yardımcı paketler', file: py, args: pip(TTS_PACKAGES.ema, ...TTS_PACKAGES.extra) },
-    { title: 'Ahenk (Türkçe metin normalleştirici)', file: py, args: pip(TTS_PACKAGES.ahenk) }
+    { title: mt('mm4.tts.inst.ema'), file: py, args: pip(TTS_PACKAGES.ema, ...TTS_PACKAGES.extra) },
+    { title: mt('mm4.tts.inst.ahenk'), file: py, args: pip(TTS_PACKAGES.ahenk) }
   ]
 }
 
@@ -83,13 +84,13 @@ export async function installTtsRuntime(
   basePython?: () => Promise<{ file: string; args: string[]; version: string }>
 ): Promise<void> {
   const base = basePython ? await basePython() : await findBasePython(env)
-  if (!base) throw new Error('Python 3.11–3.13 bulunamadı. Kurulum ekranından "Türkçe ses"i kurun ya da python.org adresinden Python 3.12 kurup yeniden deneyin.')
-  onLog(`Python ${base.version} kullanılacak`)
+  if (!base) throw new Error(mt('mm4.tts.inst.noPython'))
+  onLog(mt('mm4.inst.usingPython', { version: base.version }))
   mkdirSync(runtimeDir, { recursive: true })
   for (const step of installPlan(base, runtimeDir)) {
     onLog(`▶ ${step.title}`)
     const code = await run(step.file, step.args, env, onLog, signal)
-    if (code !== 0) throw new Error(`${step.title} başarısız (çıkış kodu ${code})`)
+    if (code !== 0) throw new Error(mt('mm4.inst.stepFailed', { title: step.title, code }))
   }
-  onLog('✔ Türkçe ses ortamı kuruldu')
+  onLog(mt('mm4.tts.inst.done'))
 }

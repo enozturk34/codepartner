@@ -3,6 +3,7 @@ import type { ShellId, ShellInfo, TerminalInfo } from '@shared/types'
 import { call, errorMessage, subscribe } from '../lib/api'
 import { toast } from './toast'
 import { useApp } from './app'
+import { t } from '../lib/i18n'
 
 type Writer = (data: string) => void
 
@@ -52,7 +53,7 @@ export const useTerminals = create<TerminalState>((set, get) => ({
       const info = await call('terminal:create', { shell, projectId, cols: 100, rows: 24 })
       set((s) => ({ tabs: [...s.tabs, info], activeId: info.id }))
     } catch (err) {
-      toast.error(`Terminal açılamadı: ${errorMessage(err)}`)
+      toast.error(t('shell.terminalStore.openFailed', { error: errorMessage(err) }))
     }
   },
 
@@ -65,12 +66,12 @@ export const useTerminals = create<TerminalState>((set, get) => ({
   },
 
   async close(id) {
-    const tab = get().tabs.find((t) => t.id === id)
+    const tab = get().tabs.find((x) => x.id === id)
     if (tab && tab.exitCode === null) await get().kill(id)
     writers.delete(id)
     pending.delete(id)
     set((s) => {
-      const tabs = s.tabs.filter((t) => t.id !== id)
+      const tabs = s.tabs.filter((x) => x.id !== id)
       return { tabs, activeId: s.activeId === id ? (tabs.at(-1)?.id ?? null) : s.activeId }
     })
   },
@@ -93,10 +94,10 @@ export function startTerminalEvents(): void {
     // Ajanın açtığı terminal panelde görünür; kullanıcı izleyebilir ve durdurabilir.
     useTerminals.setState((s) => (s.tabs.some((t) => t.id === info.id) ? s : { tabs: [...s.tabs, info], activeId: info.id }))
     useApp.getState().toggleTerminal(true)
-    toast.info('Ajan bir terminal oturumu açtı (alt panel).')
+    toast.info(t('shell.terminalStore.agentOpened'))
   })
   subscribe('terminal:exit', ({ id, exitCode }) => {
     useTerminals.setState((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, exitCode } : t)) }))
-    writers.get(id)?.(`\r\n\x1b[90m[süreç sonlandı, çıkış kodu: ${exitCode}]\x1b[0m\r\n`)
+    writers.get(id)?.(`\r\n\x1b[90m[${t('shell.terminalStore.processExited', { code: exitCode })}]\x1b[0m\r\n`)
   })
 }

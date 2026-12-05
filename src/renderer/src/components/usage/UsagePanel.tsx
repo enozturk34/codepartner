@@ -6,6 +6,7 @@ import { tokenParts } from '@shared/types'
 import { call } from '../../lib/api'
 import { cn, formatTokens } from '../../lib/utils'
 import { useChat } from '../../stores/chat'
+import { useLang, useT, type MessageKey } from '../../lib/i18n'
 import { billingLabel } from './TokenSummary'
 
 const PART_COLOR: Record<ContextPartId, string> = {
@@ -19,9 +20,16 @@ const PART_COLOR: Record<ContextPartId, string> = {
   'claude-system': 'bg-orange-500'
 }
 
-const ROLE_LABEL: Record<AgentRoleId, string> = { main: 'Ana ajan', research: 'Araştırma', code: 'Kod', test: 'Test', review: 'İnceleme', creative: 'Yaratıcı' }
+const ROLE_KEY: Record<AgentRoleId, MessageKey> = {
+  main: 'shell.UsagePanel.roleMain',
+  research: 'shell.UsagePanel.roleResearch',
+  code: 'shell.UsagePanel.roleCode',
+  test: 'shell.UsagePanel.roleTest',
+  review: 'shell.UsagePanel.roleReview',
+  creative: 'shell.UsagePanel.roleCreative'
+}
 
-const pct = (n: number, d: number): string => (d > 0 ? `%${((n / d) * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}` : '—')
+const pct = (n: number, d: number): string => (d > 0 ? `%${((n / d) * 100).toLocaleString(useLang.getState().lang === 'en' ? 'en-US' : 'tr-TR', { maximumFractionDigits: 1 })}` : '—')
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -44,22 +52,24 @@ function Line({ label, value, extra, dot, testid }: { label: string; value: stri
 }
 
 function Totals({ t }: { t: TokenTotals }) {
+  const tr = useT()
   const p = tokenParts(t)
   return (
     <>
-      <Line testid="usage-fresh" label="Yeni giriş" value={formatTokens(p.fresh)} />
-      <Line testid="usage-cache-read" label="Önbellekten okunan" value={formatTokens(p.cacheRead)} />
-      <Line label="Önbelleğe yazılan" value={formatTokens(p.cacheWrite)} />
-      <Line testid="usage-output" label="Çıkış" value={formatTokens(p.output)} />
-      {t.reasoning > 0 && <Line label="  (düşünme)" value={formatTokens(t.reasoning)} />}
-      <Line label="Model çağrısı" value={String(t.calls)} />
-      <Line testid="usage-cache-hit" label="Önbellek isabeti" value={pct(p.cacheRead, t.input)} />
-      <Line testid="usage-billing" label="Ücret" value={billingLabel(t)} />
+      <Line testid="usage-fresh" label={tr('shell.UsagePanel.fresh')} value={formatTokens(p.fresh)} />
+      <Line testid="usage-cache-read" label={tr('shell.UsagePanel.cacheRead')} value={formatTokens(p.cacheRead)} />
+      <Line label={tr('shell.UsagePanel.cacheWrite')} value={formatTokens(p.cacheWrite)} />
+      <Line testid="usage-output" label={tr('shell.UsagePanel.output')} value={formatTokens(p.output)} />
+      {t.reasoning > 0 && <Line label={tr('shell.UsagePanel.reasoning')} value={formatTokens(t.reasoning)} />}
+      <Line label={tr('shell.UsagePanel.modelCalls')} value={String(t.calls)} />
+      <Line testid="usage-cache-hit" label={tr('shell.UsagePanel.cacheHit')} value={pct(p.cacheRead, t.input)} />
+      <Line testid="usage-billing" label={tr('shell.UsagePanel.billing')} value={billingLabel(t)} />
     </>
   )
 }
 
 export function UsagePanel({ sessionId }: { sessionId: string }) {
+  const t = useT()
   const [data, setData] = useState<SessionUsageView | null>(null)
   const running = useChat((s) => !!s.streams[sessionId])
   useEffect(() => {
@@ -71,26 +81,26 @@ export function UsagePanel({ sessionId }: { sessionId: string }) {
     }
     load()
     // Ajan çalışırken canlı; bittiğinde son kez yenilenir (running değişince efekt yeniden kurulur)
-    const t = running ? setInterval(load, 3000) : null
+    const timer = running ? setInterval(load, 3000) : null
     return () => {
       alive = false
-      if (t) clearInterval(t)
+      if (timer) clearInterval(timer)
     }
   }, [sessionId, running])
 
-  if (!data) return <p className="p-2 text-[12px] text-subtle">Yükleniyor…</p>
+  if (!data) return <p className="p-2 text-[12px] text-subtle">{t('shell.UsagePanel.loading')}</p>
   const c = data.context
   const used = c?.total ?? 0
   return (
     <div data-testid="usage-panel" className="flex flex-col">
-      <Section title="Bağlam">
+      <Section title={t('shell.UsagePanel.context')}>
         {!c ? (
-          <p className="text-[12px] text-subtle">Bu oturumda henüz model çağrısı yok.</p>
+          <p className="text-[12px] text-subtle">{t('shell.UsagePanel.noCalls')}</p>
         ) : (
           <>
             <div className="mb-1.5 flex items-baseline justify-between text-[12.5px]">
               <span data-testid="context-used" className="font-medium text-fg">
-                {c.window ? `${pct(used, c.window)} kullanılmış` : `~${formatTokens(used)} token`}
+                {c.window ? t('shell.UsagePanel.usedPct', { pct: pct(used, c.window) }) : t('shell.UsagePanel.tokensApprox', { n: formatTokens(used) })}
               </span>
               <span className="text-[11.5px] text-subtle tabular-nums">
                 {formatTokens(used)}
@@ -107,36 +117,36 @@ export function UsagePanel({ sessionId }: { sessionId: string }) {
             {c.parts.map((p) => (
               <Line key={p.id} testid={`context-part-${p.id}`} dot={PART_COLOR[p.id]} label={p.label} value={formatTokens(p.tokens)} extra={pct(p.tokens, c.window ?? used)} />
             ))}
-            {c.window && <Line dot="bg-elevated" label="Boş alan" value={formatTokens(Math.max(0, c.window - used))} extra={pct(Math.max(0, c.window - used), c.window)} />}
+            {c.window && <Line dot="bg-elevated" label={t('shell.UsagePanel.freeSpace')} value={formatTokens(Math.max(0, c.window - used))} extra={pct(Math.max(0, c.window - used), c.window)} />}
             <p className="mt-1.5 text-[11px] text-subtle">
-              {c.modelId} · {c.backend === 'claude-agent' ? 'Claude Code CLI' : c.providerId} · tahmini (karakter tabanlı)
+              {c.modelId} · {c.backend === 'claude-agent' ? 'Claude Code CLI' : c.providerId} · {t('shell.UsagePanel.estimate')}
             </p>
             {c.note && <p className="mt-1 text-[11px] leading-snug text-subtle">{c.note}</p>}
           </>
         )}
       </Section>
 
-      <Section title="Oturum kullanımı">
-        {data.totals.calls === 0 ? <p className="text-[12px] text-subtle">Henüz kullanım kaydı yok.</p> : <Totals t={data.totals} />}
+      <Section title={t('shell.UsagePanel.sessionUsage')}>
+        {data.totals.calls === 0 ? <p className="text-[12px] text-subtle">{t('shell.UsagePanel.noRecords')}</p> : <Totals t={data.totals} />}
         {data.totals.cached > 0 && (
           <p className="mt-1.5 text-[11px] leading-snug text-subtle">
-            Önbellekten okunan token, her turda bağlamın yeniden okunmasıdır; API'de normal girişin yaklaşık onda biri fiyatlanır, abonelikte ücret yoktur.
+            {t('shell.UsagePanel.cachedNote')}
           </p>
         )}
       </Section>
 
       {data.byModel.length > 0 && (
-        <Section title="Model bazında">
+        <Section title={t('shell.UsagePanel.byModel')}>
           {data.byModel.map((m) => {
             const p = tokenParts(m.totals)
             return (
               <div key={`${m.providerId}|${m.modelId}`} data-testid="usage-model" className="py-1 text-[12px]">
                 <div className="flex items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-fg">{m.modelId ?? 'bilinmiyor'}</span>
+                  <span className="min-w-0 flex-1 truncate text-fg">{m.modelId ?? t('shell.UsagePanel.unknown')}</span>
                   <span className="text-subtle">{billingLabel(m.totals)}</span>
                 </div>
                 <div className="text-[11px] text-subtle tabular-nums">
-                  {formatTokens(p.fresh)} yeni · {formatTokens(p.cacheRead + p.cacheWrite)} önbellek · {formatTokens(p.output)} çıkış · {m.totals.calls} çağrı
+                  {formatTokens(p.fresh)} {t('shell.TokenSummary.fresh')} · {formatTokens(p.cacheRead + p.cacheWrite)} {t('shell.TokenSummary.cache')} · {formatTokens(p.output)} {t('shell.TokenSummary.output')} · {t('shell.UsagePanel.callsN', { n: m.totals.calls })}
                 </div>
               </div>
             )
@@ -145,10 +155,10 @@ export function UsagePanel({ sessionId }: { sessionId: string }) {
       )}
 
       {data.byRole.length > 0 && (
-        <Section title="Ajan bazında">
+        <Section title={t('shell.UsagePanel.byAgent')}>
           {data.byRole.map((r) => {
             const p = tokenParts(r.totals)
-            return <Line key={r.role ?? 'other'} testid="usage-role" label={r.role ? ROLE_LABEL[r.role] : 'Diğer (özetleme vb.)'} value={`${formatTokens(p.fresh + p.output)} · ${formatTokens(p.cacheRead)} önb.`} />
+            return <Line key={r.role ?? 'other'} testid="usage-role" label={r.role ? t(ROLE_KEY[r.role]) : t('shell.UsagePanel.roleOther')} value={`${formatTokens(p.fresh + p.output)} · ${formatTokens(p.cacheRead)} ${t('shell.UsagePanel.cacheShort')}`} />
           })}
         </Section>
       )}

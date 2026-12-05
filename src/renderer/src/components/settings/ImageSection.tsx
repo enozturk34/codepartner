@@ -4,6 +4,7 @@ import { Download, Loader2, Play } from 'lucide-react'
 import type { ImageResult, ImageStatus } from '@shared/types'
 import { call, errorMessage, subscribe } from '../../lib/api'
 import { formatBytes } from '../../lib/utils'
+import { t as tt, useT } from '../../lib/i18n'
 import { toast } from '../../stores/toast'
 import { useApp } from '../../stores/app'
 import { Button } from '../ui/button'
@@ -13,6 +14,7 @@ import { Card, Row, Segmented, Title } from './parts'
 const SIZES = ['1024x1024', '1216x832', '832x1216', '768x768']
 
 export function ImageSection() {
+  const t = useT()
   const s = useApp((x) => x.settings?.image)
   const update = useApp((x) => x.updateSettings)
   const [st, setSt] = useState<ImageStatus | null>(null)
@@ -29,8 +31,8 @@ export function ImageSection() {
       if (ev.type === 'image-install') setLog((l) => [...l.slice(-200), ev.line])
       if (ev.type === 'image-download') setDl((d) => ({ ...d, [ev.name]: { done: ev.done, total: ev.total } }))
       if (ev.type === 'image-install-done') {
-        if (ev.ok) toast.success('Görsel üretimi ortamı kuruldu')
-        else toast.error(ev.error ?? 'Kurulum başarısız')
+        if (ev.ok) toast.success(tt('set1.Image.installed'))
+        else toast.error(ev.error ?? tt('set1.Image.installFailed'))
         load()
       }
     })
@@ -51,16 +53,14 @@ export function ImageSection() {
 
   return (
     <>
-      <Title desc="Görseller tamamen bu bilgisayarda, ComfyUI ve Z-Image Turbo ile üretilir. ComfyUI yalnızca kullanıldığında arka planda başlar ve 10 dakika boşta kalınca kapanır.">
-        Görsel üretimi
-      </Title>
+      <Title desc={t('set1.Image.desc')}>{t('set1.Image.title')}</Title>
       <Card>
         <Row
-          label="Ortam"
+          label={t('set1.Image.env')}
           desc={
             ready
-              ? `Kurulu · ${st!.runtimeDir}${st!.running ? ' · çalışıyor' : ''}`
-              : `Kurulu değil. Kurulum ≈${st?.downloadGB ?? 16} GB indirir (ComfyUI, CUDA PyTorch, Z-Image Turbo int8, Qwen3-4B fp8, VAE); model dosyaları SHA-256 ile doğrulanır.`
+              ? t('set1.Image.envReady', { dir: st!.runtimeDir, running: st!.running ? t('set1.Image.running') : '' })
+              : t('set1.Image.envNotReady', { gb: st?.downloadGB ?? 16 })
           }
         >
           {!ready && (
@@ -75,16 +75,16 @@ export function ImageSection() {
                 setSt((x) => (x ? { ...x, installing: true } : x))
               }}
             >
-              {st?.installing ? <Loader2 className="animate-spin" /> : <Download />} Kur
+              {st?.installing ? <Loader2 className="animate-spin" /> : <Download />} {t('set1.Image.install')}
             </Button>
           )}
         </Row>
-        <Row label="Ajan görsel üretebilsin" desc="Açıkken ajan generate_image aracıyla proje içinde yeni .png dosyaları oluşturabilir (yazma izni kuralları geçerlidir).">
+        <Row label={t('set1.Image.agentCan')} desc={t('set1.Image.agentCanDesc')}>
           <div data-testid="image-enabled" data-checked={s.enabled}>
             <Switch checked={s.enabled} disabled={!ready} onCheckedChange={(enabled) => void update({ image: { enabled } })} />
           </div>
         </Row>
-        <Row label="Varsayılan boyut" desc="Z-Image Turbo 1024×1024 civarında en iyi sonucu verir.">
+        <Row label={t('set1.Image.size')} desc={t('set1.Image.sizeDesc')}>
           <Segmented
             value={`${s.width}x${s.height}`}
             options={SIZES.map((v) => ({ value: v, label: v.replace('x', '×') }))}
@@ -94,10 +94,10 @@ export function ImageSection() {
             }}
           />
         </Row>
-        <Row label="Adım sayısı" desc="Turbo model için 8 önerilir; daha fazlası belirgin iyileşme sağlamaz.">
+        <Row label={t('set1.Image.steps')} desc={t('set1.Image.stepsDesc')}>
           <Segmented value={s.steps} options={[4, 8, 12].map((n) => ({ value: n, label: String(n) }))} onChange={(steps) => void update({ image: { steps } })} />
         </Row>
-        <Row label="Gerekirse yerel LLM'i bellekten boşalt" desc="Boş VRAM yetmezse bellekteki Ollama modeli boşaltılır; sonraki sohbet isteğinde Ollama onu yeniden yükler.">
+        <Row label={t('set1.Image.unload')} desc={t('set1.Image.unloadDesc')}>
           <Switch checked={s.autoUnloadLlm} onCheckedChange={(autoUnloadLlm) => void update({ image: { autoUnloadLlm } })} />
         </Row>
       </Card>
@@ -123,19 +123,26 @@ export function ImageSection() {
 
       {ready && (
         <div className="mt-4">
-          <h3 className="mb-2 text-[13px] font-semibold">Dene</h3>
+          <h3 className="mb-2 text-[13px] font-semibold">{t('set1.Image.try')}</h3>
           <div className="flex gap-2">
             <Input value={prompt} onChange={(e) => setPrompt(e.target.value)} className="flex-1" maxLength={4000} data-testid="image-prompt" />
             <Button variant="primary" disabled={busy || !prompt.trim()} data-testid="image-generate" onClick={generate}>
-              {busy ? <Loader2 className="animate-spin" /> : <Play />} Üret
+              {busy ? <Loader2 className="animate-spin" /> : <Play />} {t('set1.Image.generate')}
             </Button>
           </div>
-          {busy && <p className="mt-2 text-[12px] text-muted">İlk üretimde ComfyUI başlatılır ve model belleğe yüklenir; bu 30–90 sn sürebilir.</p>}
+          {busy && <p className="mt-2 text-[12px] text-muted">{t('set1.Image.firstRun')}</p>}
           {img && (
             <figure className="mt-3" data-testid="image-result">
               <img src={img.src} alt={prompt} className="max-h-[480px] rounded-lg border border-border" />
               <figcaption className="mt-1 text-[12px] text-muted">
-                {img.result.width}×{img.result.height} · {img.result.steps} adım · seed {img.result.seed} · {img.result.elapsedSec.toFixed(1)} sn · {img.result.model}
+                {t('set1.Image.caption', {
+                  width: img.result.width,
+                  height: img.result.height,
+                  steps: img.result.steps,
+                  seed: img.result.seed,
+                  sec: img.result.elapsedSec.toFixed(1),
+                  model: img.result.model
+                })}
               </figcaption>
             </figure>
           )}

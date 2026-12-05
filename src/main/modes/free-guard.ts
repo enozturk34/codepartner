@@ -10,6 +10,7 @@ import { FREE_NO_MODEL_MESSAGE } from '@shared/mode-types'
 import type { RegistryEntry } from '@shared/routing-types'
 import { fetchOpenRouterEndpoints, pricingAllZero, type OpenRouterEndpoint } from '../providers/openrouter'
 import { createLogger } from '../logger'
+import { mt } from '../agent/orchestrator/i18n'
 
 const log = createLogger('free-guard')
 
@@ -98,11 +99,11 @@ function trustedOpenRouterBase(url: string): boolean {
 export const isOllamaCloudModel = (modelId: string): boolean => /(^|[:\-_])cloud(\b|$)/i.test(modelId)
 
 const priceText = (m: ModelInfo): string => {
-  if (m.pricingVariable) return 'fiyat değişken (-1); istekten önce bilinemez'
-  if (!m.pricing) return 'fiyat sağlayıcı kataloğunda yok'
+  if (m.pricingVariable) return mt('mm2.free.priceVariable')
+  if (!m.pricing) return mt('mm2.free.priceMissing')
   const p = (m.pricing.prompt * 1e6).toFixed(4)
   const c = (m.pricing.completion * 1e6).toFixed(4)
-  return `fiyat $0 değil veya eksik alan var (giriş $${p} / çıkış $${c} per 1M token, ek ücret alanları dahil denetlendi)`
+  return mt('mm2.free.priceNotZero', { p, c })
 }
 
 export class FreeModeGuard {
@@ -136,7 +137,7 @@ export class FreeModeGuard {
   precheck(ref: ModelRef, info?: ModelInfo | null): Verdict {
     const no = (reason: string): Verdict => ({ ok: false, reason, locality: null, basis: null })
     if (ref.providerId === 'claude-agent' || ref.providerId === 'anthropic') {
-      return no('Claude (API anahtarı veya abonelik) ücretli bir kaynaktır; abonelik ücretsiz sayılmaz. Free Mode\'da kullanılmaz.')
+      return no(mt('mm2.free.claudePaid'))
     }
     const b = this.blocked.get(this.key(ref))
     if (b) return no(b)
@@ -144,36 +145,36 @@ export class FreeModeGuard {
     try {
       p = this.d.provider(ref.providerId)
     } catch (err) {
-      return no(`Sağlayıcı çözülemedi: ${err instanceof Error ? err.message : String(err)}`)
+      return no(mt('mm2.free.providerUnresolved', { error: err instanceof Error ? err.message : String(err) }))
     }
-    if (!p.enabled) return no(`${p.name} ayarlarda kapalı`)
+    if (!p.enabled) return no(mt('mm2.free.providerDisabled', { name: p.name }))
     if (p.kind === 'ollama' || p.kind === 'lmstudio') {
-      if (!isLocalHost(p.chatBaseUrl)) return no(`${p.name} adresi (${hostOf(p.chatBaseUrl) ?? '?'}) bu bilgisayarda veya yerel ağda değil; maliyet doğrulanamaz`)
-      if (p.kind === 'ollama' && isOllamaCloudModel(ref.modelId)) return no('Ollama bulut modeli: ollama.com hesabı/kotasıyla uzakta çalışır (ücretli kaynak olabilir)')
-      return { ok: true, reason: null, locality: 'local', basis: `Yerel model (${p.name}, ${hostOf(p.chatBaseUrl)}): API maliyeti yok` }
+      if (!isLocalHost(p.chatBaseUrl)) return no(mt('mm2.free.notLocalHost', { name: p.name, host: hostOf(p.chatBaseUrl) ?? '?' }))
+      if (p.kind === 'ollama' && isOllamaCloudModel(ref.modelId)) return no(mt('mm2.free.ollamaCloud'))
+      return { ok: true, reason: null, locality: 'local', basis: mt('mm2.free.basisLocal', { name: p.name, host: hostOf(p.chatBaseUrl) ?? 'null' }) }
     }
     if (p.kind === 'custom') {
-      if (p.locality === 'local' && isLocalHost(p.chatBaseUrl)) return { ok: true, reason: null, locality: 'local', basis: `Yerel özel sağlayıcı (${hostOf(p.chatBaseUrl)}): API maliyeti yok` }
-      return no(`${p.name}: bulut özel sağlayıcı; fiyat sağlayıcıdan doğrulanamaz`)
+      if (p.locality === 'local' && isLocalHost(p.chatBaseUrl)) return { ok: true, reason: null, locality: 'local', basis: mt('mm2.free.basisCustomLocal', { host: hostOf(p.chatBaseUrl) ?? 'null' }) }
+      return no(mt('mm2.free.customCloud', { name: p.name }))
     }
     if (p.kind === 'openrouter') {
       const f = this.d.settings().modes.free
-      if (!f.allowCloud) return no('Ücretsiz bulut modelleri Free Mode ayarlarında kapalı (yalnızca yerel modeller)')
-      if (!f.cloudAck) return no('Ücretsiz bulut modelleri için veri paylaşımı onayı verilmemiş')
-      if (this.d.settings().router.preferLocal) return no('Gizlilik tercihi "yalnızca yerel modeller" açık')
-      if (!trustedOpenRouterBase(p.chatBaseUrl)) return no(`OpenRouter adresi (${hostOf(p.chatBaseUrl) ?? '?'}) resmi uç nokta değil; fiyat doğrulanamaz`)
-      if (ref.modelId.startsWith('openrouter/')) return no('Yönlendirici model: isteğin gideceği gerçek model ve fiyatı istekten önce doğrulanamaz')
-      if (info === undefined) return no('Fiyat bilgisi yüklenmedi; doğrulanamaz')
-      if (info === null) return no('Model OpenRouter kataloğunda bulunamadı; fiyat doğrulanamaz')
-      if (info.pricingVariable || !info.zeroPriceVerified) return no(`Ücretli veya fiyatı doğrulanamayan model: ${priceText(info)}`)
-      return { ok: true, reason: null, locality: 'cloud', basis: 'OpenRouter kataloğunda tüm fiyat alanları $0' }
+      if (!f.allowCloud) return no(mt('mm2.free.cloudOff'))
+      if (!f.cloudAck) return no(mt('mm2.free.cloudNoAck'))
+      if (this.d.settings().router.preferLocal) return no(mt('mm2.free.preferLocal'))
+      if (!trustedOpenRouterBase(p.chatBaseUrl)) return no(mt('mm2.free.orUntrusted', { host: hostOf(p.chatBaseUrl) ?? '?' }))
+      if (ref.modelId.startsWith('openrouter/')) return no(mt('mm2.free.routerModel'))
+      if (info === undefined) return no(mt('mm2.free.priceNotLoaded'))
+      if (info === null) return no(mt('mm2.free.notInCatalog'))
+      if (info.pricingVariable || !info.zeroPriceVerified) return no(mt('mm2.free.paidModel', { price: priceText(info) }))
+      return { ok: true, reason: null, locality: 'cloud', basis: mt('mm2.free.basisOrCatalog') }
     }
-    return no(`Bilinmeyen sağlayıcı türü: ${p.kind}`)
+    return no(mt('mm2.free.unknownKind', { kind: p.kind }))
   }
 
   /** Yönlendirici kayıt girdisi için ön denetim (Free Mode aday süzgeci) */
   precheckEntry(e: RegistryEntry, orCatalog: ModelInfo[] | null): Verdict {
-    if (e.kind !== 'llm') return { ok: false, reason: 'Medya motoru', locality: null, basis: null }
+    if (e.kind !== 'llm') return { ok: false, reason: mt('mm2.free.mediaEngine'), locality: null, basis: null }
     const info = e.ref.providerId === 'openrouter' ? (orCatalog ? (orCatalog.find((m) => m.id === e.ref.modelId) ?? null) : undefined) : undefined
     return this.precheck(e.ref, info)
   }
@@ -195,7 +196,7 @@ export class FreeModeGuard {
     try {
       list = await this.d.openRouterCatalog(false)
     } catch (err) {
-      return no(`OpenRouter kataloğu alınamadı; fiyat doğrulanamaz (${err instanceof Error ? err.message : String(err)})`)
+      return no(mt('mm2.free.catalogFetchFail', { error: err instanceof Error ? err.message : String(err) }))
     }
     const info = list.find((m) => m.id === ref.modelId) ?? null
     const pre = this.precheck(ref, info)
@@ -205,12 +206,12 @@ export class FreeModeGuard {
     try {
       eps = await (this.d.fetchEndpoints ?? fetchOpenRouterEndpoints)(p.chatBaseUrl, ref.modelId, signal)
     } catch (err) {
-      return no(`Modelin uç nokta fiyatları alınamadı; fiyat doğrulanamaz (${err instanceof Error ? err.message : String(err)})`)
+      return no(mt('mm2.free.endpointFetchFail', { error: err instanceof Error ? err.message : String(err) }))
     }
-    if (eps.length === 0) return no('Modeli sunan uç nokta yok')
+    if (eps.length === 0) return no(mt('mm2.free.noEndpoint'))
     const paid = eps.filter((e) => !pricingAllZero(e.pricing))
-    if (paid.length) return no(`İstek ücretli bir uç noktaya yönlendirilebilir (${paid.map((e) => e.providerName || e.name).slice(0, 3).join(', ')}: fiyat $0 değil veya bilinmiyor)`)
-    return { ok: true, reason: null, locality: 'cloud', basis: `OpenRouter: katalog fiyatı ve ${eps.length} uç noktanın tüm fiyat alanları $0` }
+    if (paid.length) return no(mt('mm2.free.paidEndpoint', { names: paid.map((e) => e.providerName || e.name).slice(0, 3).join(', ') }))
+    return { ok: true, reason: null, locality: 'cloud', basis: mt('mm2.free.basisOrEndpoints', { n: eps.length }) }
   }
 
   private block(kind: GuardKind, ref: ModelRef | null, endpoint: string | null, reason: string, ctx: GuardContext): never {
@@ -228,7 +229,7 @@ export class FreeModeGuard {
     })
     log.warn(`Free Mode çağrıyı engelledi (${kind}/${ctx.stage}): ${ref ? this.key(ref) : endpoint ?? '-'} — ${reason}`)
     const what = ref ? `${ref.providerId}/${ref.modelId}` : (endpoint ?? kind)
-    throw new FreeModeBlockedError(`Free Mode güvenlik katmanı çağrıyı engelledi (${what}): ${reason}. ${FREE_NO_MODEL_MESSAGE}`, reason)
+    throw new FreeModeBlockedError(`${mt('mm2.free.blocked', { what, reason })} ${FREE_NO_MODEL_MESSAGE}`, reason)
   }
 
   /** LLM çağrısından hemen önce (ilk deneme, retry ve fallback dahil her deneme) */
@@ -240,20 +241,20 @@ export class FreeModeGuard {
     } catch {
       endpoint = null
     }
-    if (!v.ok) this.block(ref.providerId === 'claude-agent' || ref.providerId === 'anthropic' ? 'claude' : 'llm', ref, endpoint, v.reason ?? 'doğrulanamadı', ctx)
+    if (!v.ok) this.block(ref.providerId === 'claude-agent' || ref.providerId === 'anthropic' ? 'claude' : 'llm', ref, endpoint, v.reason ?? mt('mm2.free.unverified'), ctx)
     return v
   }
 
   /** Claude Code CLI süreci (abonelik veya API anahtarı) — Free Mode'da her zaman engellenir */
   assertClaude(ctx: GuardContext): never {
-    this.block('claude', { providerId: 'anthropic', modelId: this.d.settings().claudeAgent.model || 'claude-cli' }, 'claude-code-cli', 'Claude (API anahtarı veya abonelik) ücretli bir kaynaktır; abonelik ücretsiz sayılmaz', ctx)
+    this.block('claude', { providerId: 'anthropic', modelId: this.d.settings().claudeAgent.model || 'claude-cli' }, 'claude-code-cli', mt('mm2.free.claudePaidShort'), ctx)
   }
 
   /** Medya üretimi: yalnızca bu bilgisayarda çalışan, API ücreti olmayan motorlar */
   assertMedia(m: { kind: 'tts' | 'image' | 'video'; engine: string; endpoint: string | null; local: boolean }, ctx: GuardContext): void {
     const endpointLocal = m.endpoint === null || isLocalHost(m.endpoint)
     if (!m.local || !endpointLocal) {
-      this.block('media', null, m.endpoint ? hostOf(m.endpoint) : m.engine, `${m.kind} motoru (${m.engine}) yerel değil; ücretli medya API'si olabilir`, { ...ctx, stage: 'media' })
+      this.block('media', null, m.endpoint ? hostOf(m.endpoint) : m.engine, mt('mm2.free.mediaNotLocal', { kind: m.kind, engine: m.engine }), { ...ctx, stage: 'media' })
     }
   }
 
@@ -263,20 +264,20 @@ export class FreeModeGuard {
    */
   assertCreative(c: { id: string; name: string; cost: 'free' | 'paid' | 'unknown'; execMode: 'local' | 'cloud' | 'hybrid' }, ctx: GuardContext): void {
     if (c.cost === 'free' && c.execMode === 'local') return
-    const why = c.cost === 'paid' ? 'ücretli' : c.cost === 'unknown' ? 'fiyatı doğrulanmamış' : 'yerel değil (bulut/hibrit)'
-    this.block('media', null, c.name, `Yaratıcı yetenek ${c.name} ${why}; Free Mode'da çalıştırılamaz`, { ...ctx, stage: 'media' })
+    const why = c.cost === 'paid' ? mt('mm2.free.whyPaid') : c.cost === 'unknown' ? mt('mm2.free.whyUnknown') : mt('mm2.free.whyNotLocal')
+    this.block('media', null, c.name, mt('mm2.free.creativeBlocked', { name: c.name, why }), { ...ctx, stage: 'media' })
   }
 
   /** MCP aracı: maliyet doğrulanamaz → Free Mode'da kullanıcı izin vermedikçe engellenir */
   assertTool(name: string, ctx: GuardContext): void {
     if (this.d.settings().modes.free.allowMcp) return
-    this.block('tool', null, name, 'MCP aracının maliyeti doğrulanamaz (Free Mode ayarlarından izin verilebilir)', { ...ctx, stage: 'tool' })
+    this.block('tool', null, name, mt('mm2.free.mcpUnverified'), { ...ctx, stage: 'tool' })
   }
 
   /** Çağrı sonrası: sağlayıcı $0'dan farklı maliyet bildirdiyse gizlenmez; ihlal kaydı + model bu oturumda engellenir */
   postCall(ref: ModelRef, costUsd: number | undefined, ctx: GuardContext): void {
     if (costUsd === undefined || !(costUsd > 0)) return
-    const reason = `Sağlayıcı bu çağrı için $${costUsd.toFixed(6)} maliyet bildirdi (beklenen $0). Model Free Mode'da engellendi.`
+    const reason = mt('mm2.free.costReported', { cost: costUsd.toFixed(6) })
     this.markUnavailable(ref, reason)
     this.d.record({ requestId: ctx.requestId, sessionId: ctx.sessionId, agentId: ctx.agentId, kind: 'llm', stage: ctx.stage, providerId: ref.providerId, modelId: ref.modelId, endpoint: null, reason, verdict: 'violation' })
     log.error(`Free Mode ihlali: ${this.key(ref)} ${reason}`)

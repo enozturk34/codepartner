@@ -2,7 +2,8 @@
 // Mod tüm YENİ görevlere uygulanır; çalışan görev başka moda/modele taşınmaz (kullanıcı isterse durdurup yeniden başlatır).
 import { useEffect, useState } from 'react'
 import { BrainCircuit, Check, ChevronDown, Hand, PiggyBank, Settings2 } from 'lucide-react'
-import { OPERATING_MODE_HINT, OPERATING_MODE_LABEL, type OperatingMode } from '@shared/mode-types'
+import { OPERATING_MODE_LABEL, type OperatingMode } from '@shared/mode-types'
+import { useT, type MessageKey } from '../../lib/i18n'
 import { selectActiveProject, selectActiveSession, useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
 import { useModes } from '../../stores/modes'
@@ -12,9 +13,21 @@ import { Dialog, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrig
 import { ModePanel } from './ModePanel'
 
 export const MODE_ICON = { manual: Hand, intelligent: BrainCircuit, free: PiggyBank } as const
-const SOURCE_LABEL = { session: 'bu oturum', project: 'bu proje', global: 'genel varsayılan' } as const
+const SOURCE_LABEL_KEY: Record<'session' | 'project' | 'global', MessageKey> = {
+  session: 'shell.ModeSwitcher.sourceSession',
+  project: 'shell.ModeSwitcher.sourceProject',
+  global: 'shell.ModeSwitcher.sourceGlobal'
+}
+export const MODE_HINT_KEY: Record<OperatingMode, MessageKey> = {
+  manual: 'shell.ModeSwitcher.hintManual',
+  intelligent: 'shell.ModeSwitcher.hintIntelligent',
+  free: 'shell.ModeSwitcher.hintFree'
+}
 
 export function ModeSwitcher() {
+  const t = useT()
+  const SOURCE_LABEL = { session: t(SOURCE_LABEL_KEY.session), project: t(SOURCE_LABEL_KEY.project), global: t(SOURCE_LABEL_KEY.global) }
+  const OPERATING_MODE_HINT = { manual: t(MODE_HINT_KEY.manual), intelligent: t(MODE_HINT_KEY.intelligent), free: t(MODE_HINT_KEY.free) }
   const session = useApp(selectActiveSession)
   const project = useApp(selectActiveProject)
   const view = useModes((s) => s.view)
@@ -54,8 +67,8 @@ export function ModeSwitcher() {
           <button
             data-testid="opmode-switcher"
             data-mode={mode}
-            aria-label={`Çalışma modu: ${OPERATING_MODE_LABEL[mode]}`}
-            title={`Çalışma modu: ${OPERATING_MODE_LABEL[mode]} — ${OPERATING_MODE_HINT[mode]}${view ? ` (kaynak: ${SOURCE_LABEL[view.source]})` : ''}`}
+            aria-label={t('shell.ModeSwitcher.ariaMode', { mode: OPERATING_MODE_LABEL[mode] })}
+            title={`${t('shell.ModeSwitcher.ariaMode', { mode: OPERATING_MODE_LABEL[mode] })} — ${OPERATING_MODE_HINT[mode]}${view ? ` ${t('shell.ModeSwitcher.sourceParen', { source: SOURCE_LABEL[view.source] })}` : ''}`}
             className={cn(
               'no-drag flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-[12px] font-medium',
               mode === 'free' ? 'border-ok/40 bg-ok/10 text-ok' : mode === 'intelligent' ? 'border-accent/30 bg-accent/10 text-accent' : 'border-border bg-panel-2 text-fg hover:border-border-strong'
@@ -66,7 +79,7 @@ export function ModeSwitcher() {
           </button>
         </MenuTrigger>
         <MenuContent align="start" className="w-[320px]">
-          <MenuLabel>Çalışma modu{view ? ` · ${SOURCE_LABEL[view.source]}` : ''}</MenuLabel>
+          <MenuLabel>{t('shell.ModeSwitcher.menuLabel')}{view ? ` · ${SOURCE_LABEL[view.source]}` : ''}</MenuLabel>
           {(['manual', 'intelligent', 'free'] as const).map((m) => {
             const I = MODE_ICON[m]
             return (
@@ -83,24 +96,24 @@ export function ModeSwitcher() {
           })}
           <MenuSeparator />
           <MenuItem testId="opmode-panel-open" onSelect={() => setPanel(true)}>
-            <Settings2 className="text-muted" /> Ayrıntılar: model, uzman ajanlar, ücretsiz katalog…
+            <Settings2 className="text-muted" /> {t('shell.ModeSwitcher.details')}
           </MenuItem>
         </MenuContent>
       </Menu>
 
-      <Dialog open={panel} onOpenChange={setPanel} title={`Çalışma modu: ${OPERATING_MODE_LABEL[mode]}`} description={OPERATING_MODE_HINT[mode]} wide>
+      <Dialog open={panel} onOpenChange={setPanel} title={t('shell.ModeSwitcher.ariaMode', { mode: OPERATING_MODE_LABEL[mode] })} description={OPERATING_MODE_HINT[mode]} wide>
         <ModePanel onClose={() => setPanel(false)} />
       </Dialog>
 
       <Dialog
         open={!!pending}
         onOpenChange={(v) => !v && setPending(null)}
-        title={`${pending ? OPERATING_MODE_LABEL[pending] : ''} moduna geçilsin mi?`}
-        description={`Bu oturumda bir görev çalışıyor. Görev başladığı modda (${view?.running ? OPERATING_MODE_LABEL[view.running] : OPERATING_MODE_LABEL[mode]}) ve aynı modelle devam eder; sessizce başka modele taşınmaz. Yeni mod sonraki görevlerde geçerli olur.`}
+        title={t('shell.ModeSwitcher.switchTitle', { mode: pending ? OPERATING_MODE_LABEL[pending] : '' })}
+        description={t('shell.ModeSwitcher.switchDesc', { mode: view?.running ? OPERATING_MODE_LABEL[view.running] : OPERATING_MODE_LABEL[mode] })}
         footer={
           <>
             <Button variant="ghost" onClick={() => setPending(null)}>
-              Vazgeç
+              {t('shell.ModeSwitcher.cancel')}
             </Button>
             <Button
               data-testid="opmode-keep-running"
@@ -110,7 +123,7 @@ export function ModeSwitcher() {
                 void apply(m)
               }}
             >
-              Görev mevcut modla sürsün
+              {t('shell.ModeSwitcher.keepRunning')}
             </Button>
             <Button
               variant="danger"
@@ -123,7 +136,7 @@ export function ModeSwitcher() {
                 })
               }}
             >
-              Durdur ve yeni modla yeniden başlat
+              {t('shell.ModeSwitcher.restart')}
             </Button>
           </>
         }

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { call, errorMessage } from '../lib/api'
+import { t } from '../lib/i18n'
 import { toast } from './toast'
 import { useApp } from './app'
 
@@ -42,14 +43,14 @@ export const useEditor = create<EditorState>((set, get) => ({
     try {
       const c = await call('files:change', { id: changeId })
       if (c.op === 'rename') {
-        toast.info(`${c.path} → ${c.newPath} (yeniden adlandırma; içerik değişmedi)`)
+        toast.info(t('chat2.editor.renamed', { from: c.path, to: c.newPath ?? '' }))
         return
       }
       if (c.before === null && c.after === null) {
-        toast.info('Bu değişikliğin içeriği günlüğe kaydedilmemiş (dosya çok büyük veya ikili).')
+        toast.info(t('chat2.editor.noContent'))
         return
       }
-      const label = { create: 'oluşturuldu', modify: 'değiştirildi', delete: 'silindi' }[c.op]
+      const label = t(`chat2.editor.op.${c.op}`)
       set({ open: true, doc: { kind: 'diff', path: c.path, title: `${c.path} — ${label}`, before: c.before ?? '', after: c.after ?? '' } })
     } catch (err) {
       toast.error(errorMessage(err))
@@ -68,7 +69,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     try {
       await call('files:write', { projectId, path: doc.path, content: doc.content })
       set({ doc: { ...doc, original: doc.content } })
-      toast.success(`${doc.path} kaydedildi.`)
+      toast.success(t('chat2.editor.saved', { path: doc.path }))
     } catch (err) {
       toast.error(errorMessage(err))
     }
@@ -76,7 +77,7 @@ export const useEditor = create<EditorState>((set, get) => ({
 
   close() {
     const doc = get().doc
-    if (doc?.kind === 'file' && doc.content !== doc.original && !window.confirm(`${doc.path} kaydedilmemiş değişiklikler içeriyor. Yine de kapatılsın mı?`)) return
+    if (doc?.kind === 'file' && doc.content !== doc.original && !window.confirm(t('chat2.editor.confirmClose', { path: doc.path }))) return
     set({ open: false, doc: null })
   },
 

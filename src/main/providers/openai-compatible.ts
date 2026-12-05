@@ -1,5 +1,6 @@
 // OpenAI uyumlu /chat/completions SSE istemcisi. Tüm sağlayıcılar bunun üzerine kurulur.
 import { withSystemBreakpoint } from './prompt-cache'
+import { mt } from '../agent/orchestrator/i18n'
 
 export interface WireToolCall {
   id: string
@@ -214,7 +215,7 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
   const signal = AbortSignal.any([opts.signal, timer.signal])
   const asTimeout = (err: unknown): unknown => (timeoutMsg && !opts.signal.aborted ? new StreamTimeoutError(timeoutMsg) : err)
   let sse: AsyncGenerator<string> | null = null
-  arm(connectMs, `Sağlayıcı ${Math.round(connectMs / 1000)} sn içinde yanıt vermedi (bağlantı zaman aşımı)`)
+  arm(connectMs, mt('mm5.prov.connTimeout', { sec: Math.round(connectMs / 1000) }))
   try {
     let res: Response
     try {
@@ -239,7 +240,7 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
     } catch (err) {
       throw asTimeout(err)
     }
-    if (streaming) arm(idleMs, `Akış koptu: sağlayıcıdan ${Math.round(idleMs / 1000)} sn boyunca veri gelmedi (akış zaman aşımı)`)
+    if (streaming) arm(idleMs, mt('mm5.prov.streamTimeout', { sec: Math.round(idleMs / 1000) }))
     if (!res.ok || !res.body) {
       const text = await res.text().catch(() => '')
       // OpenRouter hesap gizlilik ayarı engeli: ham JSON yerine anlaşılır açıklama (yönlendiricinin tanıdığı ifadeler korunur)
@@ -247,15 +248,13 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
         const free = /free.model.training/i.test(text)
         throw new ProviderHttpError(
           res.status,
-          `OpenRouter hesabınızın gizlilik ayarı bu modeli engelliyor (guardrail restrictions and data policy).` +
-            (free ? ' Ücretsiz modellerin girdileri eğitimde kullanmasına izin verilmemiş (Free model training).' : '') +
-            ' Ayarı https://openrouter.ai/settings/privacy adresinden değiştirebilir ya da yerel veya ücretli bir model seçebilirsiniz.'
+          mt('mm5.prov.privacyBlock') + (free ? mt('mm5.prov.privacyFree') : '') + mt('mm5.prov.privacyFix')
         )
       }
-      const hint = res.status === 401 ? ' — API anahtarı geçersiz veya eksik.' : res.status === 402 ? ' — Hesap bakiyesi yetersiz.' : res.status === 429 ? (/free-models-per-day|openrouter_free_tier_daily/i.test(text) ? ' — Günlük ücretsiz model kotası doldu (tüm :free modeller için ortak); kredi ekleyin veya sıfırlanmayı bekleyin.' : ' — Hız sınırı aşıldı, biraz sonra tekrar deneyin.') : ''
+      const hint = res.status === 401 ? mt('mm5.prov.hint401') : res.status === 402 ? mt('mm5.prov.hint402') : res.status === 429 ? (/free-models-per-day|openrouter_free_tier_daily/i.test(text) ? mt('mm5.prov.hint429Daily') : mt('mm5.prov.hint429')) : ''
       // Gövde kısaltılsa da sıfırlanma zamanı korunur (yedek mantığı X-RateLimit-Reset'i buradan okur)
       const reset = res.status === 429 ? (/X-RateLimit-Reset"?\s*[:=]\s*"?(\d{9,16})/i.exec(text)?.[1] ?? res.headers.get('x-ratelimit-reset')) : null
-      throw new ProviderHttpError(res.status, `Sağlayıcı hatası (HTTP ${res.status})${hint}: ${safeBody(text, opts.apiKey)}${reset ? ` [X-RateLimit-Reset=${reset}]` : ''}`)
+      throw new ProviderHttpError(res.status, `${mt('mm5.prov.httpError', { status: res.status })}${hint}: ${safeBody(text, opts.apiKey)}${reset ? ` [X-RateLimit-Reset=${reset}]` : ''}`)
     }
 
     if (!streaming) {
@@ -266,7 +265,7 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
         throw asTimeout(err)
       }
       disarm()
-      if (full.error) throw new Error(typeof full.error === 'string' ? full.error : (full.error.message ?? 'Bilinmeyen sağlayıcı hatası'))
+      if (full.error) throw new Error(typeof full.error === 'string' ? full.error : (full.error.message ?? mt('mm5.prov.unknownError')))
       const choice = full.choices?.[0]
       const reasoning = choice?.message?.reasoning ?? choice?.message?.reasoning_content
       if (reasoning) yield { type: 'reasoning', delta: reasoning }
@@ -294,7 +293,7 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
       }
       if (next.done) break
       const data = next.value
-      arm(idleMs, `Akış koptu: sağlayıcıdan ${Math.round(idleMs / 1000)} sn boyunca veri gelmedi (akış zaman aşımı)`)
+      arm(idleMs, mt('mm5.prov.streamTimeout', { sec: Math.round(idleMs / 1000) }))
       if (opts.signal.aborted) break
       if (data === '[DONE]') break
       let chunk: Chunk
@@ -304,7 +303,7 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
         continue
       }
       if (chunk.error) {
-        const msg = typeof chunk.error === 'string' ? chunk.error : (chunk.error.message ?? 'Bilinmeyen sağlayıcı hatası')
+        const msg = typeof chunk.error === 'string' ? chunk.error : (chunk.error.message ?? mt('mm5.prov.unknownError'))
         throw new Error(msg)
       }
       const choice = chunk.choices?.[0]

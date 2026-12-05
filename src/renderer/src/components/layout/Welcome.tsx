@@ -4,6 +4,7 @@ import type { Project } from '@shared/types'
 import { useApp } from '../../stores/app'
 import { RemoveProjectDialog } from './RemoveProjectDialog'
 import { useModels } from '../../stores/models'
+import { t } from '../../lib/i18n'
 import { cn, relativeTime } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Logo } from './Logo'
@@ -25,27 +26,27 @@ export function Welcome() {
         <div className="mb-8 flex items-center gap-3">
           <Logo className="size-10" />
           <div>
-            <h1 className="text-xl font-semibold tracking-tight">CodePartner'a hoş geldiniz</h1>
+            <h1 className="text-xl font-semibold tracking-tight">{t('welcome.title')}</h1>
             <p className="text-[13px] text-muted">
-              Hemen sohbete başlayın ya da üzerinde çalışacağınız proje klasörünü açın.
-              {version && <span data-testid="welcome-version" className="ml-1.5 text-subtle">· Sürüm {version}</span>}
+              {t('welcome.subtitle')}
+              {version && <span data-testid="welcome-version" className="ml-1.5 text-subtle">· {t('welcome.version', { version })}</span>}
             </p>
           </div>
         </div>
 
         <div className="flex flex-col gap-2 sm:flex-row">
           <Button data-testid="welcome-new-chat" variant="primary" size="lg" className="flex-1" onClick={() => startNewChat()}>
-            <MessageSquarePlus /> Yeni sohbet
+            <MessageSquarePlus /> {t('common.newChat')}
           </Button>
           <Button variant="secondary" size="lg" className="flex-1" onClick={() => void pickProject()}>
-            <FolderPlus /> Proje klasörü aç
+            <FolderPlus /> {t('common.openProject')}
           </Button>
         </div>
-        <p className="mt-2 text-[11.5px] text-subtle">Klasörsüz sohbette ajanın oluşturduğu dosyalar Belgeler › CodePartner Sohbetleri klasörüne kaydedilir.</p>
+        <p className="mt-2 text-[11.5px] text-subtle">{t('welcome.noFolderNote')}</p>
 
         {projects.length > 0 && (
           <div className="mt-8">
-            <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-subtle">Son projeler</h2>
+            <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-subtle">{t('welcome.recent')}</h2>
             <div className="overflow-hidden rounded-lg border border-border">
               {projects.slice(0, 8).map((p, i) => (
                 <div
@@ -61,15 +62,15 @@ export function Welcome() {
                     <div className="min-w-0 flex-1">
                       <div className={cn('truncate text-[13px] font-medium', p.missing && 'text-subtle line-through')}>{p.name}</div>
                       <div className="truncate text-[11px] text-subtle">
-                        {p.missing ? <span className="text-danger">Klasör bulunamadı · </span> : null}
+                        {p.missing ? <span className="text-danger">{t('welcome.folderMissing')} · </span> : null}
                         {p.path}
                       </div>
                     </div>
                     <span className="shrink-0 text-[11px] text-subtle">{relativeTime(p.lastOpenedAt)}</span>
                   </button>
                   <button
-                    aria-label={`${p.name} projesini listeden kaldır`}
-                    title="Listeden kaldır"
+                    aria-label={t('welcome.removeAria', { name: p.name })}
+                    title={t('welcome.removeTitle')}
                     data-testid={`welcome-project-remove-${p.name}`}
                     onClick={() => setRemoving(p)}
                     className={cn(
@@ -88,9 +89,9 @@ export function Welcome() {
 
         <div className="mt-8">
           <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-subtle">Yerel model sağlayıcıları</h2>
+            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-subtle">{t('welcome.providers')}</h2>
             <Button variant="ghost" size="sm" onClick={() => void refresh(true)} disabled={loading}>
-              <RefreshCw className={cn(loading && 'animate-spin')} /> Yenile
+              <RefreshCw className={cn(loading && 'animate-spin')} /> {t('common.refresh')}
             </Button>
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -102,15 +103,15 @@ export function Welcome() {
                 </div>
                 <div className="mt-1 text-[12px] text-muted">
                   {!s.enabled
-                    ? 'Devre dışı'
+                    ? t('common.disabled')
                     : s.connected
-                      ? `Bağlı${s.version ? ` · v${s.version}` : ''} · ${s.models.length} model`
-                      : 'Bağlı değil'}
+                      ? `${t('settings.providers.connected')}${s.version ? ` · v${s.version}` : ''} · ${t('settings.models.count', { count: s.models.length })}`
+                      : t('settings.providers.disconnected')}
                 </div>
                 <div className="mt-0.5 truncate text-[11px] text-subtle">{s.baseUrl}</div>
               </div>
             ))}
-            {statuses.length === 0 && <div className="col-span-2 text-[12px] text-subtle">{loading ? 'Kontrol ediliyor…' : '—'}</div>}
+            {statuses.length === 0 && <div className="col-span-2 text-[12px] text-subtle">{loading ? t('welcome.checking') : '—'}</div>}
           </div>
         </div>
       </div>

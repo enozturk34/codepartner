@@ -11,6 +11,7 @@ import { useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
 import { useSpeech } from '../../stores/speech'
 import { AttachmentChip } from './AttachmentChip'
+import { t, useT } from '../../lib/i18n'
 
 /** Panoya yazar; Clipboard API reddedilirse (izin/odak) gizli textarea + execCommand ile yeniden dener. */
 export async function copyText(text: string): Promise<boolean> {
@@ -40,6 +41,7 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const t = useT()
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => () => {
@@ -54,12 +56,12 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   return (
     <div className="overflow-hidden rounded-md border border-border bg-[#0a0c0f]">
       <div className="flex items-center justify-between border-b border-border bg-panel-2 px-3 py-1 text-[11px] text-subtle">
-        <span className="font-mono">{lang || 'metin'}</span>
+        <span className="font-mono">{lang || t('chat1.MessageItem.plainText')}</span>
         <button
           type="button"
           data-testid="code-copy"
           data-state={state}
-          title="Kodu panoya kopyala"
+          title={t('chat1.MessageItem.copyCode')}
           className={cn(
             'flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-elevated hover:text-fg active:scale-95',
             state === 'copied' && 'text-success',
@@ -68,7 +70,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
           onClick={() => void onCopy()}
         >
           {state === 'copied' ? <Check className="size-3" /> : <Copy className="size-3" />}
-          {state === 'copied' ? 'Kopyalandı' : state === 'failed' ? 'Kopyalanamadı' : 'Kopyala'}
+          {state === 'copied' ? t('chat1.MessageItem.copied') : state === 'failed' ? t('chat1.MessageItem.copyFailed') : t('chat1.MessageItem.copy')}
         </button>
       </div>
       <pre className="overflow-x-auto p-3 font-mono text-[12.5px] leading-relaxed">
@@ -90,7 +92,7 @@ const mdComponents: Components = {
   img: ({ src, alt }) => {
     const s = typeof src === 'string' ? src : ''
     if (/^(data:image\/|blob:)/i.test(s)) return <img src={s} alt={alt ?? ''} />
-    return <span className="text-subtle">[resim: {alt || s}]</span>
+    return <span className="text-subtle">{t('chat1.MessageItem.imageLabel', { name: alt || s })}</span>
   },
   pre: ({ children }) => <>{children}</>,
   code: ({ className, children }) => {
@@ -113,13 +115,14 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
 })
 
 function Reasoning({ text, live }: { text: string; live?: boolean }) {
+  const t = useT()
   const [open, setOpen] = useState(false)
   if (!text) return null
   return (
     <div className="mb-2">
       <button className="flex items-center gap-1 text-[12px] text-subtle hover:text-muted" onClick={() => setOpen(!open)}>
         <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
-        {live ? 'Düşünüyor…' : 'Düşünce süreci'}
+        {live ? t('chat1.MessageItem.thinking') : t('chat1.MessageItem.reasoning')}
       </button>
       {open && (
         <div className="selectable mt-1 whitespace-pre-wrap border-l-2 border-border pl-3 text-[12.5px] leading-relaxed text-subtle">{text}</div>
@@ -129,12 +132,13 @@ function Reasoning({ text, live }: { text: string; live?: boolean }) {
 }
 
 export function UserMessage({ m }: { m: Message }) {
+  const t = useT()
   const atts = m.meta?.userAttachments ?? []
   // Ekli mesajda belge metinleri içerikte saklanır; sohbette yalnızca kullanıcının yazdığı metin gösterilir
   const text = atts.length ? (m.meta?.displayText ?? '') : m.content
   return (
     <div className="mt-4 flex flex-col items-end gap-1 first:mt-0">
-      {m.meta?.interjection && <span className="text-[11px] text-subtle">görev sırasında eklendi</span>}
+      {m.meta?.interjection && <span className="text-[11px] text-subtle">{t('chat1.MessageItem.interjection')}</span>}
       {atts.length > 0 && (
         <div data-testid="message-attachments" className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
           {atts.map((a) => (
@@ -153,13 +157,14 @@ export function UserMessage({ m }: { m: Message }) {
 
 /** Bağlam sıkıştırma özeti: önceki mesajların yerini tutar */
 export function SummaryDivider({ m }: { m: Message }) {
+  const t = useT()
   const [open, setOpen] = useState(false)
   return (
     <div className="my-2" data-testid="summary-divider">
       <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-2 text-[11.5px] text-subtle hover:text-muted">
         <span className="h-px flex-1 bg-border" />
         <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
-        Önceki {m.meta?.summary?.messageCount ?? ''} mesaj özetlendi (bağlam sıkıştırması)
+        {t('chat1.MessageItem.summarized', { n: m.meta?.summary?.messageCount ?? '' })}
         <span className="h-px flex-1 bg-border" />
       </button>
       {open && (
@@ -183,6 +188,7 @@ export function OrphanToolMessage({ m }: { m: Message }) {
 
 /** Yanıtı yerel Türkçe sesle okur; okunurken durdurma düğmesine dönüşür */
 function SpeakButton({ m }: { m: Message }) {
+  const t = useT()
   const installed = useSpeech((s) => s.installed)
   const active = useSpeech((s) => s.messageId === m.id)
   const status = useSpeech((s) => s.status)
@@ -190,36 +196,38 @@ function SpeakButton({ m }: { m: Message }) {
   const parts = useSpeech((s) => s.parts)
   if (!installed) return null
   return active ? (
-    <button data-testid="speak-stop" data-status={status} className="flex items-center gap-1 text-accent hover:text-fg" title="Sesli okumayı durdur" onClick={() => useSpeech.getState().stop()}>
+    <button data-testid="speak-stop" data-status={status} className="flex items-center gap-1 text-accent hover:text-fg" title={t('chat1.MessageItem.speakStop')} onClick={() => useSpeech.getState().stop()}>
       {status === 'loading' ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-3" />}
-      {status === 'loading' ? 'Hazırlanıyor…' : `Durdur${parts > 1 ? ` (${part}/${parts})` : ''}`}
+      {status === 'loading' ? t('chat1.MessageItem.preparing') : `${t('chat1.MessageItem.stop')}${parts > 1 ? ` (${part}/${parts})` : ''}`}
     </button>
   ) : (
-    <button data-testid="speak-message" className="flex items-center gap-1 hover:text-fg" title="Yanıtı sesli oku (yerel Türkçe ses)" onClick={() => void useSpeech.getState().speak(m.id, m.content)}>
-      <Volume2 className="size-3" /> Sesli oku
+    <button data-testid="speak-message" className="flex items-center gap-1 hover:text-fg" title={t('chat1.MessageItem.speakTitle')} onClick={() => void useSpeech.getState().speak(m.id, m.content)}>
+      <Volume2 className="size-3" /> {t('chat1.MessageItem.speak')}
     </button>
   )
 }
 
 /** Bu yanıta kadar olan konuşmayı yeni bir sohbete kopyalar (onay penceresiyle) */
 function ForkHere({ m }: { m: Message }) {
+  const t = useT()
   const requestFork = useApp((s) => s.requestFork)
   const busy = useChat((s) => !!s.streams[m.sessionId])
   if (busy) return null
   return (
-    <button data-testid="fork-from-message" className="ml-auto flex items-center gap-1 hover:text-fg" title="Bu yanıta kadar olan konuşmayla yeni bir dal başlat" onClick={() => requestFork(m.sessionId, m.id)}>
-      <GitBranch className="size-3" /> Buradan dallandır
+    <button data-testid="fork-from-message" className="ml-auto flex items-center gap-1 hover:text-fg" title={t('chat1.MessageItem.forkTitle')} onClick={() => requestFork(m.sessionId, m.id)}>
+      <GitBranch className="size-3" /> {t('chat1.MessageItem.fork')}
     </button>
   )
 }
 
 export function AssistantMessage({ m, tools }: { m: Message; tools?: Record<string, ToolCallView> }) {
+  const t = useT()
   const meta = m.meta
   const speaking = useSpeech((s) => s.messageId === m.id)
   const calls = meta?.toolCalls ?? []
   return (
     <div className="group">
-      {m.content ? <Markdown text={m.content} /> : !meta?.error && !meta?.cancelled && !calls.length && <p className="text-subtle">(boş yanıt)</p>}
+      {m.content ? <Markdown text={m.content} /> : !meta?.error && !meta?.cancelled && !calls.length && <p className="text-subtle">{t('chat1.MessageItem.emptyReply')}</p>}
       {calls.length > 0 && (
         <div className={cn('flex flex-col gap-1.5', m.content && 'mt-3')}>
           {calls.map((c) =>
@@ -234,7 +242,7 @@ export function AssistantMessage({ m, tools }: { m: Message; tools?: Record<stri
       )}
       {meta?.cancelled && (
         <div className="mt-2 flex items-center gap-1.5 text-[12px] text-subtle">
-          <Square className="size-3" /> Kullanıcı tarafından durduruldu
+          <Square className="size-3" /> {t('chat1.MessageItem.cancelled')}
         </div>
       )}
       {meta?.error && (
@@ -247,10 +255,10 @@ export function AssistantMessage({ m, tools }: { m: Message; tools?: Record<stri
         {meta?.modelId && <span>{meta.modelId}</span>}
         {meta?.usage && (
           <span>
-            {meta.usage.promptTokens} giriş · {meta.usage.completionTokens} çıkış token
+            {t('chat1.MessageItem.usage', { input: meta.usage.promptTokens, output: meta.usage.completionTokens })}
           </span>
         )}
-        {meta?.costUsd !== undefined && <span title="Tahmini maliyet">{formatCost(meta.costUsd)}</span>}
+        {meta?.costUsd !== undefined && <span title={t('chat1.MessageItem.estCost')}>{formatCost(meta.costUsd)}</span>}
         <SpeakButton m={m} />
         <ForkHere m={m} />
       </div>
@@ -259,8 +267,8 @@ export function AssistantMessage({ m, tools }: { m: Message; tools?: Record<stri
 }
 
 /** Metin protokolünde model ```tool_call bloklarını akıtır; bunlar araç kartı olarak gösterileceği için gizlenir. */
-function hideToolBlocks(t: string): string {
-  return t.replace(/```tool_call[\s\S]*?(```|$)/g, '').trim()
+function hideToolBlocks(s: string): string {
+  return s.replace(/```tool_call[\s\S]*?(```|$)/g, '').trim()
 }
 
 export function StreamingMessage({ text: raw, reasoning }: { text: string; reasoning: string }) {

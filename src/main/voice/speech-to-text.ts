@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { mt } from '../agent/orchestrator/i18n'
 import { findFfmpeg, runFfmpeg } from '../video/ffmpeg'
 
 export interface SttStatus {
@@ -115,7 +116,7 @@ export class SpeechToText {
     const run = this.o.run ?? defaultRunner
     const exists = this.o.exists ?? existsSync
     const cands = (this.o.candidates ?? defaultSttCandidates)().filter((p) => exists(p))
-    let reason = cands.length ? null : 'faster-whisper kurulu bir Python ortamı bulunamadı.'
+    let reason = cands.length ? null : mt('mm4.stt.noPython')
     for (const py of cands) {
       const r = await run(py, ['-c', CHECK, this.model], 60_000)
       if (r.code === 0 && /"path"/.test(r.stdout)) {
@@ -123,8 +124,8 @@ export class SpeechToText {
         return this.cached
       }
       reason = /No module named/.test(r.stderr)
-        ? 'faster-whisper kurulu bir Python ortamı bulunamadı.'
-        : `Whisper "${this.model}" modeli bu bilgisayarda yok (indirme yapılmaz).`
+        ? mt('mm4.stt.noPython')
+        : mt('mm4.stt.noModel', { model: this.model })
     }
     this.cached = { available: false, python: null, model: this.model, reason }
     return this.cached
@@ -139,8 +140,8 @@ export class SpeechToText {
 
   private async run(audio: Buffer, mime: string, language: string): Promise<SttResult> {
     const st = await this.status()
-    if (!st.available || !st.python) throw new Error(`Sesli mesaj kullanılamıyor: ${st.reason ?? 'bilinmeyen neden'}`)
-    if (audio.length < 1000) throw new Error('Kayıt çok kısa; tekrar deneyin.')
+    if (!st.available || !st.python) throw new Error(mt('mm4.stt.unavailable', { reason: st.reason ?? mt('mm4.stt.unknownReason') }))
+    if (audio.length < 1000) throw new Error(mt('mm4.stt.tooShort'))
     const ext = /wav/.test(mime) ? 'wav' : /ogg/.test(mime) ? 'ogg' : /mp4|m4a|aac/.test(mime) ? 'm4a' : 'webm'
     const dir = this.o.tmpDir ?? path.join(os.tmpdir(), 'codepartner-stt')
     mkdirSync(dir, { recursive: true })
@@ -153,11 +154,11 @@ export class SpeechToText {
       try {
         converted = await (this.o.convert ?? defaultConvert)(file, pcm)
       } catch (err) {
-        throw new Error(`Ses kaydı çözülemedi: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`)
+        throw new Error(mt('mm4.stt.decodeFailed', { msg: err instanceof Error ? err.message.slice(0, 200) : String(err) }))
       }
-      if (!converted && ext !== 'wav') throw new Error('Sesli mesaj için FFmpeg gerekli (kayıt çözülemiyor). Ayarlar → Video üretimi bölümünden FFmpeg durumunu kontrol edin.')
+      if (!converted && ext !== 'wav') throw new Error(mt('mm4.stt.needFfmpeg'))
       const r = await (this.o.run ?? defaultRunner)(st.python, ['-c', TRANSCRIBE, converted ? pcm : file, language, this.model], 180_000)
-      if (r.code !== 0) throw new Error(`Yazıya çevrilemedi: ${lastLine(r.stderr).slice(0, 300) || `çıkış kodu ${r.code}`}`)
+      if (r.code !== 0) throw new Error(mt('mm4.stt.transcribeFailed', { msg: lastLine(r.stderr).slice(0, 300) || mt('mm4.stt.exitCode', { code: String(r.code) }) }))
       const j = JSON.parse(lastLine(r.stdout)) as { text: string; seconds: number; language: string; elapsed: number }
       return { text: j.text, seconds: Math.round(j.seconds * 10) / 10, language: j.language, elapsed: Math.round(j.elapsed * 10) / 10 }
     } finally {

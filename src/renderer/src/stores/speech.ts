@@ -3,6 +3,7 @@
 import { create } from 'zustand'
 import { call, errorMessage } from '../lib/api'
 import { splitForSpeech, toSpeechText } from '@shared/speech-text'
+import { t, useLang } from '../lib/i18n'
 import { toast } from './toast'
 
 type Status = 'idle' | 'loading' | 'playing'
@@ -54,7 +55,7 @@ function playUrl(url: string, my: number): Promise<void> {
     }
     finishPlaying = done
     a.onended = done
-    a.onerror = () => (my === token ? reject(new Error('Ses çalınamadı')) : done())
+    a.onerror = () => (my === token ? reject(new Error(t('chat2.speech.playFailed'))) : done())
     a.src = url
     a.play().catch((e: unknown) => (my === token ? reject(e instanceof Error ? e : new Error(String(e))) : done()))
   })
@@ -79,7 +80,7 @@ export const useSpeech = create<SpeechState>((set, get) => ({
   async speak(messageId, markdown) {
     get().stop()
     const my = ++token
-    const parts = splitForSpeech(toSpeechText(markdown))
+    const parts = splitForSpeech(toSpeechText(markdown, useLang.getState().lang))
     if (!parts.length) return
     set({ messageId, status: 'loading', part: 0, parts: parts.length })
     const synth = (i: number): Promise<string> => call('voice:read', { text: parts[i]!.slice(0, 2000) }).then((r) => toUrl(r.wavBase64))
@@ -99,7 +100,7 @@ export const useSpeech = create<SpeechState>((set, get) => ({
         if (my !== token) return
       }
     } catch (e) {
-      if (my === token) toast.error(`Sesli okuma: ${errorMessage(e)}`)
+      if (my === token) toast.error(t('chat2.speech.error', { error: errorMessage(e) }))
     } finally {
       if (my === token) set({ messageId: null, status: 'idle', part: 0, parts: 0 })
     }

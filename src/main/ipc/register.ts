@@ -40,8 +40,28 @@ import { unifiedCost } from '../usage/unified'
 import { BENCHMARK_TASKS, BenchmarkRunner } from '../usage/benchmark'
 import type { CreativeRegistry } from '../creative/registry'
 import { CreativeError } from '../creative/adapter'
-import { CLAUDE_INSTALL_URL, SUBSCRIPTION_DISABLED_REASON, claudeLogout, currentClaudeWsl, openOfficialLogin, subscriptionCompliance, type ClaudeCliStatus, type SignatureInfo } from '../providers/claude-agent'
+import { CLAUDE_INSTALL_URL, subscriptionDisabledReason, claudeLogout, currentClaudeWsl, openOfficialLogin, subscriptionCompliance, type ClaudeCliStatus, type SignatureInfo } from '../providers/claude-agent'
 import type { DescriptionTranslator } from '../providers/description-translator'
+import type { ProjectMemoryService } from '../agent/project-memory'
+import { createLogger } from '../logger'
+import { mt } from '../agent/orchestrator/i18n'
+import { registerProjectMemoryPanel } from './project-memory-ipc'
+
+const memLog = createLogger('project-memory')
+
+/**
+ * Proje hafızası kancası arka planda çalışır: IPC yanıtını geciktirmez, hatası proje açılışını engellemez.
+ * Model çağrısı yapmaz; yalnızca yerel dosya sistemi.
+ */
+function memoryHook(name: string, fn: () => unknown): void {
+  setImmediate(() => {
+    try {
+      fn()
+    } catch (err) {
+      memLog.warn(`${name} başarısız: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  })
+}
 
 export interface MainContext {
   /** Aşama 10.8: yaratıcı yetenek kaydı (testlerde olmayabilir) */
@@ -66,6 +86,8 @@ export interface MainContext {
   speech?: SpeechToText
   /** OpenRouter katalog açıklamalarının yerel modelle Türkçe çevirisi (testlerde olmayabilir) */
   translator?: DescriptionTranslator
+  /** Proje hafızası (T3): proje ekleme/açma kancaları (iskelet, tarama). Testlerde olmayabilir */
+  projectMemory?: ProjectMemoryService
   getWindow: () => BrowserWindow | null
   appInfo: () => AppInfo
 }
@@ -101,13 +123,16 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('projects:pickAndAdd', S['projects:pickAndAdd'], async () => {
     const win = ctx.getWindow()
     // WSL seçiliyse pencere dağıtımın \\wsl$\<dağıtım>\home konumunda açılır (yol seçimi doğru ortamdan başlar)
-    const opts = { title: 'Proje klasörü seç', properties: ['openDirectory' as const, 'createDirectory' as const], defaultPath: wslPickerDefaultPath() }
+    const opts = { title: mt('mm5.reg.pickProject'), properties: ['openDirectory' as const, 'createDirectory' as const], defaultPath: wslPickerDefaultPath() }
     const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
     const picked = res.filePaths[0]
     if (res.canceled || !picked) return null
     // Yol renderer'dan değil, işletim sistemi diyaloğundan gelir; yine de gerçek yol doğrulanır.
     const real = validateProjectRoot(picked)
-    return repos.projects.upsert(path.basename(real), real)
+    const p = repos.projects.upsert(path.basename(real), real)
+    // Boş klasör (yeni proje) → minimal AGENTS.md / CODEPARTNER.md / .codepartner; dolu klasör → tarama. Mevcut dosyalara dokunulmaz.
+    if (ctx.projectMemory) memoryHook('proje ekleme', () => ctx.projectMemory!.onProjectAdded(real))
+    return p
   })
   // 1.0.9: klasör seçmeden sohbet. Uygulamanın kendi çalışma klasörü kullanılır; ajanın oluşturduğu dosyalar orada kalır
   // (kullanıcı Belgeler'den bulur) ve bütün araçlar yine bir proje kökü içinde, aynı izin kurallarıyla çalışır.
@@ -120,17 +145,19 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   })
   router.handle('projects:open', S['projects:open'], ({ id }) => {
     const found = repos.projects.get(id)
-    if (!existsSync(found.path)) throw new Error(`Proje klasörü bulunamadı (silinmiş ya da taşınmış olabilir): ${found.path}. Projeyi listeden kaldırabilirsiniz.`)
+    if (!existsSync(found.path)) throw new Error(mt('mm5.reg.projectMissing', { path: found.path }))
     const p = repos.projects.touch(id)
     // Proje MCP sunucuları (.mcp.json): onaylıysa arka planda bağlanır; açılışı yavaşlatmaz
     void ctx.mcp.syncProject(p.id, p.path).catch(() => {})
+    // Talimat/mimari/doküman taraması (imza değişmediyse önbellekten; proje klasörüne yazmaz)
+    if (ctx.projectMemory) memoryHook('proje açılış taraması', () => ctx.projectMemory!.onProjectOpened(p.path))
     return p
   })
   router.handle('projects:setPinned', S['projects:setPinned'], ({ id, pinned }) => repos.projects.setPinned(id, pinned))
   // Yalnızca CodePartner kaydı silinir (oturumlar, hafıza vb. ON DELETE CASCADE); diskteki klasöre dokunulmaz
   router.handle('projects:remove', S['projects:remove'], async ({ id }) => {
     repos.projects.get(id)
-    if (repos.sessions.listByProject(id).some((s) => agent.isBusy(s.id))) throw new Error('Bu projede çalışan bir görev var; önce durdurun veya bitmesini bekleyin.')
+    if (repos.sessions.listByProject(id).some((s) => agent.isBusy(s.id))) throw new Error(mt('mm5.reg.projectBusy'))
     await ctx.mcp.forgetProject(id)
     repos.projects.remove(id)
   })
@@ -153,9 +180,9 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     const current = repos.sessions.get(id)
     // Yerel modelden buluta (veya başka bir bulut sağlayıcısına) geçiş açık kullanıcı onayı gerektirir.
     if (providers.isCloud(model.providerId) && current.providerId !== model.providerId && !cloudAck) {
-      throw Object.assign(new Error('Bulut modeline geçiş için veri gizliliği onayı gerekir.'), { code: 'CLOUD_ACK_REQUIRED' })
+      throw Object.assign(new Error(mt('mm5.reg.cloudAckModel')), { code: 'CLOUD_ACK_REQUIRED' })
     }
-    if (agent.isBusy(id)) throw new Error('Ajan çalışırken model değiştirilemez; önce durdurun veya görev bitsin.')
+    if (agent.isBusy(id)) throw new Error(mt('mm5.reg.modelBusy'))
     const s = repos.sessions.setModel(id, model.providerId, model.modelId)
     rememberModel(model)
     // Model seçicide Claude Code için verilen bulut onayı, Claude'a veri gönderme onayıdır (ayrıca sorulmaz)
@@ -163,12 +190,12 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     return s
   })
   router.handle('sessions:delete', S['sessions:delete'], ({ id }) => {
-    if (agent.isBusy(id)) throw new Error('Ajan çalışırken oturum silinemez; önce durdurun.')
+    if (agent.isBusy(id)) throw new Error(mt('mm5.reg.sessionDeleteBusy'))
     repos.sessions.remove(id)
   })
   router.handle('sessions:fork', S['sessions:fork'], ({ id, messageId }) => {
     // Ajan çalışırken yarım kalmış adım kopyalanmasın
-    if (agent.isBusy(id)) throw new Error('Ajan çalışırken oturum dallandırılamaz; görev bitince veya durdurunca deneyin.')
+    if (agent.isBusy(id)) throw new Error(mt('mm5.reg.sessionBranchBusy'))
     return repos.sessions.fork(id, messageId ?? null)
   })
   router.handle('sessions:setPinned', S['sessions:setPinned'], ({ id, pinned }) => repos.sessions.setPinned(id, pinned))
@@ -184,7 +211,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     catalog.invalidate()
     const all = await catalog.status(true)
     const st = all.find((s) => s.providerId === providerId)
-    if (!st) throw new Error('Sağlayıcı bulunamadı')
+    if (!st) throw new Error(mt('mm5.reg.providerNotFound'))
     if (providerId === 'openrouter' && st.hasKey) {
       // Anahtarın kendisini de doğrula (GET /key)
       try {
@@ -197,7 +224,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   })
   router.handle('providers:catalog', S['providers:catalog'], ({ refresh }) => catalog.openRouterCatalog(!!refresh))
   router.handle('providers:setKey', S['providers:setKey'], async ({ providerId, key }) => {
-    if (!secrets.available) throw Object.assign(new Error('İşletim sistemi şifrelemesi kullanılamıyor; anahtar kaydedilmedi.'), { code: 'ENCRYPTION_UNAVAILABLE' })
+    if (!secrets.available) throw Object.assign(new Error(mt('mm5.reg.encUnavailable')), { code: 'ENCRYPTION_UNAVAILABLE' })
     let keyInfo: Awaited<ReturnType<typeof testOpenRouterKey>> | undefined
     let warning: string | undefined
     if (providerId === 'openrouter') {
@@ -206,8 +233,8 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         // Geçersiz anahtar kaydedilmez; ağ hatasında kaydedilir ve uyarılır.
-        if (/401|geçersiz/i.test(msg)) throw new Error(msg)
-        warning = `Anahtar kaydedildi ancak doğrulanamadı: ${msg}`
+        if (/401|geçersiz|invalid api key/i.test(msg)) throw new Error(msg)
+        warning = mt('mm5.reg.keyUnverified', { msg })
       }
     } else {
       providers.resolve(providerId) // var olmayan sağlayıcı → hata
@@ -223,7 +250,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   })
   router.handle('customProviders:list', S['customProviders:list'], () => repos.customProviders.list().map(withKeyFlag))
   router.handle('customProviders:save', S['customProviders:save'], async ({ apiKey, ...p }) => {
-    if (apiKey && !secrets.available) throw new Error('İşletim sistemi şifrelemesi kullanılamıyor; anahtar kaydedilmedi.')
+    if (apiKey && !secrets.available) throw new Error(mt('mm5.reg.encUnavailable'))
     const saved = repos.customProviders.save(p)
     if (apiKey === null) secrets.delete(secretNameFor(saved.id))
     else if (apiKey) secrets.set(secretNameFor(saved.id), apiKey)
@@ -237,7 +264,12 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   })
 
   // ---------- Sohbet / Ajan ----------
-  router.handle('chat:send', S['chat:send'], ({ sessionId, content, attachments }) => {
+  router.handle('chat:send', S['chat:send'], async ({ sessionId, content, attachments, immediate }) => {
+    // "Şimdi gönder": çalışan görevi keser, bitmesini bekler ve mesajı yeni görev olarak hemen başlatır
+    if (immediate && agent.isBusy(sessionId)) {
+      agent.cancelSession(sessionId)
+      await agent.whenIdle(sessionId)
+    }
     const { requestId, interjected } = agent.send(sessionId, content, { attachments })
     return { requestId, interjected }
   })
@@ -246,14 +278,14 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   const draftOf = (a: ChatAttachment): ChatAttachmentDraft => (a.kind === 'image' ? { ...a, previewUrl: ctx.chatAttachments?.dataUrl(a.id) ?? undefined } : a)
   router.handle('attachments:pick', S['attachments:pick'], async () => {
     const store = ctx.chatAttachments
-    if (!store) throw new Error('Ekler kullanılamıyor.')
+    if (!store) throw new Error(mt('mm5.reg.attachUnavailable'))
     const win = ctx.getWindow()
     const opts = {
       title: 'Dosya ekle',
       properties: ['openFile' as const, 'multiSelections' as const],
       filters: [
         { name: 'Desteklenen dosyalar', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf', 'docx', 'mp3', 'wav', 'm4a', 'ogg', 'opus', 'flac', 'webm', 'txt', 'md', 'csv', 'json', 'xml', 'yaml', 'yml', 'html', 'css', 'js', 'ts', 'tsx', 'py', 'java', 'cs', 'go', 'rs', 'sql', 'log'] },
-        { name: 'Tüm dosyalar', extensions: ['*'] }
+        { name: mt('mm5.reg.allFiles'), extensions: ['*'] }
       ]
     }
     const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
@@ -262,27 +294,27 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     for (const p of res.canceled ? [] : res.filePaths.slice(0, 10)) {
       try {
         const st = statSync(p)
-        if (st.size > 100 * 1024 * 1024) throw new Error(`${path.basename(p)}: dosya çok büyük (en fazla 100 MB)`)
+        if (st.size > 100 * 1024 * 1024) throw new Error(mt('mm5.reg.fileTooBig', { name: path.basename(p) }))
         items.push(draftOf(await store.add(path.basename(p), await readFile(p))))
       } catch (err) {
         errors.push(err instanceof Error ? err.message : String(err))
       }
     }
-    if (!res.canceled && res.filePaths.length > 10) errors.push('En fazla 10 dosya eklenebilir; ilk 10 dosya alındı.')
+    if (!res.canceled && res.filePaths.length > 10) errors.push(mt('mm5.reg.maxFiles'))
     return { items, errors }
   })
   router.handle('attachments:add', S['attachments:add'], async ({ name, dataBase64 }) => {
-    if (!ctx.chatAttachments) throw new Error('Ekler kullanılamıyor.')
+    if (!ctx.chatAttachments) throw new Error(mt('mm5.reg.attachUnavailable'))
     return draftOf(await ctx.chatAttachments.add(name, Buffer.from(dataBase64, 'base64')))
   })
   router.handle('attachments:preview', S['attachments:preview'], ({ id }) => ctx.chatAttachments?.dataUrl(id) ?? null)
 
   // ---------- Sesli mesaj (1.0.2): yerel Whisper ----------
   router.handle('voice:sttStatus', S['voice:sttStatus'], async ({ refresh }) =>
-    ctx.speech ? ctx.speech.status(!!refresh) : { available: false, python: null, model: 'small', reason: 'Sesli mesaj kullanılamıyor.' }
+    ctx.speech ? ctx.speech.status(!!refresh) : { available: false, python: null, model: 'small', reason: mt('mm5.reg.voiceUnavailable') }
   )
   router.handle('voice:transcribe', S['voice:transcribe'], async ({ audioBase64, mime, language }) => {
-    if (!ctx.speech) throw new Error('Sesli mesaj kullanılamıyor.')
+    if (!ctx.speech) throw new Error(mt('mm5.reg.voiceUnavailable'))
     return ctx.speech.transcribe(Buffer.from(audioBase64, 'base64'), mime, language ?? 'tr')
   })
   router.handle('chat:cancel', S['chat:cancel'], ({ requestId, sessionId }) => {
@@ -343,10 +375,10 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('files:read', S['files:read'], async ({ projectId, path: p }) => {
     const project = repos.projects.get(projectId)
     const abs = resolveWithinRoot(project.path, p)
-    if (!existsSync(abs)) throw new Error(`Dosya bulunamadı: ${p}`)
+    if (!existsSync(abs)) throw new Error(mt('mm5.reg.fileNotFound', { path: p }))
     const buf = await readFile(abs)
-    if (buf.length > MAX_EDITOR_BYTES) throw new Error('Dosya editörde açılamayacak kadar büyük')
-    if (buf.subarray(0, 8000).includes(0)) throw new Error('İkili dosya editörde açılamaz')
+    if (buf.length > MAX_EDITOR_BYTES) throw new Error(mt('mm5.reg.editorTooBig'))
+    if (buf.subarray(0, 8000).includes(0)) throw new Error(mt('mm5.reg.editorBinary'))
     return { path: path.relative(project.path, abs).split(path.sep).join('/'), content: buf.toString('utf8') }
   })
   router.handle('files:write', S['files:write'], async ({ projectId, path: p, content }) => {
@@ -367,11 +399,11 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   })
   router.handle('files:revert', S['files:revert'], async ({ id, force }) => {
     const c = repos.fileChanges.get(id)
-    if (c.sessionId && agent.isBusy(c.sessionId)) throw new Error('Ajan çalışırken geri alma yapılamaz; önce durdurun.')
+    if (c.sessionId && agent.isBusy(c.sessionId)) throw new Error(mt('mm5.reg.revertBusy'))
     return revertChange(repos.fileChanges, id, revertCtx(c.projectId), !!force)
   })
   router.handle('files:revertSession', S['files:revertSession'], async ({ sessionId }) => {
-    if (agent.isBusy(sessionId)) throw new Error('Ajan çalışırken geri alma yapılamaz; önce durdurun.')
+    if (agent.isBusy(sessionId)) throw new Error(mt('mm5.reg.revertBusy'))
     const s = repos.sessions.get(sessionId)
     return revertSession(repos.fileChanges, sessionId, revertCtx(s.projectId!))
   })
@@ -379,7 +411,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   // ---------- İzinler ----------
   const requireAck = (mode: PermissionMode | null | undefined, ack: boolean | undefined): void => {
     if (mode === 'bypass' && !ack) {
-      throw Object.assign(new Error('"İzinleri atla" modu açık onay gerektirir.'), { code: 'ACK_REQUIRED' })
+      throw Object.assign(new Error(mt('mm5.reg.skipAck')), { code: 'ACK_REQUIRED' })
     }
   }
   router.handle('sessions:setMode', S['sessions:setMode'], ({ id, mode, acknowledged }) => {
@@ -400,7 +432,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('permissions:removeRule', S['permissions:removeRule'], ({ id }) => repos.rules.remove(id))
   router.handle('permissions:pickDir', S['permissions:pickDir'], async ({ list }) => {
     const win = ctx.getWindow()
-    const opts = { title: list === 'allowed' ? 'İzinli dizin seç (ajan okuyabilir)' : 'Yasaklı dizin seç', properties: ['openDirectory' as const] }
+    const opts = { title: list === 'allowed' ? mt('mm5.reg.pickAllowed') : mt('mm5.reg.pickDenied'), properties: ['openDirectory' as const] }
     const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
     const picked = res.filePaths[0]
     if (res.canceled || !picked) return settings.get()
@@ -435,10 +467,13 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('memory:update', S['memory:update'], ({ id, content }) => repos.memory.update(id, content))
   router.handle('memory:remove', S['memory:remove'], ({ id }) => repos.memory.remove(id))
 
+  // ---------- Proje Hafızası paneli (T4) ----------
+  registerProjectMemoryPanel(router, ctx)
+
   // ---------- MCP ----------
   router.handle('mcp:list', S['mcp:list'], () => ({ servers: repos.mcpServers.list().map((s) => ctx.mcp.config(s)), status: ctx.mcp.status() }))
   router.handle('mcp:save', S['mcp:save'], async ({ secrets: sec, ...s }) => {
-    if (sec && Object.values(sec).some((v) => v !== null) && !secrets.available) throw new Error('İşletim sistemi şifrelemesi kullanılamıyor; gizli değerler kaydedilemez.')
+    if (sec && Object.values(sec).some((v) => v !== null) && !secrets.available) throw new Error(mt('mm5.reg.encUnavailableSecrets'))
     const saved = repos.mcpServers.save({
       id: s.id,
       name: s.name,
@@ -485,7 +520,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     const body = ['---', `name: ${name}`, `description: ${description.replace(/\r?\n/g, ' ')}`, '---', '', `# ${name}`, '', 'Bu skill yüklendiğinde ajanın izleyeceği talimatları buraya yazın:', '', '1. …', ''].join('\n')
     await writeFile(path.join(dir, 'SKILL.md'), body, 'utf8')
     const v = skillViews().find((s) => s.dir === dir) ?? skillViews().find((s) => s.name === name)
-    if (!v) throw new Error('Skill oluşturuldu ama okunamadı')
+    if (!v) throw new Error(mt('mm5.reg.skillUnreadable'))
     void shell.openPath(dir)
     return v
   })
@@ -505,7 +540,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   // ---------- Bilgisayar kontrolü ----------
   router.handle('computer:setEnabled', S['computer:setEnabled'], async ({ enabled, acknowledged }) => {
     if (enabled && !acknowledged) {
-      throw Object.assign(new Error('Bilgisayar kontrolünü etkinleştirmek açık onay gerektirir.'), { code: 'ACK_REQUIRED' })
+      throw Object.assign(new Error(mt('mm5.reg.computerAck')), { code: 'ACK_REQUIRED' })
     }
     if (!enabled) {
       agent.emergencyStop()
@@ -537,7 +572,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('checkpoints:restore', S['checkpoints:restore'], async ({ id }) => {
     const cp = repos.checkpoints.get(id)
     if (repos.sessions.listByProject(cp.projectId).some((s) => agent.isBusy(s.id))) {
-      throw new Error('Bu projede çalışan bir ajan görevi var; önce durdurun.')
+      throw new Error(mt('mm5.reg.projectAgentBusy'))
     }
     return restoreCheckpoint(repos.checkpoints, id, realpathSync.native(repos.projects.get(cp.projectId).path))
   })
@@ -603,7 +638,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('modes:get', S['modes:get'], ({ sessionId }) => modeView(sessionId))
   // ---------- Aşama 10.8: yaratıcı yetenek kaydı ----------
   const creative = (): CreativeRegistry => {
-    if (!ctx.creative) throw new CreativeError('Yaratıcı yetenek kaydı bu kurulumda yok', 'unavailable')
+    if (!ctx.creative) throw new CreativeError(mt('mm5.reg.creativeNoRegistry'), 'unavailable')
     return ctx.creative
   }
   router.handle('creative:status', S['creative:status'], ({ rescan }) => {
@@ -611,10 +646,11 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     return creative().status()
   })
   router.handle('creative:check', S['creative:check'], ({ id, deep }) => creative().check(id, deep))
+  router.handle('creative:install', S['creative:install'], ({ id }) => creative().install(id))
   router.handle('creative:setEnabled', S['creative:setEnabled'], ({ id, enabled }) => {
     const reg = creative()
     // Yalnızca entegre adaptörler açılıp kapatılabilir (entegre olmayan "etkinleştirilemez")
-    if (reg.capability(id).integration !== 'adapter') throw new CreativeError('Entegre edilmemiş yetenek etkinleştirilemez', 'unavailable')
+    if (reg.capability(id).integration !== 'adapter') throw new CreativeError(mt('mm5.reg.creativeNotIntegratedEnable'), 'unavailable')
     const c = settings.get().creative
     const cur = c.disabled.filter((x) => x !== id)
     settings.setCreative({ ...c, disabled: enabled ? cur : [...cur, id] })
@@ -625,8 +661,8 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     const reg = creative()
     if (id) {
       const c = reg.capability(id)
-      if (c.integration !== 'adapter') throw new CreativeError('Entegre edilmemiş yetenek seçilemez', 'unavailable')
-      if (!c.tasks.includes(task)) throw new CreativeError(`${c.name} bu görevi desteklemiyor`, 'invalid_input')
+      if (c.integration !== 'adapter') throw new CreativeError(mt('mm5.reg.creativeNotIntegratedSelect'), 'unavailable')
+      if (!c.tasks.includes(task)) throw new CreativeError(mt('mm5.reg.creativeTaskUnsupported', { name: c.name }), 'invalid_input')
     }
     const manual = { ...settings.get().creative.manual }
     if (id) manual[task] = id
@@ -650,7 +686,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     const cur = settings.get().modes.free
     const next = { ...cur, ...p }
     // Bulut modellerine izin yalnızca açık veri paylaşımı onayıyla; izin kapatılırsa onay da sıfırlanır
-    if (next.allowCloud && !next.cloudAck) throw Object.assign(new Error('Ücretsiz bulut modelleri için veri paylaşımı onayı gerekli.'), { code: 'CLOUD_ACK_REQUIRED' })
+    if (next.allowCloud && !next.cloudAck) throw Object.assign(new Error(mt('mm5.reg.freeCloudAck')), { code: 'CLOUD_ACK_REQUIRED' })
     if (!next.allowCloud) next.cloudAck = false
     agent.guard.invalidate()
     return settings.update({ modes: { free: next } }).modes
@@ -738,7 +774,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
       installUrl: CLAUDE_INSTALL_URL,
       hasKey: secrets.has(secretNameFor('anthropic')),
       authMode: cfg.authMode,
-      subscription: { enabled: cfg.authMode === 'subscription' && c.allowed, allowed: c.allowed, reason: cfg.authMode === 'subscription' && c.allowed ? '' : SUBSCRIPTION_DISABLED_REASON, checks: c.checks },
+      subscription: { enabled: cfg.authMode === 'subscription' && c.allowed, allowed: c.allowed, reason: cfg.authMode === 'subscription' && c.allowed ? '' : subscriptionDisabledReason(), checks: c.checks },
       encryptionAvailable: secrets.available
     }
   })
@@ -749,7 +785,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     settings.update({ claudeAgent: { subscriptionAttest: next } })
     const c = await compliance(true)
     if (!c.allowed) {
-      throw Object.assign(new Error(`Abonelik modu etkinleştirilemedi: ${c.checks.filter((x) => !x.pass).map((x) => x.label).join('; ')}`), { code: 'SUBSCRIPTION_NOT_PERMITTED' })
+      throw Object.assign(new Error(mt('mm5.reg.subscriptionFailed', { checks: c.checks.filter((x) => !x.pass).map((x) => x.label).join('; ') })), { code: 'SUBSCRIPTION_NOT_PERMITTED' })
     }
     return settings.update({ claudeAgent: { authMode: 'subscription' } })
   })
@@ -762,11 +798,11 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   })
   // Claude'a veri gönderme onayı: açmak için açık onay; kapatınca Claude modelleri/alt ajanları çalışmaz (sessizce açılmaz)
   router.handle('claudeAgent:setDataAck', S['claudeAgent:setDataAck'], ({ enabled, ack }) => {
-    if (enabled && !ack) throw Object.assign(new Error("Claude'a veri gönderme onayı için açık onay gerekir."), { code: 'CLOUD_ACK_REQUIRED' })
+    if (enabled && !ack) throw Object.assign(new Error(mt('mm5.reg.claudeDataAck')), { code: 'CLOUD_ACK_REQUIRED' })
     return settings.update({ claudeAgent: { dataAck: enabled } })
   })
   router.handle('claudeAgent:setKey', S['claudeAgent:setKey'], ({ key }) => {
-    if (!secrets.available) throw Object.assign(new Error('İşletim sistemi şifrelemesi kullanılamıyor; anahtar kaydedilmedi.'), { code: 'ENCRYPTION_UNAVAILABLE' })
+    if (!secrets.available) throw Object.assign(new Error(mt('mm5.reg.encUnavailable')), { code: 'ENCRYPTION_UNAVAILABLE' })
     secrets.set(secretNameFor('anthropic'), key)
     return { hasKey: true }
   })
@@ -778,27 +814,27 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     const usesClaude = Object.values(backends).includes('claude-agent')
     // Yerel çalışan bir oturumda bile alt ajan görevleri Anthropic'e gider: açık veri paylaşımı onayı gerekir
     if (usesClaude && !ack && !settings.get().claudeAgent.dataAck) {
-      throw Object.assign(new Error('Claude Agent arka ucu proje içeriğini Anthropic API\'sine gönderir; açık onay gerekir.'), { code: 'CLOUD_ACK_REQUIRED' })
+      throw Object.assign(new Error(mt('mm5.reg.claudeBackendAck')), { code: 'CLOUD_ACK_REQUIRED' })
     }
     return settings.update({ claudeAgent: { backends, dataAck: usesClaude ? true : settings.get().claudeAgent.dataAck } })
   })
   // Katalog açıklamaları: önbellekteki çeviriler hemen; eksikler yalnızca yerleşik yerel sağlayıcıyla (Ollama / LM Studio) çevrilir
   router.handle('catalog:translateDescriptions', S['catalog:translateDescriptions'], async ({ model, items }) => {
-    if (!ctx.translator) return { translations: {}, error: 'Çeviri kullanılamıyor.' }
+    if (!ctx.translator) return { translations: {}, error: mt('mm5.reg.translatorUnavailable') }
     if (model && model.providerId !== 'ollama' && model.providerId !== 'lmstudio') {
-      return { translations: ctx.translator.cached(items), error: 'Açıklamalar yalnızca yerel modelle (Ollama / LM Studio) çevrilir.' }
+      return { translations: ctx.translator.cached(items), error: mt('mm5.reg.translatorLocalOnly') }
     }
     return ctx.translator.translate(model ?? null, items)
   })
   router.handle('claudeAgent:openLogin', S['claudeAgent:openLogin'], async (req) => {
     const st = await ctx.claudeCli(true)
-    if (!st.installed || !st.path) throw new Error('Claude Code kurulu değil. Kenar çubuğundaki Kurulum ekranından kurabilirsiniz.')
+    if (!st.installed || !st.path) throw new Error(mt('mm5.reg.claudeNotInstalledLong'))
     openOfficialLogin(st.path, req?.mode ?? 'claudeai', undefined, currentClaudeWsl())
     return { opened: true }
   })
   router.handle('claudeAgent:logout', S['claudeAgent:logout'], async () => {
     const st = await ctx.claudeCli(true)
-    if (!st.installed || !st.path) throw new Error('Claude Code kurulu değil.')
+    if (!st.installed || !st.path) throw new Error(mt('mm5.reg.claudeNotInstalled'))
     const ok = await claudeLogout(st.path, undefined, currentClaudeWsl())
     await ctx.claudeCli(true)
     return { ok }

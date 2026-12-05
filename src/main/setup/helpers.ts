@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import path from 'node:path'
+import { mt } from '../agent/orchestrator/i18n'
 import { downloadVerified } from '../image/comfy-install'
 import { findBasePython } from '../voice/tts-install'
 import { PYTHON_VERSION, UV, type PinnedDownload } from './manifest'
@@ -41,8 +42,8 @@ export function runProcess(file: string, args: string[], o: RunOpts): Promise<{ 
 export async function runOrThrow(title: string, file: string, args: string[], o: RunOpts): Promise<string> {
   o.onLog?.(`▶ ${title}`)
   const r = await runProcess(file, args, o)
-  if (o.signal?.aborted) throw new Error('İptal edildi')
-  if (r.code !== 0) throw new Error(`${title} başarısız (çıkış kodu ${r.code})${r.code === -1 ? ': program bulunamadı' : ''}`)
+  if (o.signal?.aborted) throw new Error(mt('mm2.setup.cancelled'))
+  if (r.code !== 0) throw new Error(mt('mm2.setup.helpers.failed', { title, code: r.code }) + (r.code === -1 ? mt('mm2.setup.helpers.programNotFound') : ''))
   return r.out
 }
 
@@ -53,7 +54,7 @@ export function systemTar(): string {
 
 export async function extractZip(zip: string, dest: string, o: RunOpts): Promise<void> {
   mkdirSync(dest, { recursive: true })
-  await runOrThrow(`${path.basename(zip)} açılıyor`, systemTar(), ['-xf', zip, '-C', dest], o)
+  await runOrThrow(mt('mm2.setup.helpers.extracting', { name: path.basename(zip) }), systemTar(), ['-xf', zip, '-C', dest], o)
 }
 
 /** Zip içinde tek bir üst klasör varsa onun yolunu döndürür (ör. ffmpeg-9.0.2-essentials_build/) */
@@ -85,13 +86,13 @@ export function uvEnv(d: Dirs, env: Record<string, string>): Record<string, stri
 export async function ensureUv(d: Dirs, o: RunOpts & { onProgress?: ProgressFn; fetchImpl?: typeof fetch }): Promise<string> {
   const exe = uvExe(d)
   if (existsSync(exe)) return exe
-  o.onLog?.(`▶ uv ${UV.version} indiriliyor (Python yöneticisi, ${(UV.size / 1e6).toFixed(0)} MB)`)
+  o.onLog?.(mt('mm2.setup.helpers.uvDownloading', { version: UV.version, mb: (UV.size / 1e6).toFixed(0) }))
   const zip = await fetchPinned(UV, d.downloads, o.onProgress, o.signal, o.fetchImpl)
   const tmp = path.join(d.runtimes, 'uv.tmp')
   rmSync(tmp, { recursive: true, force: true })
   await extractZip(zip, tmp, o)
   const root = singleRoot(tmp)
-  if (!existsSync(path.join(root, path.basename(exe)))) throw new Error('uv arşivinde uv.exe bulunamadı')
+  if (!existsSync(path.join(root, path.basename(exe)))) throw new Error(mt('mm2.setup.helpers.uvMissing'))
   rmSync(path.dirname(exe), { recursive: true, force: true })
   renameSync(root, path.dirname(exe))
   rmSync(tmp, { recursive: true, force: true })
@@ -111,7 +112,7 @@ export async function ensureBasePython(d: Dirs, o: RunOpts & { onProgress?: Prog
   if (sys) return sys
   const uv = await ensureUv(d, o)
   const env = uvEnv(d, o.env)
-  await runOrThrow(`Python ${PYTHON_VERSION} kuruluyor (uygulama klasörüne)`, uv, ['python', 'install', PYTHON_VERSION], { ...o, env })
+  await runOrThrow(mt('mm2.setup.helpers.pythonInstalling', { version: PYTHON_VERSION }), uv, ['python', 'install', PYTHON_VERSION], { ...o, env })
   const out = await runOrThrow('Python yolu okunuyor', uv, ['python', 'find', PYTHON_VERSION], { ...o, env, onLog: undefined })
   const file = out.trim().split(/\r?\n/).pop()?.trim() ?? ''
   if (!file || !existsSync(file)) throw new Error('uv Python yolunu bildirmedi')

@@ -2,6 +2,7 @@
 // Katalog sabit yazılmaz; her zaman API'den (önbellekli) alınır.
 import type { Capability, ModelInfo, ModelPricing, OpenRouterAccount, OpenRouterKeyInfo } from '@shared/types'
 import { fetchJson, ProviderHttpError } from './openai-compatible'
+import { mt } from '../agent/orchestrator/i18n'
 
 export const OPENROUTER_HEADERS = { 'HTTP-Referer': 'https://github.com/codepartner-app', 'X-Title': 'CodePartner' }
 
@@ -89,7 +90,7 @@ export function mapOpenRouterModel(m: OrModel, fetchedAt = Date.now()): ModelInf
 
 export async function fetchOpenRouterCatalog(baseUrl: string, signal?: AbortSignal): Promise<ModelInfo[]> {
   const { data } = await fetchJson<{ data: OrModel[] }>(`${baseUrl}/models`, { signal, timeoutMs: 20_000, headers: OPENROUTER_HEADERS })
-  if (!Array.isArray(data)) throw new Error('OpenRouter model listesi beklenen biçimde değil')
+  if (!Array.isArray(data)) throw new Error(mt('mm5.prov.orBadList'))
   const now = Date.now()
   return data.filter((m) => typeof m.id === 'string').map((m) => mapOpenRouterModel(m, now))
 }
@@ -107,7 +108,7 @@ export interface OpenRouterEndpoint {
  */
 export async function fetchOpenRouterEndpoints(baseUrl: string, modelId: string, signal?: AbortSignal): Promise<OpenRouterEndpoint[]> {
   const [author, ...rest] = modelId.split('/')
-  if (!author || rest.length === 0) throw new Error(`Geçersiz OpenRouter model kimliği: ${modelId}`)
+  if (!author || rest.length === 0) throw new Error(mt('mm5.prov.orBadModelId', { id: modelId }))
   const path = `${encodeURIComponent(author)}/${rest.map((p) => encodeURIComponent(p)).join('/')}`
   const r = await fetchJson<{ data?: { endpoints?: Array<{ name?: string; provider_name?: string; pricing?: Record<string, unknown>; status?: number }> } }>(`${baseUrl}/models/${path}/endpoints`, {
     signal,
@@ -115,7 +116,7 @@ export async function fetchOpenRouterEndpoints(baseUrl: string, modelId: string,
     headers: OPENROUTER_HEADERS
   })
   const list = r.data?.endpoints
-  if (!Array.isArray(list)) throw new Error('OpenRouter uç nokta listesi beklenen biçimde değil')
+  if (!Array.isArray(list)) throw new Error(mt('mm5.prov.orBadEndpoints'))
   return list.map((e) => ({ name: e.name ?? '', providerName: e.provider_name ?? '', pricing: e.pricing ?? null, status: typeof e.status === 'number' ? e.status : null }))
 }
 
@@ -129,7 +130,7 @@ export async function testOpenRouterKey(baseUrl: string, key: string, signal?: A
     })
     return { label: r.data?.label, usage: r.data?.usage, limit: r.data?.limit ?? null, isFreeTier: r.data?.is_free_tier }
   } catch (err) {
-    if (err instanceof ProviderHttpError && err.status === 401) throw new Error('API anahtarı geçersiz (HTTP 401).')
+    if (err instanceof ProviderHttpError && err.status === 401) throw new Error(mt('mm5.prov.keyInvalid401'))
     // Hata mesajında anahtar geçmesin
     throw new Error((err instanceof Error ? err.message : String(err)).split(key).join('***'))
   }
@@ -164,7 +165,7 @@ export async function fetchOpenRouterAccount(baseUrl: string, key: string, signa
       fetchedAt: Date.now()
     }
   } catch (err) {
-    if (err instanceof ProviderHttpError && err.status === 401) throw new Error('API anahtarı geçersiz (HTTP 401).')
+    if (err instanceof ProviderHttpError && err.status === 401) throw new Error(mt('mm5.prov.keyInvalid401'))
     throw new Error((err instanceof Error ? err.message : String(err)).split(key).join('***'))
   }
 }

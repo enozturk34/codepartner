@@ -13,6 +13,7 @@ import {
 } from '@shared/orchestrator-types'
 import type { ModelInfo, ModelRef, SubagentRole } from '@shared/types'
 import { CAPABILITY_IDS, roleForCapability, toolsOf } from './capabilities'
+import { mt } from './i18n'
 
 export const PLAN_ROLES: readonly SubagentRole[] = ['research', 'code', 'test', 'review', 'creative']
 
@@ -57,7 +58,7 @@ export function extractJson(text: string): unknown {
   const body = fenced ? fenced[1]! : text
   const start = body.indexOf('{')
   const end = body.lastIndexOf('}')
-  if (start < 0 || end <= start) throw new Error('Yanıtta JSON nesnesi bulunamadı')
+  if (start < 0 || end <= start) throw new Error(mt('mm1.plan.noJson'))
   return JSON.parse(body.slice(start, end + 1))
 }
 
@@ -69,7 +70,7 @@ export function parsePlan(text: string): { ok: true; plan: RawPlan } | { ok: fal
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }
   const r = rawPlanSchema.safeParse(raw)
-  if (!r.success) return { ok: false, error: r.error.issues.slice(0, 6).map((i) => `${i.path.join('.') || '(kök)'}: ${i.message}`).join('; ') }
+  if (!r.success) return { ok: false, error: r.error.issues.slice(0, 6).map((i) => `${i.path.join('.') || mt('mm1.plan.root')}: ${i.message}`).join('; ') }
   return { ok: true, plan: r.data }
 }
 
@@ -112,22 +113,22 @@ export function estimateCost(c: ModelCandidate, input: number, output: number): 
 export function buildPlan(i: BuildPlanInput): BuildPlanResult {
   const notes: string[] = []
   const raw = i.raw.tasks
-  if (!raw.length) return { ok: false, error: 'Planda görev yok' }
-  if (raw.length > i.limits.maxTasks) return { ok: false, error: `Plan ${raw.length} görev içeriyor; sınır ${i.limits.maxTasks}` }
+  if (!raw.length) return { ok: false, error: mt('mm1.plan.noTasks') }
+  if (raw.length > i.limits.maxTasks) return { ok: false, error: mt('mm1.plan.tooManyTasks', { count: raw.length, max: i.limits.maxTasks }) }
   const ids = new Set<string>()
   for (const t of raw) {
-    if (ids.has(t.id)) return { ok: false, error: `Yinelenen görev kimliği: ${t.id}` }
+    if (ids.has(t.id)) return { ok: false, error: mt('mm1.plan.dupId', { id: t.id }) }
     ids.add(t.id)
   }
   for (const t of raw) {
-    for (const d of t.dependsOn) if (!ids.has(d)) return { ok: false, error: `${t.id} bilinmeyen göreve bağlı: ${d}` }
-    if (t.dependsOn.includes(t.id)) return { ok: false, error: `${t.id} kendine bağlı` }
-    if (t.parent && !ids.has(t.parent)) return { ok: false, error: `${t.id} bilinmeyen üst göreve bağlı: ${t.parent}` }
+    for (const d of t.dependsOn) if (!ids.has(d)) return { ok: false, error: mt('mm1.plan.unknownDep', { id: t.id, dep: d }) }
+    if (t.dependsOn.includes(t.id)) return { ok: false, error: mt('mm1.plan.selfDep', { id: t.id }) }
+    if (t.parent && !ids.has(t.parent)) return { ok: false, error: mt('mm1.plan.unknownParent', { id: t.id, parent: t.parent }) }
   }
   const cycle = findCycle(raw.map((t) => ({ id: t.id, deps: t.dependsOn })))
-  if (cycle) return { ok: false, error: `Bağımlılık döngüsü: ${cycle.join(' → ')}` }
+  if (cycle) return { ok: false, error: mt('mm1.plan.cycle', { path: cycle.join(' → ') }) }
   const agentKeys = new Set(raw.map((t) => t.agentKey || `${t.agent}-${t.id}`))
-  if (agentKeys.size > i.limits.maxAgents) return { ok: false, error: `Plan ${agentKeys.size} ajan istiyor; sınır ${i.limits.maxAgents}` }
+  if (agentKeys.size > i.limits.maxAgents) return { ok: false, error: mt('mm1.plan.tooManyAgents', { count: agentKeys.size, max: i.limits.maxAgents }) }
   const caps = new Map(i.capabilities.map((c) => [c.id, c]))
   // Aynı ajan anahtarı yalnızca aynı rolde yeniden kullanılabilir (farklı rol → ayrı ajan)
   const keyRole = new Map<string, SubagentRole>()
@@ -138,7 +139,7 @@ export function buildPlan(i: BuildPlanInput): BuildPlanResult {
     const capRole = roleForCapability(capId)
     let role: SubagentRole = t.agent
     if (capRole && capRole !== role && (capRole === 'creative' || role === 'creative')) {
-      notes.push(`${t.id}: rol ${role} → ${capRole} (yetenek ${capId})`)
+      notes.push(mt('mm1.plan.noteRole', { id: t.id, from: role, to: capRole, cap: capId ?? '' }))
       role = capRole
     }
     // Tercih edilen model: yalnızca kullanılabilir, araç destekli ve otomatik bulut geçişi gerektirmeyen modeller
@@ -147,17 +148,17 @@ export function buildPlan(i: BuildPlanInput): BuildPlanResult {
     if (t.preferredModel) {
       const ref = parseRef(t.preferredModel)
       const cand = ref ? i.candidates.find((c) => c.ref.providerId === ref.providerId && c.ref.modelId === ref.modelId) : undefined
-      if (!cand) modelNote = `Önerilen model (${t.preferredModel}) listede yok; merkezi model kullanılır`
-      else if (!cand.available) modelNote = `${t.preferredModel} şu an kullanılamıyor; merkezi model kullanılır`
-      else if (cand.info?.capabilities.tools === 'no') modelNote = `${t.preferredModel} araç çağrısı desteklemiyor; merkezi model kullanılır`
-      else if (cand.locality === 'cloud' && (i.preferLocal || i.central.locality === 'local')) modelNote = `${t.preferredModel} bulutta; yerelden buluta otomatik geçilmez, merkezi model kullanılır`
-      else if (cand.locality === 'cloud' && cand.ref.providerId !== i.central.ref.providerId) modelNote = `${t.preferredModel} farklı bir bulut sağlayıcısında; onaysız geçilmez, merkezi model kullanılır`
+      if (!cand) modelNote = mt('mm1.plan.modelNotListed', { model: t.preferredModel })
+      else if (!cand.available) modelNote = mt('mm1.plan.modelUnavailable', { model: t.preferredModel })
+      else if (cand.info?.capabilities.tools === 'no') modelNote = mt('mm1.plan.modelNoTools', { model: t.preferredModel })
+      else if (cand.locality === 'cloud' && (i.preferLocal || i.central.locality === 'local')) modelNote = mt('mm1.plan.modelCloudAuto', { model: t.preferredModel })
+      else if (cand.locality === 'cloud' && cand.ref.providerId !== i.central.ref.providerId) modelNote = mt('mm1.plan.modelOtherCloud', { model: t.preferredModel })
       else preferredModel = cand.ref
     }
     let agentKey = t.agentKey || `${role}-${t.id}`
     const prevRole = keyRole.get(agentKey)
     if (prevRole && prevRole !== role) {
-      notes.push(`${t.id}: ${agentKey} anahtarı farklı rolde kullanılmış; ayrı ajan atandı`)
+      notes.push(mt('mm1.plan.noteAgentKey', { id: t.id, key: agentKey }))
       agentKey = `${role}-${t.id}`
     }
     keyRole.set(agentKey, role)
@@ -174,14 +175,14 @@ export function buildPlan(i: BuildPlanInput): BuildPlanResult {
       preferredModel,
       modelNote,
       dependencies: [...new Set(t.dependsOn)],
-      expectedOutput: t.expectedOutput || 'Kısa rapor',
-      completionCriteria: t.completionCriteria || 'Görev tanımındaki iş yapılmış ve raporlanmış olmalı',
+      expectedOutput: t.expectedOutput || mt('mm1.plan.defaultOutput'),
+      completionCriteria: t.completionCriteria || mt('mm1.plan.defaultCriteria'),
       priority: t.priority,
       estimatedCostUsd: estimateCost(modelCand, i.tokensPerTask.input, i.tokensPerTask.output),
       status: unsupported ? 'unsupported' : 'pending',
       agentId: null,
       result: null,
-      error: unsupported ? `Yetenek kullanılamıyor: ${cap?.label ?? capId} — ${cap?.reason ?? 'desteklenmiyor'}` : null,
+      error: unsupported ? mt('mm1.plan.capUnavailable', { label: cap?.label ?? capId ?? '', reason: cap?.reason ?? mt('mm1.plan.notSupported') }) : null,
       startedAt: null,
       finishedAt: null
     }

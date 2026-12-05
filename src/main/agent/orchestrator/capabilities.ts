@@ -4,6 +4,8 @@
 import type { CapabilityId, CapabilityStatus, OrchestratorCategory } from '@shared/orchestrator-types'
 import type { SubagentRole } from '@shared/types'
 import type { CreativeTask } from '@shared/creative-types'
+import type { MessageKey } from '@shared/i18n'
+import { mt } from './i18n'
 
 export interface CapabilityProbe {
   /** Araç şu an modele sunulabilir mi (runtime.toolEnabled) */
@@ -16,13 +18,14 @@ export interface CapabilityProbe {
 
 interface Def {
   id: CapabilityId
-  label: string
+  /** Çeviri anahtarı (kullanıcıya görünen ad) */
+  label: MessageKey
   tools: Array<{ name: string; category: string }>
   role: SubagentRole | null
-  /** Bu sürümde karşılığı yoksa gerekçe */
-  unsupported?: string
-  /** Kullanılamadığında gösterilecek kurulum/ayar ipucu */
-  hint?: string
+  /** Bu sürümde karşılığı yoksa gerekçe (çeviri anahtarı) */
+  unsupported?: MessageKey
+  /** Kullanılamadığında gösterilecek kurulum/ayar ipucu (çeviri anahtarı) */
+  hint?: MessageKey
   /** Aşama 10.8: kullanılabilirliği yaratıcı yetenek kaydından gelir */
   creative?: CreativeTask
 }
@@ -33,28 +36,28 @@ const CREATIVE_TOOLS = [
 ]
 
 const DEFS: Def[] = [
-  { id: 'code_read', label: 'Kod okuma ve arama', tools: [{ name: 'read_file', category: 'file' }, { name: 'search_in_files', category: 'file' }], role: 'research' },
-  { id: 'code_write', label: 'Kod yazma/düzenleme', tools: [{ name: 'write_file', category: 'file' }, { name: 'edit_file', category: 'file' }], role: 'code' },
-  { id: 'terminal', label: 'Terminal komutları (test, derleme)', tools: [{ name: 'run_command', category: 'terminal' }], role: 'test' },
-  { id: 'git', label: 'Git (durum, fark, geçmiş)', tools: [{ name: 'git_diff', category: 'git' }], role: 'review' },
-  { id: 'web_browser', label: 'Tarayıcı otomasyonu', tools: [{ name: 'browser_navigate', category: 'browser' }], role: null, hint: 'Ayarlar → Computer Use → tarayıcı' },
-  { id: 'desktop_control', label: 'Masaüstü kontrolü', tools: [{ name: 'desktop_list_windows', category: 'desktop' }], role: null, hint: 'Ayarlar → Computer Use → masaüstü' },
-  { id: 'vision', label: 'Görsel anlama (vision)', tools: [], role: null },
-  { id: 'text_to_speech', label: 'Türkçe seslendirme (text_to_speech)', tools: [{ name: 'text_to_speech', category: 'media' }], role: 'creative', hint: 'Ayarlar → Ses (Türkçe)' },
-  { id: 'image_generation', label: 'Görsel üretimi (generate_image)', tools: [{ name: 'generate_image', category: 'media' }], role: 'creative', hint: 'Ayarlar → Görsel üretimi' },
-  { id: 'narrated_video', label: 'Anlatımlı video (create_video, FFmpeg)', tools: [{ name: 'create_video', category: 'media' }], role: 'creative', hint: 'Ayarlar → Video üretimi' },
-  { id: 'ai_video_model', label: 'Yapay zekâ video modeli (metinden video)', tools: [], role: null, unsupported: 'Kurulu video üretim modeli yok' },
+  { id: 'code_read', label: 'mm1.cap.code_read', tools: [{ name: 'read_file', category: 'file' }, { name: 'search_in_files', category: 'file' }], role: 'research' },
+  { id: 'code_write', label: 'mm1.cap.code_write', tools: [{ name: 'write_file', category: 'file' }, { name: 'edit_file', category: 'file' }], role: 'code' },
+  { id: 'terminal', label: 'mm1.cap.terminal', tools: [{ name: 'run_command', category: 'terminal' }], role: 'test' },
+  { id: 'git', label: 'mm1.cap.git', tools: [{ name: 'git_diff', category: 'git' }], role: 'review' },
+  { id: 'web_browser', label: 'mm1.cap.web_browser', tools: [{ name: 'browser_navigate', category: 'browser' }], role: null, hint: 'mm1.cap.hint.browser' },
+  { id: 'desktop_control', label: 'mm1.cap.desktop_control', tools: [{ name: 'desktop_list_windows', category: 'desktop' }], role: null, hint: 'mm1.cap.hint.desktop' },
+  { id: 'vision', label: 'mm1.cap.vision', tools: [], role: null },
+  { id: 'text_to_speech', label: 'mm1.cap.text_to_speech', tools: [{ name: 'text_to_speech', category: 'media' }], role: 'creative', hint: 'mm1.cap.hint.voice' },
+  { id: 'image_generation', label: 'mm1.cap.image_generation', tools: [{ name: 'generate_image', category: 'media' }], role: 'creative', hint: 'mm1.cap.hint.image' },
+  { id: 'narrated_video', label: 'mm1.cap.narrated_video', tools: [{ name: 'create_video', category: 'media' }], role: 'creative', hint: 'mm1.cap.hint.video' },
+  { id: 'ai_video_model', label: 'mm1.cap.ai_video_model', tools: [], role: null, unsupported: 'mm1.cap.unsup.videoModel' },
   // Aşama 10.8: motion design artık yaratıcı kayıttaki koddan film kütüphanelerine (mg-styles, Lemo-Opuscar) bağlı
-  { id: 'motion_design', label: 'Motion design (koddan hareketli grafik, creative_run)', tools: CREATIVE_TOOLS, role: 'creative', creative: 'motion_design', hint: 'Creative Studio' },
-  { id: 'design_styling', label: 'Stilli tasarım (creative_run)', tools: CREATIVE_TOOLS, role: 'creative', creative: 'design_styling', hint: 'Creative Studio' },
-  { id: 'ad_creative', label: 'Reklam kreatifi (creative_run)', tools: CREATIVE_TOOLS, role: 'creative', creative: 'ad_creative', hint: 'Creative Studio' },
-  { id: 'social_visual', label: 'Sosyal medya görseli (creative_run)', tools: CREATIVE_TOOLS, role: 'creative', creative: 'social_visual', hint: 'Creative Studio' },
-  { id: 'brand_design', label: 'Marka kimliğine uygun tasarım (creative_run)', tools: CREATIVE_TOOLS, role: 'creative', creative: 'brand_design', hint: 'Creative Studio' },
-  { id: 'creative_analysis', label: 'Görsel kompozisyon analizi (creative_run)', tools: CREATIVE_TOOLS, role: 'creative', creative: 'composition_analysis', hint: 'Creative Studio' },
-  { id: 'image_editing', label: 'Görsel düzenleme', tools: CREATIVE_TOOLS, role: 'creative', creative: 'image_editing', hint: 'Creative Studio' },
-  { id: 'style_transfer', label: 'Stil dönüştürme (görselden görsele)', tools: CREATIVE_TOOLS, role: 'creative', creative: 'style_transfer', hint: 'Creative Studio' },
-  { id: 'audio_generation', label: 'Ses efekti / ses üretimi', tools: [], role: null, unsupported: 'Kurulu ses üretim modeli yok' },
-  { id: 'music_generation', label: 'Müzik üretimi', tools: [], role: null, unsupported: 'Kurulu müzik üretim modeli yok' }
+  { id: 'motion_design', label: 'mm1.cap.motion_design', tools: CREATIVE_TOOLS, role: 'creative', creative: 'motion_design', hint: 'mm1.cap.hint.creative' },
+  { id: 'design_styling', label: 'mm1.cap.design_styling', tools: CREATIVE_TOOLS, role: 'creative', creative: 'design_styling', hint: 'mm1.cap.hint.creative' },
+  { id: 'ad_creative', label: 'mm1.cap.ad_creative', tools: CREATIVE_TOOLS, role: 'creative', creative: 'ad_creative', hint: 'mm1.cap.hint.creative' },
+  { id: 'social_visual', label: 'mm1.cap.social_visual', tools: CREATIVE_TOOLS, role: 'creative', creative: 'social_visual', hint: 'mm1.cap.hint.creative' },
+  { id: 'brand_design', label: 'mm1.cap.brand_design', tools: CREATIVE_TOOLS, role: 'creative', creative: 'brand_design', hint: 'mm1.cap.hint.creative' },
+  { id: 'creative_analysis', label: 'mm1.cap.creative_analysis', tools: CREATIVE_TOOLS, role: 'creative', creative: 'composition_analysis', hint: 'mm1.cap.hint.creative' },
+  { id: 'image_editing', label: 'mm1.cap.image_editing', tools: CREATIVE_TOOLS, role: 'creative', creative: 'image_editing', hint: 'mm1.cap.hint.creative' },
+  { id: 'style_transfer', label: 'mm1.cap.style_transfer', tools: CREATIVE_TOOLS, role: 'creative', creative: 'style_transfer', hint: 'mm1.cap.hint.creative' },
+  { id: 'audio_generation', label: 'mm1.cap.audio_generation', tools: [], role: null, unsupported: 'mm1.cap.unsup.audioModel' },
+  { id: 'music_generation', label: 'mm1.cap.music_generation', tools: [], role: null, unsupported: 'mm1.cap.unsup.musicModel' }
 ]
 
 export const CAPABILITY_IDS: readonly CapabilityId[] = DEFS.map((d) => d.id)
@@ -65,19 +68,19 @@ export function capabilityStatus(p: CapabilityProbe): CapabilityStatus[] {
     let reason: string | null = null
     if (d.unsupported) {
       available = false
-      reason = d.unsupported
+      reason = mt(d.unsupported)
     } else if (d.creative) {
-      const c = p.creative?.(d.creative) ?? { available: false, reason: `Yaratıcı yetenek kaydı bu kurulumda yok (${d.creative.replace(/_/g, ' ')} için entegre araç yok)` }
+      const c = p.creative?.(d.creative) ?? { available: false, reason: mt('mm1.cap.noCreativeRegistry', { name: d.creative.replace(/_/g, ' ') }) }
       available = c.available && d.tools.every((t) => p.toolEnabled(t))
-      reason = available ? null : (c.reason ?? 'Yaratıcı araçlar kapalı')
+      reason = available ? null : (c.reason ?? mt('mm1.cap.creativeOff'))
     } else if (d.id === 'vision') {
       available = p.vision === 'yes'
-      if (!available) reason = p.vision === 'no' ? 'Merkezi model görsel girdi desteklemiyor' : 'Merkezi modelin vision desteği bilinmiyor'
+      if (!available) reason = p.vision === 'no' ? mt('mm1.cap.visionNo') : mt('mm1.cap.visionUnknown')
     } else {
       available = d.tools.every((t) => p.toolEnabled(t))
-      if (!available) reason = d.hint ? `Kapalı veya kurulu değil (${d.hint})` : 'Kapalı'
+      if (!available) reason = d.hint ? mt('mm1.cap.offWithHint', { hint: mt(d.hint) }) : mt('mm1.cap.off')
     }
-    return { id: d.id, label: d.label, available, reason, tools: d.tools.map((t) => t.name), role: d.role }
+    return { id: d.id, label: mt(d.label), available, reason, tools: d.tools.map((t) => t.name), role: d.role }
   })
 }
 

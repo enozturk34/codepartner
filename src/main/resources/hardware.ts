@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process'
 import os from 'node:os'
 import { statfs } from 'node:fs/promises'
 import path from 'node:path'
+import { mt } from '../agent/orchestrator/i18n'
 import type { AiProcess, GpuSample, HardwareSnapshot } from '@shared/types'
 
 const GPU_FIELDS = 'index,name,memory.total,memory.used,memory.free,utilization.gpu,utilization.memory,temperature.gpu,power.draw,power.limit,driver_version'
@@ -54,10 +55,10 @@ export const execText: Exec = (file, args, timeoutMs) =>
 export async function readGpuSamples(exec: Exec = execText): Promise<{ gpus: GpuSample[]; error: string | null }> {
   try {
     const gpus = parseGpuCsv(await exec('nvidia-smi', [`--query-gpu=${GPU_FIELDS}`, '--format=csv,noheader,nounits'], 5000))
-    return { gpus, error: gpus.length ? null : 'nvidia-smi GPU bilgisi döndürmedi' }
+    return { gpus, error: gpus.length ? null : mt('mm4.hw.noGpuInfo') }
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
-    return { gpus: [], error: code === 'ENOENT' ? 'NVIDIA sürücüsü / nvidia-smi bulunamadı' : `nvidia-smi okunamadı: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}` }
+    return { gpus: [], error: code === 'ENOENT' ? mt('mm4.hw.noNvidia') : mt('mm4.hw.smiFail', { msg: err instanceof Error ? err.message.slice(0, 160) : String(err) }) }
   }
 }
 
@@ -205,25 +206,25 @@ export class HardwareMonitor {
   /** CPU sıcaklığı: bir kez denenir; desteklenmiyorsa bir daha süreç başlatılmaz. Destekleniyorsa 30 sn'de bir okunur. */
   private async cpuTemperature(): Promise<{ value: number | null; note: string | null }> {
     const platform = this.opts.platform ?? process.platform
-    if (platform !== 'win32') return { value: null, note: 'Bu platformda CPU sıcaklığı okunmuyor' }
+    if (platform !== 'win32') return { value: null, note: mt('mm4.hw.cpuTempPlatform') }
     if (this.cpuTemp.checked && !this.cpuTemp.supported) return { value: null, note: this.cpuTemp.note }
     if (this.lastTemp && this.now() - this.lastTemp.at < 30_000) return { value: this.lastTemp.value, note: this.cpuTemp.note }
     try {
       const out = await this.exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop | Select-Object -First 1).CurrentTemperature'], 8000)
       const v = parseAcpiTemp(out)
-      this.cpuTemp = { checked: true, supported: v !== null, note: v === null ? 'ACPI termal bölgesi değer döndürmedi' : 'ACPI termal bölgesi (anakart sensörü; çekirdek sıcaklığından farklı olabilir)' }
+      this.cpuTemp = { checked: true, supported: v !== null, note: v === null ? mt('mm4.hw.acpiNoValue') : mt('mm4.hw.acpiNote') }
       this.lastTemp = { at: this.now(), value: v }
       return { value: v, note: this.cpuTemp.note }
     } catch (err) {
       const denied = /access denied|erişim engellendi|0x80041003/i.test(err instanceof Error ? err.message : String(err))
-      this.cpuTemp = { checked: true, supported: false, note: denied ? 'CPU sıcaklığı Windows\'ta yönetici izni olmadan okunamıyor' : 'CPU sıcaklık sensörü desteklenmiyor' }
+      this.cpuTemp = { checked: true, supported: false, note: denied ? mt('mm4.hw.cpuTempAdmin') : mt('mm4.hw.cpuTempNoSensor') }
       return { value: null, note: this.cpuTemp.note }
     }
   }
 
   private async processes(): Promise<{ list: AiProcess[]; note: string | null }> {
     const platform = this.opts.platform ?? process.platform
-    if (platform !== 'win32') return { list: [], note: 'Süreç izleme yalnızca Windows\'ta' }
+    if (platform !== 'win32') return { list: [], note: mt('mm4.hw.procWinOnly') }
     const known = this.opts.known?.() ?? {}
     const ids = [known.comfyui, known.tts, ...(known.ffmpeg ?? [])].filter((x): x is number => typeof x === 'number' && x > 0)
     const fmt = "ForEach-Object { '{0},{1},{2},{3}' -f $_.Id,$_.ProcessName,$_.WorkingSet64,[long]$_.TotalProcessorTime.TotalMilliseconds }"
@@ -232,7 +233,7 @@ export class HardwareMonitor {
     try {
       rows = parseProcRows(await this.exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], 6000))
     } catch (err) {
-      return { list: [], note: `Süreç bilgisi okunamadı: ${err instanceof Error ? err.message.slice(0, 120) : String(err)}` }
+      return { list: [], note: mt('mm4.hw.procFail', { msg: err instanceof Error ? err.message.slice(0, 120) : String(err) }) }
     }
     const t = this.now()
     const cores = os.cpus().length || 1
@@ -249,6 +250,6 @@ export class HardwareMonitor {
       list.push({ pid: r.pid, name: r.name, role, ramMB: r.workingSet ? Math.round(r.workingSet / 1048576) : null, cpuPercent, vramMB: null })
     }
     for (const pid of [...this.prevProc.keys()]) if (!seen.has(pid)) this.prevProc.delete(pid)
-    return { list, note: 'Süreç başına VRAM Windows (WDDM) sürücüsünde raporlanmıyor; model VRAM\'i Ollama/ComfyUI ve GPU farkından ölçülür' }
+    return { list, note: mt('mm4.hw.procVram') }
   }
 }

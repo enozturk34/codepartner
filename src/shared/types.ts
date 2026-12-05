@@ -454,7 +454,7 @@ export interface CommandView {
 }
 
 export interface AppSettings {
-  ui: { fontSize: number }
+  ui: { fontSize: number; language: 'tr' | 'en' }
   /** 1.0.6: ilk açılıştaki "eksik bileşenler" uyarısı kapatıldıysa zamanı */
   setup: { promptDismissedAt: number | null }
   /** 1.0.8: uygulama içi güncelleme — açılışta ve 6 saatte bir sessiz denetim (indirme kullanıcı onayıyla) */
@@ -483,6 +483,8 @@ export interface AppSettings {
   resources: ResourceSettings
   /** Aşama 10.8: yaratıcı yetenekler (devre dışı bırakılanlar, Manual görev seçimleri) */
   creative: import('./creative-types').CreativeSettings
+  /** Proje hafızası ve talimat motoru (.codepartner/, AGENTS.md…) */
+  projectMemory: ProjectMemorySettings
   /** environment: terminal ve ajan komutlarının çalışacağı ortam; wslDistro boşsa WSL varsayılan dağıtımı */
   terminal: { defaultShell: ShellId; fontSize: number; environment: 'windows' | 'wsl'; wslDistro: string }
   providers: {
@@ -498,6 +500,22 @@ export interface AppSettings {
 export interface ModelRef {
   providerId: ProviderId
   modelId: string
+}
+
+/** src/main/projectMemory MEMORY_MODES ile aynı küme (settings.ts derleme anında denetler) */
+export type ProjectMemoryMode = 'auto' | 'smart_auto' | 'manual' | 'read_only'
+
+export interface ProjectMemorySettings {
+  /** Kapalıysa: bağlama proje talimatı/hafızası eklenmez, hiçbir kanca çalışmaz (eski CODEPARTNER.md/AGENTS.md/CLAUDE.md okuması sürer) */
+  enabled: boolean
+  /** Hafıza yazım modu: read_only hiçbir şey yazmaz; manual her şeyi onaya düşürür */
+  mode: ProjectMemoryMode
+  /** Görev bitince gerçek git diff + test sonuçlarından hafıza güncelleme önerileri üret */
+  autoUpdate: boolean
+  /** Boş klasör proje olarak eklendiğinde minimal AGENTS.md / CODEPARTNER.md / .codepartner oluştur */
+  scaffoldNewProjects: boolean
+  /** Konuşma bağlam bütçesinin bu oranı aşılınca HANDOFF.md'ye devir notu yazılır (0 = kapalı) */
+  handoffRatio: number
 }
 
 // ---------- Sağlayıcılar ----------

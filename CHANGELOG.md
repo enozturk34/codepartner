@@ -2,6 +2,32 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
+## Yayımlanmamış
+
+### Arayüz dili (Türkçe / English)
+- **Ayarlar → Genel → Dil:** Arayüz dili seçilebilir; kalıcı değer `ui.language`. Varsayılan Türkçe.
+- **Kapsam:** Ayarlar, sohbet, ajanlar, kullanım, kaynaklar, kurulum, hafıza paneli, Creative Studio, kenar çubuğu, başlık, diyaloglar, toast'lar ve masaüstü bildirimleri çevrildi. Sözlükler `src/shared/i18n/` altında (`tr.ts`, `en.ts`, `parts/*`); `tests/i18n.test.ts` anahtar, yer tutucu ve Türkçe harf sızıntısını denetler.
+- **Ajan yanıt dili:** Dil İngilizce iken ajan, alt ajan raporu ve orchestrator özeti İngilizce yazılır (istemin sonuna eklenir, önek önbelleği bozulmaz).
+- **Bilinen eksik:** Ana süreçten gelen bazı gerekçe/hata metinleri (yönlendirme gerekçeleri, kurulum bileşen açıklamaları, IPC hataları, araç sonuçları) üretildikleri dilde (Türkçe) gösterilir.
+
+### Proje Hafızası — güvenlik ve güvenilirlik düzeltmeleri
+- **Gizli veri:** Cümle içinde geçen `DB_PASSWORD=…`, `API_TOKEN: …` ve önekli anahtar adları (`db_password: …`) artık maskelenir. Önceden bu biçimler depoya giren `.codepartner/MEMORY.md` dosyasına düz metin yazılabiliyordu.
+- **Yerel durum dosyaları:** Onay kuyruğu (`.codepartner/.state/proposals.json`) ve değişiklik geçmişinin gerekçe alanı da maskelenerek yazılır; görev metnindeki bir token artık geçmişe ham geçmez.
+- **memory_save:** Ajanın kaydettiği bilgiler, görevle ilgisiz isteklerde ve model değiştiğinde de istemde tam bir kez yer alır (önceden bazı durumlarda hiç görünmüyordu).
+- **Küçük bağlam penceresi:** 8k pencereli modellerde de en güncel devir notu (HANDOFF) bağlama girer.
+- **Görev bitişi:** Yalnızca proje hafızasına yazan görevler artık "görev tamamlandı" kaydı oluşturmaz. Düzelen test için aynı güncelleme önerisi her görevde tekrar kuyruğa eklenmez. Daha önce düzelmiş bir test yeniden bozulursa sorun yeniden açılır.
+
+### Proje Hafızası — güvenlik incelemesi düzeltmeleri
+- **Kritik — proje dışına yazma/silme:** Depoyla gelen hazırlanmış bir `.codepartner/.state/history/index.json`, geçmiş kırpılırken proje dışındaki bir `.json` dosyasını silebiliyordu; sahte bir geçmiş kaydı da geri almada proje dışına yazabiliyordu. Dosyadan okunan kimlikler ve yollar artık doğrulanıyor.
+- **Geri alma:** Yalnızca proje hafızası belgelerine yazabilir (`.git/hooks`, kaynak kod vb. reddedilir) ve her zaman onay ister. Onay diyaloğundaki fark, geçmiş kaydının kendisinden üretilir.
+- **Bağlantılar:** `.codepartner`, `.codepartner/.state` veya bir hafıza belgesi sembolik bağlantı/junction ise yazım ve okuma reddedilir (proje dışına ya da `AGENTS.md`'ye yönlendirme engellenir).
+- **Donma (ReDoS):** Gizli veri filtresi, talimat temizleyici, yönetilen blok ayrıştırıcı ve dosya yolu çıkarımı, büyük ve kötü niyetli dosyalarda artık doğrusal sürede çalışır.
+- **Şifreler:** `şifresi: …`, `parolam X9!…`, `password is …`, `DB_PASS=…`, `$` ile başlayan değerler ve kısa değerler de maskelenir. Kayıt konusu alanı da maskelenir. Görev metni kısaltılmadan önce maskelenir.
+- **Onay kuyruğu:** Bekleyen önerilerin riski ve önizlemesi diskteki güncel duruma göre yeniden hesaplanır (dosyada saklanan "düşük risk" bilgisine güvenilmez). En fazla 100 açık öneri tutulur.
+- **Kullanıcı kuralları:** Ajanın dosya araçlarıyla `AGENTS.md`, `CODEPARTNER.md`, `CLAUDE.md`, `GEMINI.md`, Copilot/Cursor/Windsurf/Cline kuralları ve `.codepartner/*.md` üzerinde yapacağı değişiklikler, açık bir izin kuralı yoksa her modda (İzinleri atla dahil) onay ister. `.codepartner/.state` hiçbir modda değiştirilemez.
+- **Model değişince bağlam:** `memory_save` kayıtları Claude Code yolunda da verilir. Araçlar kapalı sohbette ve Orchestrator'ın planlama/sentez çağrılarında da proje talimatları ve hafızası kullanılır. Bu kayıtlar maskelenip temizlenmiş olarak ve "güvenilmeyen veri" etiketiyle isteme girer.
+- **Diğer:** Unicode "tag" karakterleri (gizli metin kaçakçılığı) temizlenir. Tarama özetindeki klasör adları ve çelişki mesajları temizlenir. Büyük dosyalar okunmadan önce boyutları denetlenir.
+
 ## 1.0.9
 
 Tarih: 2026-11-30 · Önceki sürüm: 1.0.8 · Kurulum dosyası: `CodePartner-Setup-1.0.9.exe` · Veritabanı şeması değişmedi (13)

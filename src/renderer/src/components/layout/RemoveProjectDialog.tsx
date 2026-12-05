@@ -1,5 +1,6 @@
 import type { Project } from '@shared/types'
 import { useApp } from '../../stores/app'
+import { t } from '../../lib/i18n'
 import { ConfirmDialog } from '../ui/primitives'
 
 /** Projeyi CodePartner listesinden kaldırma onayı. Diskteki klasöre dokunulmaz; projenin sohbetleri CodePartner'dan silinir. */
@@ -11,13 +12,13 @@ export function RemoveProjectDialog({ project, onClose }: { project: Project | n
       onOpenChange={(v) => {
         if (!v) onClose()
       }}
-      title="Proje listeden kaldırılsın mı?"
+      title={t('removeProject.title')}
       description={
         project
-          ? `"${project.name}" ve bu projeye ait sohbet geçmişi CodePartner'dan kaldırılır.${project.missing ? ' Klasör zaten diskte bulunamıyor.' : ' Diskteki dosyalarınız silinmez.'}`
+          ? t('removeProject.desc', { name: project.name, note: project.missing ? t('removeProject.noteMissing') : t('removeProject.noteKept') })
           : ''
       }
-      confirmLabel="Kaldır"
+      confirmLabel={t('common.remove')}
       danger
       onConfirm={() => {
         if (project) void removeProject(project.id)

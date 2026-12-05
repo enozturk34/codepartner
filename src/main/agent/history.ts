@@ -40,6 +40,29 @@ function reorder(messages: Message[]): Message[] {
   return out
 }
 
+/**
+ * Son asistan/araç mesajından sonra birikmiş birden çok kullanıcı mesajı varsa (ör. görev sırasında
+ * araya giren mesaj + "Şimdi gönder" ile iptal edip yazılan mesaj) bunları numaralandırır ve modele
+ * "hepsini birlikte değerlendir, önceliği en sonuncuya ver" notu ekler. Mesajlar bellekteki kopyada
+ * değişir; veritabanına yazılmaz.
+ */
+export function frameQueuedUserMessages(messages: Message[]): Message[] {
+  let start = messages.length
+  while (start > 0 && messages[start - 1]!.role === 'user') start--
+  const group = messages.slice(start)
+  if (group.length < 2 || !group.some((m) => m.meta?.interjection)) return messages
+  const n = group.length
+  const framed = group.map((m, i) => {
+    const head = `[Kullanıcı mesajı ${i + 1}/${n}${i === n - 1 ? ' — en son ve öncelikli' : ''}]\n`
+    const tail =
+      i === n - 1
+        ? '\n\n(Not: Kullanıcı sen çalışırken birden fazla mesaj yazdı; önceki çalışman kesilmiş olabilir. Tüm mesajları birlikte değerlendir; çelişki varsa en son mesaja öncelik ver. Yarım kalan iş hâlâ geçerliyse sürdür, değilse bırak. Geçmişteki tamamlanan araç sonuçlarını yeniden üretme.)'
+        : ''
+    return { ...m, content: `${head}${m.content}${tail}` }
+  })
+  return [...messages.slice(0, start), ...framed]
+}
+
 export interface ImageOptions {
   /** Model görsel anlayabiliyor mu */
   vision: boolean
@@ -210,6 +233,7 @@ export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBa
   // Yalnızca en son MAX_IMAGES görsel gönderilir; eskileri metin olarak kalır
   const allowed = new Set(msgs.flatMap((m) => m.meta?.attachments ?? []).slice(-MAX_IMAGES))
   if (protocol === 'none') msgs = msgs.filter((m) => m.role === 'user' || (m.role === 'assistant' && !m.meta?.toolCalls?.length))
+  msgs = frameQueuedUserMessages(msgs)
   let compacted = false
   const sysTokens = estimateTokens(system)
 

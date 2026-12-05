@@ -3,19 +3,21 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Cpu, HardDrive, Loader2, MemoryStick, Pin, PinOff, RefreshCw, Square, Thermometer, Zap } from 'lucide-react'
 import type { ManagedModelView, ModelState, ResourceStatus, VramAdvice, VramEstimate, WorkloadView } from '@shared/types'
-import { MODEL_STATE_LABEL, PRIORITY_LABEL } from '@shared/types'
+import type { WorkloadPriority } from '@shared/resource-types'
 import { call, errorMessage, subscribe } from '../../lib/api'
 import { toast } from '../../stores/toast'
 import { useApp } from '../../stores/app'
 import { cn } from '../../lib/utils'
+import { t as tg, useLang, useT, type MessageKey } from '../../lib/i18n'
 import { Button } from '../ui/button'
 import { Badge } from '../ui/primitives'
 import { Card } from '../agents/charts'
 
 const mb = (v: number | null | undefined): string => (v === null || v === undefined ? '—' : v >= 1024 ? `${(v / 1024).toFixed(1)} GB` : `${Math.round(v)} MB`)
 const pct = (v: number | null | undefined): string => (v === null || v === undefined ? '—' : `%${Math.round(v)}`)
-const secs = (s: number): string => (s < 60 ? `${s} sn` : s < 3600 ? `${Math.floor(s / 60)} dk ${s % 60} sn` : `${(s / 3600).toFixed(1)} sa`)
-const since = (t: number | null): string => (t ? secs(Math.max(0, Math.round((Date.now() - t) / 1000))) : '—')
+const secs = (s: number): string =>
+  s < 60 ? `${s} ${tg('common.secondsShort')}` : s < 3600 ? `${Math.floor(s / 60)} ${tg('shell.ResourcesView.minShort')} ${s % 60} ${tg('common.secondsShort')}` : `${(s / 3600).toFixed(1)} ${tg('shell.ResourcesView.hourShort')}`
+const since = (ts: number | null): string => (ts ? secs(Math.max(0, Math.round((Date.now() - ts) / 1000))) : '—')
 
 const STATE_TONE: Record<ModelState, 'neutral' | 'accent' | 'ok' | 'warn' | 'danger'> = {
   unloaded: 'neutral',
@@ -26,7 +28,29 @@ const STATE_TONE: Record<ModelState, 'neutral' | 'accent' | 'ok' | 'warn' | 'dan
   unloading: 'warn',
   error: 'danger'
 }
-const KIND_LABEL: Record<WorkloadView['kind'], string> = { llm: 'LLM', image: 'Görsel', tts: 'Ses', ffmpeg: 'FFmpeg', creative: 'Yaratıcı' }
+const STATE_KEY: Record<ModelState, MessageKey> = {
+  unloaded: 'shell.ResourcesView.stateUnloaded',
+  loading: 'shell.ResourcesView.stateLoading',
+  loaded: 'shell.ResourcesView.stateLoaded',
+  running: 'shell.ResourcesView.stateRunning',
+  idle: 'shell.ResourcesView.stateIdle',
+  unloading: 'shell.ResourcesView.stateUnloading',
+  error: 'shell.ResourcesView.stateError'
+}
+const PRIORITY_KEY: Record<WorkloadPriority, MessageKey> = {
+  interactive: 'shell.ResourcesView.prioInteractive',
+  orchestrator: 'shell.ResourcesView.prioOrchestrator',
+  coding: 'shell.ResourcesView.prioCoding',
+  media: 'shell.ResourcesView.prioMedia',
+  background: 'shell.ResourcesView.prioBackground'
+}
+const KIND_KEY: Record<WorkloadView['kind'], MessageKey> = {
+  llm: 'shell.ResourcesView.kindLlm',
+  image: 'shell.ResourcesView.kindImage',
+  tts: 'shell.ResourcesView.kindTts',
+  ffmpeg: 'shell.ResourcesView.kindFfmpeg',
+  creative: 'shell.ResourcesView.kindCreative'
+}
 
 function Bar({ value, max, warnAt }: { value: number; max: number; warnAt?: number }) {
   const p = max > 0 ? Math.min(100, (value / max) * 100) : 0
@@ -51,6 +75,8 @@ function Kpi({ icon, label, value, sub, testId, children }: { icon: React.ReactN
 }
 
 function ModelCard({ m, onUnload, onPin, busy }: { m: ManagedModelView; onUnload(): void; onPin(v: boolean): void; busy: boolean }) {
+  const t = useT()
+  const lang = useLang((s) => s.lang)
   const active = m.state === 'running' || m.activeTasks.length > 0
   const inMemory = m.state !== 'unloaded' && m.state !== 'error'
   return (
@@ -60,43 +86,43 @@ function ModelCard({ m, onUnload, onPin, busy }: { m: ManagedModelView; onUnload
           <div className="truncate text-[13px] font-semibold" title={m.name}>
             {m.name}
           </div>
-          <div className="text-[11px] text-subtle">{m.provider === 'ollama' ? 'Ollama' : m.provider === 'comfyui' ? 'ComfyUI' : 'Yerel TTS'}{m.gpu ? ' · GPU' : ' · CPU'}</div>
+          <div className="text-[11px] text-subtle">{m.provider === 'ollama' ? 'Ollama' : m.provider === 'comfyui' ? 'ComfyUI' : t('shell.ResourcesView.providerTts')}{m.gpu ? ' · GPU' : ' · CPU'}</div>
         </div>
         <span data-testid={`res-state-${m.key}`}>
           <Badge tone={STATE_TONE[m.state]}>
-            {MODEL_STATE_LABEL[m.state]}
+            {t(STATE_KEY[m.state])}
           </Badge>
         </span>
       </div>
       <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
-        <dt className="text-muted">VRAM (ölçülen)</dt>
-        <dd className="text-right tabular-nums" title={m.vram.measuredBasis ?? 'Henüz ölçülmedi'}>
-          {m.gpu ? mb(m.vram.measuredMB) : 'kullanmaz'}
+        <dt className="text-muted">{t('shell.ResourcesView.vramMeasured')}</dt>
+        <dd className="text-right tabular-nums" title={m.vram.measuredBasis ?? t('shell.ResourcesView.notMeasured')}>
+          {m.gpu ? mb(m.vram.measuredMB) : t('shell.ResourcesView.noGpuUse')}
         </dd>
-        <dt className="text-muted">VRAM (tahmini)</dt>
+        <dt className="text-muted">{t('shell.ResourcesView.vramEstimated')}</dt>
         <dd className="text-right tabular-nums">{m.gpu ? mb(m.vram.estimatedMB) : '—'}</dd>
-        <dt className="text-muted">Aktif görev</dt>
+        <dt className="text-muted">{t('shell.ResourcesView.activeTask')}</dt>
         <dd className="truncate text-right" title={m.activeTasks.join(', ')}>
-          {m.activeTasks.length ? m.activeTasks.join(', ') : 'yok'}
-          {m.queued ? ` · ${m.queued} sırada` : ''}
+          {m.activeTasks.length ? m.activeTasks.join(', ') : t('shell.ResourcesView.none')}
+          {m.queued ? ` · ${t('shell.ResourcesView.queuedN', { n: m.queued })}` : ''}
         </dd>
-        <dt className="text-muted">Yükleme süresi</dt>
-        <dd className="text-right tabular-nums">{m.loadMs === null ? '—' : `${(m.loadMs / 1000).toFixed(1)} sn`}</dd>
+        <dt className="text-muted">{t('shell.ResourcesView.loadTime')}</dt>
+        <dd className="text-right tabular-nums">{m.loadMs === null ? '—' : `${(m.loadMs / 1000).toFixed(1)} ${t('common.secondsShort')}`}</dd>
         {m.contextLength !== null && (
           <>
-            <dt className="text-muted">Bağlam</dt>
-            <dd className="text-right tabular-nums">{m.contextLength.toLocaleString('tr-TR')}</dd>
+            <dt className="text-muted">{t('shell.ResourcesView.context')}</dt>
+            <dd className="text-right tabular-nums">{m.contextLength.toLocaleString(lang === 'en' ? 'en-US' : 'tr-TR')}</dd>
           </>
         )}
         {m.expiresAt !== null && inMemory && !active && (
           <>
-            <dt className="text-muted">Boşalma</dt>
-            <dd className="text-right tabular-nums">{secs(Math.max(0, Math.round((m.expiresAt - Date.now()) / 1000)))} sonra</dd>
+            <dt className="text-muted">{t('shell.ResourcesView.expires')}</dt>
+            <dd className="text-right tabular-nums">{t('shell.ResourcesView.afterTime', { time: secs(Math.max(0, Math.round((m.expiresAt - Date.now()) / 1000))) })}</dd>
           </>
         )}
         {m.loadedAt !== null && inMemory && (
           <>
-            <dt className="text-muted">Bellekte</dt>
+            <dt className="text-muted">{t('shell.ResourcesView.inMemory')}</dt>
             <dd className="text-right tabular-nums">{since(m.loadedAt)}</dd>
           </>
         )}
@@ -104,13 +130,13 @@ function ModelCard({ m, onUnload, onPin, busy }: { m: ManagedModelView; onUnload
       {m.error && <div className="mt-2 break-words text-[11px] text-danger">{m.error}</div>}
       <div className="mt-2 flex gap-1.5">
         {inMemory && (
-          <Button size="sm" variant="ghost" data-testid={`res-unload-${m.key}`} disabled={active || busy || m.state === 'unloading'} title={active ? 'Aktif görev bitmeden boşaltılamaz' : 'Modeli bellekten boşalt (dosya silinmez)'} onClick={onUnload}>
-            {busy ? <Loader2 className="animate-spin" /> : <Square />} Boşalt
+          <Button size="sm" variant="ghost" data-testid={`res-unload-${m.key}`} disabled={active || busy || m.state === 'unloading'} title={active ? t('shell.ResourcesView.unloadBusyTip') : t('shell.ResourcesView.unloadTip')} onClick={onUnload}>
+            {busy ? <Loader2 className="animate-spin" /> : <Square />} {t('shell.ResourcesView.unload')}
           </Button>
         )}
         {m.provider === 'ollama' && (
-          <Button size="sm" variant="ghost" data-testid={`res-pin-${m.key}`} onClick={() => onPin(!m.pinned)} title={m.pinned ? 'Sürekli bellekte tutmayı bırak' : 'Sürekli bellekte tut (keep-alive süresiz)'}>
-            {m.pinned ? <PinOff /> : <Pin />} {m.pinned ? 'Sabiti kaldır' : 'Sabitle'}
+          <Button size="sm" variant="ghost" data-testid={`res-pin-${m.key}`} onClick={() => onPin(!m.pinned)} title={m.pinned ? t('shell.ResourcesView.unpinTip') : t('shell.ResourcesView.pinTip')}>
+            {m.pinned ? <PinOff /> : <Pin />} {m.pinned ? t('shell.ResourcesView.unpin') : t('shell.ResourcesView.pin')}
           </Button>
         )}
       </div>
@@ -119,6 +145,7 @@ function ModelCard({ m, onUnload, onPin, busy }: { m: ManagedModelView; onUnload
 }
 
 export function ResourcesView() {
+  const t = useT()
   const [st, setSt] = useState<ResourceStatus | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -137,15 +164,15 @@ export function ResourcesView() {
 
   useEffect(() => {
     load()
-    const t = setInterval(load, 2000)
+    const timer = setInterval(load, 2000)
     const off = subscribe('resources:event', () => load())
     return () => {
-      clearInterval(t)
+      clearInterval(timer)
       off()
     }
   }, [load])
 
-  if (!st) return <div className="flex flex-1 items-center justify-center text-[13px] text-muted">{err ? `Kaynak bilgisi alınamadı: ${err}` : 'Ölçülüyor…'}</div>
+  if (!st) return <div className="flex flex-1 items-center justify-center text-[13px] text-muted">{err ? t('shell.ResourcesView.loadError', { error: err }) : t('shell.ResourcesView.measuring')}</div>
 
   const g = st.snapshot.gpus[0] ?? null
   const cap = st.settings.maxGpuPercent
@@ -158,7 +185,7 @@ export function ResourcesView() {
   const unload = (m: ManagedModelView): void => {
     setBusy(m.key)
     void call('resources:unload', { key: m.key })
-      .then(() => toast.success(`${m.name} bellekten boşaltıldı`))
+      .then(() => toast.success(t('shell.ResourcesView.unloadedToast', { name: m.name })))
       .catch((e) => toast.error(errorMessage(e)))
       .finally(() => {
         setBusy(null)
@@ -167,7 +194,7 @@ export function ResourcesView() {
   }
   const pin = (m: ManagedModelView, v: boolean): void => {
     void call('resources:pin', { key: m.key, pinned: v })
-      .then(() => toast.info(v ? `${m.name} sürekli bellekte tutulacak` : `${m.name} için keep-alive süresi uygulanacak`))
+      .then(() => toast.info(v ? t('shell.ResourcesView.pinToast', { name: m.name }) : t('shell.ResourcesView.unpinToast', { name: m.name })))
       .catch((e) => toast.error(errorMessage(e)))
       .finally(load)
   }
@@ -182,40 +209,40 @@ export function ResourcesView() {
       <div className="mx-auto flex max-w-6xl flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-[12px] text-muted">
-            Ölçümler 2 sn'de bir yenilenir. {st.snapshot.gpus.length ? `GPU: ${g!.name}${g!.driver ? ` · sürücü ${g!.driver}` : ''}` : (st.snapshot.gpuError ?? 'GPU yok')}
+            {t('shell.ResourcesView.refreshNote')} {st.snapshot.gpus.length ? `GPU: ${g!.name}${g!.driver ? ` · ${t('shell.ResourcesView.driver', { driver: g!.driver })}` : ''}` : (st.snapshot.gpuError ?? t('shell.ResourcesView.noGpu'))}
           </p>
           <div className="flex gap-1.5">
             <Button size="sm" variant="ghost" onClick={() => openSettings('resources')}>
-              Kaynak ayarları
+              {t('shell.ResourcesView.settings')}
             </Button>
-            <Button size="sm" variant="ghost" onClick={load} title="Yenile">
+            <Button size="sm" variant="ghost" onClick={load} title={t('common.refresh')}>
               <RefreshCw />
             </Button>
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-7">
-          <Kpi testId="res-gpu-util" icon={<Zap />} label="GPU kullanımı" value={pct(g?.utilization)} sub={g ? `Bellek denetleyicisi ${pct(g.memUtilization)}` : (st.snapshot.gpuError ?? undefined)} />
-          <Kpi testId="res-vram" icon={<MemoryStick />} label="VRAM" value={g ? `${mb(g.usedMB)} / ${mb(g.totalMB)}` : '—'} sub={g ? `%${Math.round((g.usedMB / g.totalMB) * 100)} dolu · hedef %${cap}` : undefined}>
+          <Kpi testId="res-gpu-util" icon={<Zap />} label={t('shell.ResourcesView.kpiGpuUtil')} value={pct(g?.utilization)} sub={g ? t('shell.ResourcesView.memController', { pct: pct(g.memUtilization) }) : (st.snapshot.gpuError ?? undefined)} />
+          <Kpi testId="res-vram" icon={<MemoryStick />} label="VRAM" value={g ? `${mb(g.usedMB)} / ${mb(g.totalMB)}` : '—'} sub={g ? t('shell.ResourcesView.vramSub', { pct: Math.round((g.usedMB / g.totalMB) * 100), cap }) : undefined}>
             {g && <Bar value={g.usedMB} max={g.totalMB} warnAt={cap} />}
           </Kpi>
-          <Kpi testId="res-gpu-temp" icon={<Thermometer />} label="GPU sıcaklığı" value={g?.temperatureC != null ? `${g.temperatureC} °C` : '—'} sub={g?.powerW != null ? `${g.powerW.toFixed(0)} W${g.powerLimitW ? ` / ${g.powerLimitW.toFixed(0)} W` : ''}` : 'Güç okunamadı'} />
-          <Kpi testId="res-cpu" icon={<Cpu />} label="CPU" value={pct(st.snapshot.cpu.percent)} sub={`${st.snapshot.cpu.cores} çekirdek`} />
-          <Kpi testId="res-cpu-temp" icon={<Thermometer />} label="CPU sıcaklığı" value={st.snapshot.cpu.temperatureC != null ? `${st.snapshot.cpu.temperatureC} °C` : '—'} sub={st.snapshot.cpu.temperatureNote ?? undefined} />
-          <Kpi testId="res-ram" icon={<MemoryStick />} label="RAM" value={`${mb(st.snapshot.ram.usedMB)} / ${mb(st.snapshot.ram.totalMB)}`} sub={`%${Math.round(st.snapshot.ram.percent)} · hedef %${st.settings.maxRamPercent}`}>
+          <Kpi testId="res-gpu-temp" icon={<Thermometer />} label={t('shell.ResourcesView.kpiGpuTemp')} value={g?.temperatureC != null ? `${g.temperatureC} °C` : '—'} sub={g?.powerW != null ? `${g.powerW.toFixed(0)} W${g.powerLimitW ? ` / ${g.powerLimitW.toFixed(0)} W` : ''}` : t('shell.ResourcesView.powerUnread')} />
+          <Kpi testId="res-cpu" icon={<Cpu />} label="CPU" value={pct(st.snapshot.cpu.percent)} sub={t('shell.ResourcesView.cores', { n: st.snapshot.cpu.cores })} />
+          <Kpi testId="res-cpu-temp" icon={<Thermometer />} label={t('shell.ResourcesView.kpiCpuTemp')} value={st.snapshot.cpu.temperatureC != null ? `${st.snapshot.cpu.temperatureC} °C` : '—'} sub={st.snapshot.cpu.temperatureNote ?? undefined} />
+          <Kpi testId="res-ram" icon={<MemoryStick />} label="RAM" value={`${mb(st.snapshot.ram.usedMB)} / ${mb(st.snapshot.ram.totalMB)}`} sub={t('shell.ResourcesView.ramSub', { pct: Math.round(st.snapshot.ram.percent), cap: st.settings.maxRamPercent })}>
             <Bar value={st.snapshot.ram.usedMB} max={st.snapshot.ram.totalMB} warnAt={st.settings.maxRamPercent} />
           </Kpi>
           <Kpi
             testId="res-eta"
             icon={<HardDrive />}
-            label="Tahmini VRAM boşalması"
+            label={t('shell.ResourcesView.etaTitle')}
             value={st.etaFreeSec !== null ? secs(st.etaFreeSec) : '—'}
-            sub={st.etaFreeBasis ?? (running.some((w) => w.gpu) ? 'Çalışan GPU işinin süresi bilinmiyor' : 'Boşalacak model yok')}
+            sub={st.etaFreeBasis ?? (running.some((w) => w.gpu) ? t('shell.ResourcesView.etaUnknown') : t('shell.ResourcesView.etaNone'))}
           />
         </div>
 
-        <Card title={`Aktif modeller (${inMem.length})`} testId="res-models">
-          {!st.ollama.running && <div className="mb-2 text-[12px] text-warning">Ollama'ya ulaşılamadı{st.ollama.error ? `: ${st.ollama.error}` : ''}</div>}
+        <Card title={t('shell.ResourcesView.activeModels', { n: inMem.length })} testId="res-models">
+          {!st.ollama.running && <div className="mb-2 text-[12px] text-warning">{t('shell.ResourcesView.ollamaDown')}{st.ollama.error ? `: ${st.ollama.error}` : ''}</div>}
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
             {inMem.map((m) => (
               <ModelCard key={m.key} m={m} busy={busy === m.key} onUnload={() => unload(m)} onPin={(v) => pin(m, v)} />
@@ -224,7 +251,7 @@ export function ResourcesView() {
           {others.length > 0 && (
             <div className="mt-3">
               <button className="text-[12px] text-muted hover:text-fg" onClick={() => setShowAll((v) => !v)}>
-                {showAll ? '▾' : '▸'} Bellekte olmayan kurulu modeller ({others.length})
+                {showAll ? '▾' : '▸'} {t('shell.ResourcesView.notInMemory', { n: others.length })}
               </button>
               {showAll && (
                 <ul className="mt-2 flex flex-col gap-1.5">
@@ -235,16 +262,16 @@ export function ResourcesView() {
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate">{m.name}</span>
                           <span className="flex items-center gap-2">
-                            <span className="text-muted tabular-nums">tahmini {mb(m.vram.estimatedMB)}{m.vram.measuredMB ? ` · ölçülen ${mb(m.vram.measuredMB)}` : ''}</span>
+                            <span className="text-muted tabular-nums">{t('shell.ResourcesView.estimatedLabel', { v: mb(m.vram.estimatedMB) })}{m.vram.measuredMB ? ` · ${t('shell.ResourcesView.measuredLabel', { v: mb(m.vram.measuredMB) })}` : ''}</span>
                             <Button size="sm" variant="ghost" data-testid={`res-advise-${m.key}`} onClick={() => advise(m.name)}>
-                              VRAM değerlendir
+                              {t('shell.ResourcesView.assess')}
                             </Button>
                           </span>
                         </div>
                         {a && (
                           <div className="mt-1.5 text-[12px]" data-testid={`res-advice-${m.key}`}>
                             <div className={cn(a.verdict === 'insufficient' ? 'text-warning' : 'text-muted')}>{a.message}</div>
-                            {a.estimate && <div className="text-[11px] text-subtle">Dayanak: {a.estimate.basis} (ağırlık {mb(a.estimate.weightsMB)}, KV {mb(a.estimate.kvCacheMB)})</div>}
+                            {a.estimate && <div className="text-[11px] text-subtle">{t('shell.ResourcesView.basis', { basis: a.estimate.basis, w: mb(a.estimate.weightsMB), kv: mb(a.estimate.kvCacheMB) })}</div>}
                             {a.suggestions.length > 0 && (
                               <ul className="mt-1 list-disc pl-4 text-muted">
                                 {a.suggestions.map((s, i) => (
@@ -264,28 +291,28 @@ export function ResourcesView() {
         </Card>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <Card title={`İşler — ${running.length} çalışıyor, ${queued.length} sırada`} testId="res-workloads">
+          <Card title={t('shell.ResourcesView.jobsTitle', { running: running.length, queued: queued.length })} testId="res-workloads">
             {st.workloads.length === 0 ? (
-              <div className="text-[12px] text-muted">Çalışan veya bekleyen iş yok.</div>
+              <div className="text-[12px] text-muted">{t('shell.ResourcesView.noJobs')}</div>
             ) : (
               <ul className="flex flex-col gap-1.5">
                 {st.workloads.map((w) => (
                   <li key={w.id} data-testid={`res-work-${w.state}`} className="rounded border border-border px-2.5 py-2 text-[12px]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex min-w-0 items-center gap-1.5">
-                        <Badge tone={w.state === 'running' ? 'accent' : 'warn'}>{w.state === 'running' ? 'Çalışıyor' : 'Sırada'}</Badge>
-                        <Badge>{KIND_LABEL[w.kind]}</Badge>
+                        <Badge tone={w.state === 'running' ? 'accent' : 'warn'}>{w.state === 'running' ? t('shell.ResourcesView.stateRunning') : t('shell.ResourcesView.queued')}</Badge>
+                        <Badge>{t(KIND_KEY[w.kind])}</Badge>
                         <span className="truncate" title={w.label}>
                           {w.label}
                         </span>
                       </span>
-                      <Button size="sm" variant="ghost" title="İptal" onClick={() => void call('resources:cancel', { id: w.id }).then((ok) => !ok && toast.info('Bu iş buradan iptal edilemiyor')).finally(load)}>
+                      <Button size="sm" variant="ghost" title={t('shell.ResourcesView.cancel')} onClick={() => void call('resources:cancel', { id: w.id }).then((ok) => !ok && toast.info(t('shell.ResourcesView.cancelFail'))).finally(load)}>
                         <Square />
                       </Button>
                     </div>
                     <div className="mt-0.5 text-[11px] text-subtle">
-                      {PRIORITY_LABEL[w.priority]} · {w.state === 'running' ? `${since(w.startedAt)} önce başladı` : `${since(w.enqueuedAt)} bekliyor`}
-                      {w.gpu && w.needMB > 0 ? ` · ≈${mb(w.needMB)} VRAM` : ''}
+                      {t(PRIORITY_KEY[w.priority])} · {w.state === 'running' ? t('shell.ResourcesView.startedAgo', { time: since(w.startedAt) }) : t('shell.ResourcesView.waiting', { time: since(w.enqueuedAt) })}
+                      {w.gpu && w.needMB > 0 ? ` · ${t('shell.ResourcesView.vramApprox', { v: mb(w.needMB) })}` : ''}
                     </div>
                     {w.reason && <div className="mt-0.5 text-[11px] text-warning">{w.reason}</div>}
                     {w.warning && <div className="mt-0.5 text-[11px] text-warning">{w.warning}</div>}
@@ -294,35 +321,35 @@ export function ResourcesView() {
               </ul>
             )}
             <div className="mt-2 text-[11px] text-subtle">
-              Toplam: {st.stats.completed} tamamlandı · {st.stats.queuedTotal} kez sıraya alındı · {st.stats.cancelled} iptal · {st.stats.failed} hata · {st.stats.evictions} otomatik boşaltma · çalışan medya işi: {media.length}
+              {t('shell.ResourcesView.totals', { completed: st.stats.completed, queued: st.stats.queuedTotal, cancelled: st.stats.cancelled, failed: st.stats.failed, evictions: st.stats.evictions, media: media.length })}
             </div>
           </Card>
 
-          <Card title="ComfyUI (görsel üretimi)" testId="res-comfy">
+          <Card title={t('shell.ResourcesView.comfyTitle')} testId="res-comfy">
             <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
-              <dt className="text-muted">Durum</dt>
-              <dd className="text-right">{!st.comfy.installed ? 'Kurulu değil' : st.comfy.running ? `Çalışıyor${st.comfy.pid ? ` (PID ${st.comfy.pid})` : ''}` : 'Kapalı'}</dd>
-              <dt className="text-muted">Aktif iş akışı</dt>
+              <dt className="text-muted">{t('shell.ResourcesView.comfyStatus')}</dt>
+              <dd className="text-right">{!st.comfy.installed ? t('shell.ResourcesView.notInstalled') : st.comfy.running ? `${t('shell.ResourcesView.stateRunning')}${st.comfy.pid ? ` (PID ${st.comfy.pid})` : ''}` : t('shell.ResourcesView.closed')}</dd>
+              <dt className="text-muted">{t('shell.ResourcesView.activeWorkflow')}</dt>
               <dd className="truncate text-right" title={st.comfy.activeWorkflow?.label}>
-                {st.comfy.activeWorkflow ? `${st.comfy.activeWorkflow.label} · ${st.comfy.activeWorkflow.steps} adım · ${since(st.comfy.activeWorkflow.startedAt)}` : 'yok'}
+                {st.comfy.activeWorkflow ? t('shell.ResourcesView.workflowInfo', { label: st.comfy.activeWorkflow.label, steps: st.comfy.activeWorkflow.steps, since: since(st.comfy.activeWorkflow.startedAt) }) : t('shell.ResourcesView.none')}
               </dd>
-              <dt className="text-muted">Kuyruk</dt>
-              <dd className="text-right">{st.comfy.queue ? `${st.comfy.queue.running} çalışan, ${st.comfy.queue.pending} bekleyen` : '—'}</dd>
-              <dt className="text-muted">Boşta kapanma</dt>
-              <dd className="text-right">{st.comfy.idleExpiresAt ? `${secs(Math.max(0, Math.round((st.comfy.idleExpiresAt - Date.now()) / 1000)))} sonra` : '—'}</dd>
+              <dt className="text-muted">{t('shell.ResourcesView.queue')}</dt>
+              <dd className="text-right">{st.comfy.queue ? t('shell.ResourcesView.queueInfo', { running: st.comfy.queue.running, pending: st.comfy.queue.pending }) : '—'}</dd>
+              <dt className="text-muted">{t('shell.ResourcesView.idleClose')}</dt>
+              <dd className="text-right">{st.comfy.idleExpiresAt ? t('shell.ResourcesView.afterTime', { time: secs(Math.max(0, Math.round((st.comfy.idleExpiresAt - Date.now()) / 1000))) }) : '—'}</dd>
             </dl>
-            <div className="mt-2 text-[11px] text-subtle">Model dosyaları: {st.comfy.checkpoints.map((c) => `${c.name} (${mb(c.sizeMB)})`).join(' · ')}</div>
-            {st.comfy.lastError && <div className="mt-1 break-words text-[11px] text-danger">Son hata: {st.comfy.lastError}</div>}
+            <div className="mt-2 text-[11px] text-subtle">{t('shell.ResourcesView.modelFiles')} {st.comfy.checkpoints.map((c) => `${c.name} (${mb(c.sizeMB)})`).join(' · ')}</div>
+            {st.comfy.lastError && <div className="mt-1 break-words text-[11px] text-danger">{t('shell.ResourcesView.lastError', { error: st.comfy.lastError })}</div>}
           </Card>
 
-          <Card title="Yapay zekâ süreçleri" testId="res-procs">
+          <Card title={t('shell.ResourcesView.procsTitle')} testId="res-procs">
             {st.snapshot.processes.length === 0 ? (
-              <div className="text-[12px] text-muted">Çalışan Ollama, ComfyUI, TTS veya FFmpeg süreci yok.</div>
+              <div className="text-[12px] text-muted">{t('shell.ResourcesView.noProcs')}</div>
             ) : (
               <table className="w-full text-[12px]">
                 <thead className="text-left text-subtle">
                   <tr>
-                    <th className="font-normal">Süreç</th>
+                    <th className="font-normal">{t('shell.ResourcesView.colProcess')}</th>
                     <th className="font-normal">PID</th>
                     <th className="text-right font-normal">RAM</th>
                     <th className="text-right font-normal">CPU</th>
@@ -345,9 +372,9 @@ export function ResourcesView() {
             {st.snapshot.processesNote && <div className="mt-2 text-[11px] text-subtle">{st.snapshot.processesNote}</div>}
           </Card>
 
-          <Card title="Diskler" testId="res-disks">
+          <Card title={t('shell.ResourcesView.disksTitle')} testId="res-disks">
             {st.snapshot.disks.length === 0 ? (
-              <div className="text-[12px] text-muted">Disk bilgisi okunamadı.</div>
+              <div className="text-[12px] text-muted">{t('shell.ResourcesView.noDisks')}</div>
             ) : (
               <ul className="flex flex-col gap-2 text-[12px]">
                 {st.snapshot.disks.map((d) => (
@@ -357,7 +384,7 @@ export function ResourcesView() {
                         {d.path} <span className="text-subtle">({d.label})</span>
                       </span>
                       <span className="tabular-nums text-muted">
-                        {d.freeGB} GB boş / {d.totalGB} GB
+                        {t('shell.ResourcesView.diskFree', { free: d.freeGB, total: d.totalGB })}
                       </span>
                     </div>
                     <Bar value={d.totalGB - d.freeGB} max={d.totalGB} warnAt={90} />

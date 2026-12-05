@@ -16,6 +16,7 @@ import type { SecretStore } from '../security/secrets'
 import type { AttachmentStore } from '../computer/attachments'
 import { defineTool, ToolError, type ToolDefinition } from '../tools/types'
 import { createLogger } from '../logger'
+import { mt } from '../agent/orchestrator/i18n'
 
 const log = createLogger('mcp')
 const CONNECT_TIMEOUT_MS = 30_000
@@ -161,12 +162,12 @@ export class McpManager {
   /** expectedHash: kullanıcıya gösterilen içeriğin özeti. Dosya o andan sonra değiştiyse onay reddedilir (denetim run-1). */
   async approveProject(projectId: string, approve: boolean, expectedHash: string): Promise<ProjectMcpView> {
     const p = this.projects.get(projectId)
-    if (!p) throw new Error('Proje MCP yapılandırması yüklenmedi')
+    if (!p) throw new Error(mt('mm5.prov.mcp.notLoaded'))
     const config = readProjectMcp(p.root)
     if (!config.hash) throw new Error('Onaylanacak .mcp.json yok')
     if (config.hash !== expectedHash) {
       await this.syncProject(projectId, p.root)
-      throw Object.assign(new Error('.mcp.json siz incelerken değişti; lütfen güncel içeriği yeniden inceleyip onaylayın.'), { code: 'MCP_CHANGED' })
+      throw Object.assign(new Error(mt('mm5.prov.mcp.changed')), { code: 'MCP_CHANGED' })
     }
     const t = this.trust()
     t[p.root.toLowerCase()] = approve ? config.hash : `denied:${config.hash}`
@@ -177,12 +178,12 @@ export class McpManager {
 
   async reconnectProject(projectId: string, name: string): Promise<ProjectMcpView> {
     const p = this.projects.get(projectId)
-    if (!p) throw new Error('Proje MCP yapılandırması yüklenmedi')
+    if (!p) throw new Error(mt('mm5.prov.mcp.notLoaded'))
     const config = readProjectMcp(p.root)
     this.projects.set(projectId, { root: p.root, config })
-    if (this.decision(p.root, config.hash) !== 'approved') throw new Error('Bu projenin MCP sunucuları onaylanmadı')
+    if (this.decision(p.root, config.hash) !== 'approved') throw new Error(mt('mm5.prov.mcp.notApproved'))
     const spec = config.servers.find((s) => s.name === name)
-    if (!spec) throw new Error(`.mcp.json içinde sunucu yok: ${name}`)
+    if (!spec) throw new Error(mt('mm5.prov.mcp.noServer', { name }))
     await this.open(projKey(projectId, name), spec, projectId)
     return this.projectView(projectId)
   }
@@ -254,7 +255,7 @@ export class McpManager {
     try {
       let transport: Transport
       if (server.transport === 'stdio') {
-        if (!server.command) throw new Error('Komut tanımlı değil')
+        if (!server.command) throw new Error(mt('mm5.prov.mcp.noCommand'))
         const t = new StdioClientTransport({
           command: server.command,
           args: server.args,
@@ -266,7 +267,7 @@ export class McpManager {
         })
         transport = t
       } else {
-        if (!server.url) throw new Error('URL tanımlı değil')
+        if (!server.url) throw new Error(mt('mm5.prov.mcp.noUrl'))
         transport =
           server.transport === 'sse'
             ? new SSEClientTransport(new URL(server.url), { requestInit: { headers: spec.headers } })
@@ -277,7 +278,7 @@ export class McpManager {
       conn.client = client
       await Promise.race([
         client.connect(transport),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Bağlantı zaman aşımı (${CONNECT_TIMEOUT_MS / 1000} sn)`)), CONNECT_TIMEOUT_MS))
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error(mt('mm5.prov.mcp.connTimeout', { sec: CONNECT_TIMEOUT_MS / 1000 }))), CONNECT_TIMEOUT_MS))
       ])
       conn.version = client.getServerVersion()?.version
       const tools: RemoteTool[] = []
@@ -305,7 +306,7 @@ export class McpManager {
       transport.onclose = () => {
         if (this.conns.get(id) === conn && conn.state === 'connected') {
           conn.state = 'error'
-          conn.error = 'Bağlantı kapandı'
+          conn.error = mt('mm5.prov.mcp.closed')
         }
       }
       log.info(`MCP bağlandı: ${server.name} (${conn.tools.length} araç)`)
@@ -358,13 +359,13 @@ export class McpManager {
             jsonSchema: { type: 'object', ...t.inputSchema },
             schema: z.record(z.string(), z.unknown()).superRefine((v, ctx) => {
               if (validate && !validate(v)) {
-                for (const e of validate.errors ?? []) ctx.addIssue({ code: 'custom', message: `${e.instancePath || '(kök)'} ${e.message ?? 'geçersiz'}` })
+                for (const e of validate.errors ?? []) ctx.addIssue({ code: 'custom', message: `${e.instancePath || mt('mm5.prov.mcp.root')} ${e.message ?? mt('mm5.prov.mcp.invalid')}` })
               }
             }),
             risk: () => ({ kind: 'external', scope: 'outside', target: `MCP: ${serverName}` }),
             summarize: () => `MCP ${serverName} › ${t.name}`,
             execute: async (args, ctx) => {
-              if (c.state !== 'connected') throw new ToolError(`MCP sunucusu bağlı değil: ${serverName}`)
+              if (c.state !== 'connected') throw new ToolError(mt('mm5.prov.mcp.notConnected', { name: serverName }))
               const res = (await client.callTool({ name: t.name, arguments: args }, undefined, { signal: ctx.signal, timeout: CALL_TIMEOUT_MS })) as {
                 content?: Array<{ type: string; text?: string; data?: string; mimeType?: string; resource?: { uri?: string; text?: string } }>
                 isError?: boolean

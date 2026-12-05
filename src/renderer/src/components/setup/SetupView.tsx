@@ -6,17 +6,19 @@ import type { SetupComponent, SetupComponentId } from '@shared/types'
 import { useSetup, type ItemProgress } from '../../stores/setup'
 import { useApp } from '../../stores/app'
 import { cn } from '../../lib/utils'
+import { useT } from '../../lib/i18n'
 import { Button } from '../ui/button'
 import { useClaudeLogin } from '../settings/ClaudeLoginDialog'
 
 const gb = (n: number): string => (n >= 1 ? `${n.toFixed(1)} GB` : `${Math.max(1, Math.round(n * 1000))} MB`)
 
 function StateBadge({ c }: { c: SetupComponent }) {
+  const t = useT()
   const map = {
-    installed: { icon: CheckCircle2, text: 'Kurulu', cls: 'bg-success/15 text-success' },
-    missing: { icon: CircleAlert, text: 'Eksik', cls: 'bg-warning/15 text-warning' },
-    unsupported: { icon: CircleSlash, text: 'Bu bilgisayarda çalışmaz', cls: 'bg-panel text-subtle' },
-    'needs-login': { icon: LogIn, text: 'Giriş gerekli', cls: 'bg-warning/15 text-warning' }
+    installed: { icon: CheckCircle2, text: t('shell.SetupView.stateInstalled'), cls: 'bg-success/15 text-success' },
+    missing: { icon: CircleAlert, text: t('shell.SetupView.stateMissing'), cls: 'bg-warning/15 text-warning' },
+    unsupported: { icon: CircleSlash, text: t('shell.SetupView.stateUnsupported'), cls: 'bg-panel text-subtle' },
+    'needs-login': { icon: LogIn, text: t('shell.SetupView.stateNeedsLogin'), cls: 'bg-warning/15 text-warning' }
   } as const
   const m = map[c.state]
   const Icon = m.icon
@@ -42,6 +44,7 @@ function Bar({ p }: { p: ItemProgress }) {
 }
 
 export function SetupView() {
+  const t = useT()
   const { status, loading, running, current, queue, logs, progress, results, refresh, install, cancel } = useSetup()
   const [picked, setPicked] = useState<Set<SetupComponentId> | null>(null)
   const [openLog, setOpenLog] = useState<SetupComponentId | null>(null)
@@ -68,20 +71,19 @@ export function SetupView() {
     <div data-testid="setup-view" className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-3xl p-5">
         <div className="mb-1 flex items-center gap-2">
-          <h1 className="text-[16px] font-semibold">Kurulum</h1>
-          <Button variant="ghost" size="sm" className="ml-auto" onClick={() => void refresh(true)} disabled={loading} title="Yeniden denetle">
-            <RefreshCw className={cn(loading && 'animate-spin')} /> Yeniden denetle
+          <h1 className="text-[16px] font-semibold">{t('shell.Sidebar.setup')}</h1>
+          <Button variant="ghost" size="sm" className="ml-auto" onClick={() => void refresh(true)} disabled={loading} title={t('shell.SetupView.recheck')}>
+            <RefreshCw className={cn(loading && 'animate-spin')} /> {t('shell.SetupView.recheck')}
           </Button>
         </div>
         <p className="mb-3 text-[12.5px] text-muted">
-          CodePartner'ın tam kapasite çalışması için gereken yerel bileşenler. Eksik olanları seçip tek tuşla indirip kurabilirsiniz. Her dosya sabit sürümüyle indirilir ve doğrulanır; Ollama ve Claude Code dışındakiler
-          yalnızca CodePartner'ın kendi klasörüne kurulur.
+          {t('shell.SetupView.intro')}
         </p>
         {status && (
           <div data-testid="setup-hardware" className="mb-3 flex flex-wrap gap-x-4 gap-y-1 rounded-md border border-border bg-panel-2 px-3 py-2 text-[11.5px] text-subtle">
-            <span>Ekran kartı: {status.hardware.gpu ? `${status.hardware.gpu} (${status.hardware.vramGB} GB)` : 'NVIDIA kart bulunamadı'}</span>
+            <span>{t('shell.SetupView.gpu')} {status.hardware.gpu ? `${status.hardware.gpu} (${status.hardware.vramGB} GB)` : t('shell.SetupView.noNvidia')}</span>
             <span>RAM: {status.hardware.ramGB} GB</span>
-            <span>Boş disk: {status.freeDiskGB !== null ? `${status.freeDiskGB} GB` : '—'}</span>
+            <span>{t('shell.SetupView.freeDisk')} {status.freeDiskGB !== null ? `${status.freeDiskGB} GB` : '—'}</span>
           </div>
         )}
 
@@ -102,13 +104,13 @@ export function SetupView() {
                     checked={c.state === 'missing' && sel.has(c.id)}
                     disabled={c.state !== 'missing' || running}
                     onChange={() => toggle(c.id)}
-                    aria-label={`${c.title} kurulsun`}
+                    aria-label={t('shell.SetupView.installAria', { title: c.title })}
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[13px] font-medium">{c.title}</span>
                       <StateBadge c={c} />
-                      {c.recommended && c.state !== 'installed' && <span className="text-[10.5px] text-accent">önerilen</span>}
+                      {c.recommended && c.state !== 'installed' && <span className="text-[10.5px] text-accent">{t('shell.SetupView.recommended')}</span>}
                       {c.state === 'missing' && c.downloadGB > 0 && <span className="ml-auto text-[11px] text-subtle">≈{gb(c.downloadGB)}</span>}
                     </div>
                     <div className="mt-0.5 text-[12px] text-muted">{c.purpose}</div>
@@ -116,20 +118,20 @@ export function SetupView() {
                       <div className="mt-0.5 text-[11px] text-subtle">
                         {c.detail}
                         {c.detail && c.license ? ' · ' : ''}
-                        {c.license && `Lisans: ${c.license}`}
+                        {c.license && t('shell.SetupView.license', { license: c.license })}
                       </div>
                     )}
                     {c.state === 'needs-login' && (
                       <Button size="sm" className="mt-1.5" data-testid="setup-claude-login" onClick={() => useClaudeLogin.getState().start('claudeai')}>
-                        <LogIn /> Claude ile giriş yap
+                        <LogIn /> {t('shell.SetupView.claudeLogin')}
                       </Button>
                     )}
-                    {queued && <div className="mt-1 text-[11px] text-subtle">Sırada…</div>}
-                    {isCur && !p && <div className="mt-1 text-[11px] text-accent">Kuruluyor…</div>}
+                    {queued && <div className="mt-1 text-[11px] text-subtle">{t('shell.SetupView.queued')}</div>}
+                    {isCur && !p && <div className="mt-1 text-[11px] text-accent">{t('shell.SetupView.installing')}</div>}
                     {isCur && p && p.done < p.total && <Bar p={p} />}
                     {r && (
                       <div data-testid={`setup-result-${c.id}`} className={cn('mt-1 text-[11.5px]', r.ok ? 'text-success' : 'text-danger')}>
-                        {r.ok ? '✔ Kuruldu' : `✖ ${r.error ?? 'Kurulamadı'}`}
+                        {r.ok ? `✔ ${t('shell.SetupView.installed')}` : `✖ ${r.error ?? t('shell.SetupView.failed')}`}
                       </div>
                     )}
                     {(isCur || lines.length > 0) && (
@@ -137,7 +139,7 @@ export function SetupView() {
                         {isCur && lines.length > 0 && openLog !== c.id && <div className="truncate font-mono text-[10.5px] text-subtle">{lines[lines.length - 1]}</div>}
                         {lines.length > 0 && (
                           <button className="text-[10.5px] text-accent hover:underline" onClick={() => setOpenLog(openLog === c.id ? null : c.id)}>
-                            {openLog === c.id ? 'Ayrıntıları gizle' : 'Ayrıntılar'}
+                            {openLog === c.id ? t('shell.SetupView.hideDetails') : t('shell.SetupView.details')}
                           </button>
                         )}
                         {openLog === c.id && (
@@ -157,20 +159,20 @@ export function SetupView() {
         <div className="sticky bottom-0 mt-3 flex items-center gap-2 border-t border-border bg-bg py-3">
           {running ? (
             <>
-              <span className="text-[12px] text-muted">Kuruluyor: {comps.find((c) => c.id === current)?.title ?? 'hazırlanıyor'}</span>
+              <span className="text-[12px] text-muted">{t('shell.SetupView.installingNow', { name: comps.find((c) => c.id === current)?.title ?? t('shell.SetupView.preparing') })}</span>
               <Button variant="danger" size="sm" className="ml-auto" data-testid="setup-cancel" onClick={() => void cancel()}>
-                <Square /> İptal
+                <Square /> {t('shell.SetupView.cancel')}
               </Button>
             </>
           ) : installable.length === 0 && status ? (
             <span data-testid="setup-all-done" className="text-[12.5px] text-success">
-              Kurulabilecek bütün bileşenler hazır.
+              {t('shell.SetupView.allDone')}
             </span>
           ) : (
             <>
-              <span className="text-[12px] text-muted">{sel.size ? `Toplam indirme ≈${gb(total)}` : 'Kurmak için bileşen seçin'}</span>
+              <span className="text-[12px] text-muted">{sel.size ? t('shell.SetupView.totalDownload', { size: gb(total) }) : t('shell.SetupView.pickToInstall')}</span>
               <Button className="ml-auto" data-testid="setup-install" disabled={!status || ![...sel].some((id) => installable.some((c) => c.id === id))} onClick={() => void install([...sel])}>
-                <Download /> Seçilenleri kur
+                <Download /> {t('shell.SetupView.installSelected')}
               </Button>
             </>
           )}
@@ -182,6 +184,7 @@ export function SetupView() {
 
 /** Sohbet ekranının üstünde: önerilen bileşen eksikse kısa uyarı (kapatılabilir) */
 export function SetupBanner() {
+  const t = useT()
   const status = useSetup((s) => s.status)
   const running = useSetup((s) => s.running)
   const dismiss = useSetup((s) => s.dismissPrompt)
@@ -193,13 +196,13 @@ export function SetupBanner() {
     <div data-testid="setup-banner" className="flex items-center gap-2 border-b border-warning/30 bg-warning/10 px-3 py-1.5 text-[12px]">
       <CircleAlert className="size-3.5 shrink-0 text-warning" />
       <span className="min-w-0 truncate">
-        Tam kapasite için {missing.length} bileşen eksik: {missing.map((c) => c.title.replace(/\s*\(.*\)$/, '')).join(', ')}
+        {t('shell.SetupView.bannerText', { n: missing.length, list: missing.map((c) => c.title.replace(/\s*\(.*\)$/, '')).join(', ') })}
       </span>
       <Button size="sm" className="ml-auto h-6" data-testid="setup-banner-open" onClick={() => openView('setup')}>
-        Kur
+        {t('shell.SetupView.bannerInstall')}
       </Button>
       <Button variant="ghost" size="sm" className="h-6" data-testid="setup-banner-dismiss" onClick={() => void dismiss()}>
-        Daha sonra
+        {t('shell.SetupView.bannerLater')}
       </Button>
     </div>
   )

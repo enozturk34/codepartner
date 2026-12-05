@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { AgentDetail, AgentView, BudgetApprovalRequest, BudgetStatus, CostBudget, UsageFilters, UsageRecordView, UsageSummary } from '@shared/types'
 import { call, errorMessage, subscribe } from '../lib/api'
 import { toast } from './toast'
+import { t } from '../lib/i18n'
 
 export type AgentsTab = 'agents' | 'usage' | 'budgets' | 'creative'
 export type DateRange = 'today' | '7d' | '30d' | 'all'
@@ -129,8 +130,8 @@ export const useAgents = create<AgentsState>((set, get) => ({
   async control(id, action) {
     try {
       const r = await call('agents:control', { id, action })
-      if (!r.ok) toast.info('Ajan artık çalışmıyor; işlem uygulanamadı.')
-      else if (action === 'retry') toast.success('Ajan yeniden başlatıldı.')
+      if (!r.ok) toast.info(t('agents.store.notRunning'))
+      else if (action === 'retry') toast.success(t('agents.store.restarted'))
       setTimeout(() => void get().refresh(), 300)
     } catch (err) {
       toast.error(errorMessage(err))
@@ -150,7 +151,7 @@ export const useAgents = create<AgentsState>((set, get) => ({
     try {
       await call('budgets:save', b)
       await get().loadBudgets()
-      toast.success('Bütçe kaydedildi.')
+      toast.success(t('agents.store.budgetSaved'))
       return true
     } catch (err) {
       toast.error(errorMessage(err))
@@ -230,7 +231,7 @@ export function startAgentEvents(): void {
     }
   })
   subscribe('budget:event', (ev) => {
-    if (ev.type === 'warning') toast.info(`Bütçe uyarısı — ${ev.message}`)
+    if (ev.type === 'warning') toast.info(t('agents.store.budgetWarning', { message: ev.message }))
     else if (ev.type === 'approval') {
       useAgents.setState((s) => ({ pendingBudgets: [...s.pendingBudgets.filter((p) => p.id !== ev.request.id), ev.request] }))
       toast.error(ev.request.reason)

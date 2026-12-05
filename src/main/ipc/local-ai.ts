@@ -16,6 +16,7 @@ import { createVideo, type VideoDeps } from '../video/video-service'
 import { findFfmpeg } from '../video/ffmpeg'
 import { readdir } from 'node:fs/promises'
 import { createLogger } from '../logger'
+import { mt } from '../agent/orchestrator/i18n'
 import { ollamaKey, type ResourceManager } from '../resources/manager'
 import type { LocalAiEvent, LocalAiStatus, TtsEngine, TtsResult, TtsStyle, VoiceStatus } from '@shared/types'
 
@@ -71,7 +72,7 @@ export function registerLocalAiIpc(router: IpcRouter, ctx: LocalAiContext): void
       )
       .then(() => ctx.emit({ type: 'pull-done', name, ok: true }))
       .catch((err: unknown) => {
-        const msg = ac.signal.aborted ? 'İptal edildi' : err instanceof Error ? err.message : String(err)
+        const msg = ac.signal.aborted ? mt('mm5.ai.cancelled') : err instanceof Error ? err.message : String(err)
         log.warn(`model indirilemedi ${name}: ${msg}`)
         ctx.emit({ type: 'pull-done', name, ok: false, error: msg })
       })
@@ -144,7 +145,7 @@ export function registerLocalAiIpc(router: IpcRouter, ctx: LocalAiContext): void
     const eng = o.engine ?? v.engine
     try {
       // Kullanıcının başlattığı önizleme/okuma: etkileşimli öncelik
-      const result = await tts.speak({ text, absPath: abs, engine: eng, style: eng === 'ahenk-cep' ? (o.style ?? v.style) : undefined, speed: o.speed ?? v.speed, steps: v.steps }, { priority: 'interactive', label: 'Sesli okuma / önizleme' })
+      const result = await tts.speak({ text, absPath: abs, engine: eng, style: eng === 'ahenk-cep' ? (o.style ?? v.style) : undefined, speed: o.speed ?? v.speed, steps: v.steps }, { priority: 'interactive', label: mt('mm5.ai.ttsLabel') })
       return { result, wavBase64: (await readFile(abs)).toString('base64') }
     } finally {
       await rm(abs, { force: true }).catch(() => {})
@@ -204,7 +205,7 @@ export function registerLocalAiIpc(router: IpcRouter, ctx: LocalAiContext): void
     return !!videoJob
   })
   router.handle('video:create', S['video:create'], async (req) => {
-    if (videoJob) throw Object.assign(new Error('Başka bir video hazırlanıyor'), { code: 'BUSY' })
+    if (videoJob) throw Object.assign(new Error(mt('mm5.ai.videoBusy')), { code: 'BUSY' })
     const ac = new AbortController()
     videoJob = ac
     try {
@@ -223,7 +224,7 @@ export function registerLocalAiIpc(router: IpcRouter, ctx: LocalAiContext): void
 
   router.handle('image:generate', S['image:generate'], async (req) => {
     const s = settings.get().image
-    const { png, result } = await ctx.comfy.generate({ width: s.width, height: s.height, steps: s.steps, ...req }, undefined, { priority: 'interactive', label: 'Görsel önizleme (Ayarlar)' })
+    const { png, result } = await ctx.comfy.generate({ width: s.width, height: s.height, steps: s.steps, ...req }, undefined, { priority: 'interactive', label: mt('mm5.ai.imageLabel') })
     return { result, pngBase64: png.toString('base64') }
   })
 }

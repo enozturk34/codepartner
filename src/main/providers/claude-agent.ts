@@ -20,9 +20,14 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import type { ClaudeRateLimit, ClaudeRateWindow } from '@shared/types'
 import { distroOfUncPath, getWslConfig, prepareWslCwd, toWslPath, wslBaseArgs } from '../wsl'
+import { mt } from '../agent/orchestrator/i18n'
 
 export const CLAUDE_INSTALL_URL = 'https://code.claude.com/docs/en/setup'
 /** Abonelik modu kapalıyken gösterilen gerekçe (9.7: abonelik uygunluk kontrolüyle açılabilir) */
+export function subscriptionDisabledReason(): string {
+  return mt('mm5.prov.subDisabled')
+}
+/** Türkçe (varsayılan) gerekçe; arayüze giden metin için subscriptionDisabledReason() kullanılır */
 export const SUBSCRIPTION_DISABLED_REASON =
   "Abonelik modu kapalı: Claude görevleri Anthropic API anahtarınızla (Windows DPAPI ile şifreli) çalışır. Claude aboneliğinizi kullanmak için Ayarlar → Claude Agent'ta abonelik modunu seçin; yalnızca uygunluk kontrolü geçerse açılır (Anthropic imzalı resmi Claude Code, kendi aboneliğinizle resmi giriş, Ticari Koşullar ve bireysel kullanım beyanı). CodePartner Claude giriş bilgilerinizi (OAuth token) okumaz veya saklamaz."
 
@@ -164,7 +169,7 @@ export async function claudeCliStatus(baseExec: ExecFn = defaultExec, configured
       auth = null
     }
   }
-  return { installed: true, path: p, version, auth, supportsEffort, ...(version ? {} : { error: 'Sürüm okunamadı' }) }
+  return { installed: true, path: p, version, auth, supportsEffort, ...(version ? {} : { error: mt('mm5.prov.cliVersionUnread') }) }
 }
 
 export type ClaudeLoginMode = 'claudeai' | 'console'
@@ -347,29 +352,29 @@ export function subscriptionCompliance(p: { cli: ClaudeCliStatus; signature: Sig
   const checks: ComplianceCheck[] = [
     {
       id: 'binary',
-      label: "Resmi ve değiştirilmemiş Claude Code ikili dosyası (Anthropic, PBC imzalı)",
+      label: mt('mm5.prov.cmp.binaryLabel'),
       pass: p.cli.installed && sigOk,
-      detail: !p.cli.installed ? 'CLI kurulu değil' : p.signature?.status === 'Unsupported' ? "Linux (WSL) ikili dosyasının imzası doğrulanamaz; WSL'de API anahtarı modunu kullanın" : p.signature ? `İmza: ${p.signature.status}${p.signature.subject ? ` — ${/CN="?([^",]+)/.exec(p.signature.subject)?.[1] ?? ''}` : ''}` : 'İmza okunamadı'
+      detail: !p.cli.installed ? mt('mm5.prov.cmp.cliMissing') : p.signature?.status === 'Unsupported' ? mt('mm5.prov.cmp.wslSig') : p.signature ? `${mt('mm5.prov.cmp.sigPrefix')}: ${p.signature.status}${p.signature.subject ? ` — ${/CN="?([^",]+)/.exec(p.signature.subject)?.[1] ?? ''}` : ''}` : mt('mm5.prov.cmp.sigUnread')
     },
     {
       id: 'login',
-      label: 'Kullanıcı resmi giriş akışıyla kendi Claude aboneliğine giriş yaptı',
+      label: mt('mm5.prov.cmp.loginLabel'),
       pass: loginOk,
-      detail: p.cli.auth ? (p.cli.auth.loggedIn ? `authMethod: ${p.cli.auth.authMethod ?? '?'}` : 'Giriş yapılmamış') : 'Giriş durumu okunamadı'
+      detail: p.cli.auth ? (p.cli.auth.loggedIn ? `authMethod: ${p.cli.auth.authMethod ?? '?'}` : mt('mm5.prov.cmp.notLoggedIn')) : mt('mm5.prov.cmp.loginUnread')
     },
     {
       id: 'commercial',
-      label: "Dağıtıcı Anthropic Ticari Koşullarını kabul etti (Claude Code'u ürün içinde çalıştırma koşulu)",
+      label: mt('mm5.prov.cmp.commercialLabel'),
       pass: p.attest.commercialTerms,
-      detail: p.attest.commercialTerms ? 'Kullanıcı/dağıtıcı beyanı' : 'Beyan yok — CodePartner bunu kendisi doğrulayamaz'
+      detail: p.attest.commercialTerms ? mt('mm5.prov.cmp.userDistDecl') : mt('mm5.prov.cmp.noDeclCannotVerify')
     },
     {
       id: 'own_account',
-      label: 'Kendi aboneliğinizle bireysel kullanım (kullanım başkası adına ödenmiyor, satılmıyor, aracılık edilmiyor)',
+      label: mt('mm5.prov.cmp.ownLabel'),
       pass: p.attest.ownAccount,
-      detail: p.attest.ownAccount ? 'Kullanıcı beyanı' : 'Beyan yok'
+      detail: p.attest.ownAccount ? mt('mm5.prov.cmp.userDecl') : mt('mm5.prov.cmp.noDecl')
     },
-    { id: 'no_tokens', label: "CodePartner Claude OAuth token'larını okumaz, dışa aktarmaz, saklamaz", pass: true, detail: 'Tasarım gereği (kaynak taraması testiyle doğrulanır)' }
+    { id: 'no_tokens', label: mt('mm5.prov.cmp.noTokensLabel'), pass: true, detail: mt('mm5.prov.cmp.byDesign') }
   ]
   return { allowed: checks.every((c) => c.pass), checks }
 }

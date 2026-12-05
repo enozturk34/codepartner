@@ -3,6 +3,7 @@ import type { ComputerStatus } from '@shared/types'
 import { call, errorMessage, subscribe } from '../lib/api'
 import { toast } from './toast'
 import { useApp } from './app'
+import { t } from '../lib/i18n'
 
 interface ComputerState {
   status: ComputerStatus | null
@@ -29,7 +30,7 @@ export const useComputer = create<ComputerState>((set, get) => ({
   async setEnabled(enabled, acknowledged) {
     try {
       useApp.getState().setSettings(await call('computer:setEnabled', { enabled, acknowledged }))
-      toast.info(enabled ? 'Bilgisayar kontrolü etkinleştirildi.' : 'Bilgisayar kontrolü kapatıldı; çalışan işlemler durduruldu.')
+      toast.info(enabled ? t('shell.computerStore.enabled') : t('shell.computerStore.disabled'))
       await get().refresh()
     } catch (err) {
       toast.error(errorMessage(err))
@@ -39,7 +40,7 @@ export const useComputer = create<ComputerState>((set, get) => ({
   async stop() {
     try {
       const r = await call('computer:stop')
-      toast.info(r.stopped ? `${r.stopped} görev durduruldu.` : 'Çalışan görev yok.')
+      toast.info(r.stopped ? t('shell.computerStore.stopped', { n: r.stopped }) : t('shell.computerStore.noneRunning'))
     } catch (err) {
       toast.error(errorMessage(err))
     }
@@ -68,6 +69,6 @@ export function startComputerEvents(): void {
   if (started) return
   started = true
   subscribe('computer:stopped', ({ stopped }) => {
-    toast.error(`Acil durdurma (Ctrl+Shift+Q): ${stopped} görev durduruldu.`)
+    toast.error(t('shell.computerStore.emergencyStop', { n: stopped }))
   })
 }

@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { CLAUDE_CODE_MODELS, CLAUDE_CODE_PROVIDER, PROVIDER_ID_RE, type AppSettings, type ModelRef } from '@shared/types'
+import { CLAUDE_CODE_MODELS, CLAUDE_CODE_PROVIDER, PROVIDER_ID_RE, type AppSettings, type ModelRef, type ProjectMemoryMode } from '@shared/types'
+import { DEFAULT_MEMORY_MODE, MEMORY_MODES } from './projectMemory'
 import { DEFAULT_ROUTING_WEIGHTS, type PinnableRole } from '@shared/routing-types'
 import { DEFAULT_PRIORITIES, RESOURCE_LIMITS } from '@shared/resource-types'
 import type { DeepPartial } from '@shared/ipc'
@@ -138,10 +139,23 @@ export const resourcesSchema = z.object({
   priorities: z.array(prioritySchema).length(5).refine((a) => new Set(a).size === 5, 'Öncelik sırası her sınıfı bir kez içermeli')
 })
 
+// Proje hafızası: mod kümesi çekirdek modülden gelir; paylaşılan tip ile eşitliği derleme anında denetlenir
+const _modesMatch: readonly ProjectMemoryMode[] = MEMORY_MODES
+const _modesMatchBack: readonly (typeof MEMORY_MODES)[number][] = [] as ProjectMemoryMode[]
+void _modesMatch
+void _modesMatchBack
+export const projectMemorySettingsSchema = z.object({
+  enabled: z.boolean(),
+  mode: z.enum(MEMORY_MODES),
+  autoUpdate: z.boolean(),
+  scaffoldNewProjects: z.boolean(),
+  handoffRatio: z.number().min(0).max(0.98)
+})
+
 export const notificationsSchema = z.object({ enabled: z.boolean(), completed: z.boolean(), approval: z.boolean(), question: z.boolean(), onlyWhenUnfocused: z.boolean() })
 
 export const settingsSchema = z.object({
-  ui: z.object({ fontSize: z.number().int().min(12).max(20) }),
+  ui: z.object({ fontSize: z.number().int().min(12).max(20), language: z.enum(['tr', 'en']) }),
   setup: z.object({ promptDismissedAt: z.number().int().nullable() }),
   update: z.object({ autoCheck: z.boolean() }),
   notifications: notificationsSchema,
@@ -178,6 +192,7 @@ export const settingsSchema = z.object({
   modes: modesSchema,
   resources: resourcesSchema,
   creative: creativeSettingsSchema,
+  projectMemory: projectMemorySettingsSchema,
   terminal: z.object({ defaultShell: shellIdSchema, fontSize: z.number().int().min(10).max(24), environment: z.enum(['windows', 'wsl']), wslDistro: wslDistroSchema }),
   providers: z.object({
     ollama: z.object({ enabled: z.boolean(), baseUrl: httpUrl }),
@@ -194,7 +209,7 @@ export const settingsSchema = z.object({
 }) satisfies z.ZodType<AppSettings, unknown>
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  ui: { fontSize: 14 },
+  ui: { fontSize: 14, language: 'tr' },
   setup: { promptDismissedAt: null },
   update: { autoCheck: true },
   // Uzun görevlerde pencere arka plandayken haber verir; kullanıcı bakıyorsa göstermez
@@ -239,6 +254,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     priorities: [...DEFAULT_PRIORITIES]
   },
   creative: { disabled: [], manual: {} },
+  // Proje hafızası: ek model çağrısı yapmaz; yazımlar moda göre (smart_auto: yalnızca düşük riskli) uygulanır
+  projectMemory: { enabled: true, mode: DEFAULT_MEMORY_MODE, autoUpdate: true, scaffoldNewProjects: true, handoffRatio: 0.85 },
   terminal: { defaultShell: 'powershell', fontSize: 13, environment: 'windows', wslDistro: '' },
   providers: {
     ollama: { enabled: true, baseUrl: 'http://localhost:11434' },

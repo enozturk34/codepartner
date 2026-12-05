@@ -13,7 +13,9 @@ import {
   type RoutingAnalysis,
   type RoutingCategory
 } from '@shared/routing-types'
+import type { MessageKey } from '@shared/i18n'
 import { estimateComplexity, matchCategories } from '../orchestrator/classify'
+import { mt } from '../orchestrator/i18n'
 
 // Sıra önemlidir: daha özgül kategoriler önce
 const RULES: Array<[RoutingCategory, RegExp]> = [
@@ -51,53 +53,55 @@ interface CategoryReq {
   engine: ModelCapKey | null
   /** Kategori için en düşük kademe */
   floor: QualityTier
-  output: string
+  /** Çeviri anahtarı (beklenen çıktı metni) */
+  output: MessageKey
   tools: string[]
-  /** Kurulumdan bağımsız olarak bu sürümde karşılığı olmayan yetenek */
-  never?: string
-  limitation?: string
+  /** Kurulumdan bağımsız olarak bu sürümde karşılığı olmayan yetenek (çeviri anahtarı) */
+  never?: MessageKey
+  /** Çeviri anahtarı */
+  limitation?: MessageKey
 }
 
 const CODE_TOOLS = ['read_file', 'search_in_files', 'write_file', 'edit_file', 'run_command']
 const READ_TOOLS = ['read_file', 'search_in_files', 'list_directory']
 
 export const CATEGORY_REQ: Record<RoutingCategory, CategoryReq> = {
-  complex_coding: { caps: ['tool_calling'], strengths: ['coding', 'reasoning'], engine: null, floor: 'strong', output: 'Kod değişiklikleri, testler ve değişiklik raporu', tools: CODE_TOOLS },
-  routine_coding: { caps: ['tool_calling'], strengths: ['coding'], engine: null, floor: 'light', output: 'Kod değişiklikleri ve kısa rapor', tools: CODE_TOOLS },
-  debugging: { caps: ['tool_calling'], strengths: ['coding', 'reasoning'], engine: null, floor: 'light', output: 'Hata nedeni, düzeltme ve doğrulama', tools: CODE_TOOLS },
-  refactoring: { caps: ['tool_calling'], strengths: ['coding'], engine: null, floor: 'light', output: 'Davranışı koruyan kod değişiklikleri', tools: CODE_TOOLS },
-  architecture: { caps: ['tool_calling'], strengths: ['architecture', 'reasoning'], engine: null, floor: 'strong', output: 'Mimari rapor (dosya yollarıyla)', tools: READ_TOOLS },
-  code_review: { caps: ['tool_calling'], strengths: ['coding', 'reasoning'], engine: null, floor: 'standard', output: 'Önem sırasına göre bulgular (dosya/satır)', tools: [...READ_TOOLS, 'git_diff'] },
-  testing: { caps: ['tool_calling'], strengths: ['coding'], engine: null, floor: 'light', output: 'Test sonuçları / yeni testler', tools: ['read_file', 'run_command', 'write_file'] },
-  creative_direction: { caps: ['tool_calling'], strengths: ['reasoning'], engine: null, floor: 'standard', output: 'Konsept, yön ve gerekçeler', tools: READ_TOOLS },
-  ui_ux: { caps: ['tool_calling'], strengths: ['coding'], engine: null, floor: 'standard', output: 'Arayüz kodu ve tasarım kararları', tools: CODE_TOOLS },
-  graphic_design: { caps: ['tool_calling'], strengths: ['reasoning'], engine: 'image_generation', floor: 'light', output: 'Proje içinde görsel dosyaları', tools: ['generate_image'] },
-  image_prompt_engineering: { caps: [], strengths: ['reasoning'], engine: null, floor: 'light', output: 'Görsel üretim istemleri', tools: [] },
-  motion_design: { caps: ['tool_calling'], strengths: [], engine: null, floor: 'standard', output: 'Hareketli grafik', tools: [], never: 'Kurulu motion design aracı/modeli yok (CSS/JS animasyonu kodlama görevi olarak yapılabilir)' },
-  animation: { caps: ['tool_calling'], strengths: ['coding'], engine: null, floor: 'standard', output: 'Kod tabanlı animasyon (CSS/JS/Canvas)', tools: CODE_TOOLS, limitation: 'Animasyon üretim modeli yok: kod tabanlı animasyon (CSS/JS/Canvas) olarak yapılır' },
-  web_research: { caps: ['tool_calling'], strengths: ['research'], engine: null, floor: 'standard', output: 'Kaynaklı araştırma raporu', tools: ['browser_navigate'] },
-  deep_research: { caps: ['tool_calling'], strengths: ['research', 'reasoning'], engine: null, floor: 'strong', output: 'Kapsamlı araştırma raporu', tools: READ_TOOLS },
-  technical_research: { caps: ['tool_calling'], strengths: ['research'], engine: null, floor: 'light', output: 'Dosya yollarıyla desteklenmiş teknik rapor', tools: READ_TOOLS },
-  data_analysis: { caps: ['tool_calling'], strengths: ['reasoning'], engine: null, floor: 'standard', output: 'Analiz raporu ve gerekirse betik/çıktı', tools: ['read_file', 'run_command', 'write_file'] },
-  document_analysis: { caps: ['tool_calling'], strengths: ['research'], engine: null, floor: 'standard', output: 'Doküman özeti ve bulgular', tools: READ_TOOLS },
-  image_generation: { caps: ['tool_calling'], strengths: [], engine: 'image_generation', floor: 'light', output: 'Proje içinde görsel dosyaları', tools: ['generate_image'] },
-  image_editing: { caps: ['tool_calling'], strengths: [], engine: 'image_editing', floor: 'light', output: 'Düzenlenmiş görsel', tools: [] },
-  video_generation: { caps: ['tool_calling'], strengths: [], engine: 'video_generation', floor: 'light', output: 'Proje içinde anlatımlı MP4 video', tools: ['create_video'], limitation: 'Metinden video modeli yok: anlatımlı video (görsel + Türkçe ses + FFmpeg) üretilir' },
-  tts: { caps: ['tool_calling'], strengths: [], engine: 'tts', floor: 'light', output: 'Proje içinde WAV ses dosyası', tools: ['text_to_speech'] },
-  asr: { caps: [], strengths: [], engine: 'asr', floor: 'light', output: 'Transkript', tools: [] },
-  music_generation: { caps: [], strengths: [], engine: 'music', floor: 'light', output: 'Müzik dosyası', tools: [] },
-  sound_effects: { caps: [], strengths: [], engine: null, floor: 'light', output: 'Ses efekti dosyası', tools: [], never: 'Kurulu ses efekti üretim modeli yok' }
+  complex_coding: { caps: ['tool_calling'], strengths: ['coding', 'reasoning'], engine: null, floor: 'strong', output: 'mm1.an.out.complex_coding', tools: CODE_TOOLS },
+  routine_coding: { caps: ['tool_calling'], strengths: ['coding'], engine: null, floor: 'light', output: 'mm1.an.out.routine_coding', tools: CODE_TOOLS },
+  debugging: { caps: ['tool_calling'], strengths: ['coding', 'reasoning'], engine: null, floor: 'light', output: 'mm1.an.out.debugging', tools: CODE_TOOLS },
+  refactoring: { caps: ['tool_calling'], strengths: ['coding'], engine: null, floor: 'light', output: 'mm1.an.out.refactoring', tools: CODE_TOOLS },
+  architecture: { caps: ['tool_calling'], strengths: ['architecture', 'reasoning'], engine: null, floor: 'strong', output: 'mm1.an.out.architecture', tools: READ_TOOLS },
+  code_review: { caps: ['tool_calling'], strengths: ['coding', 'reasoning'], engine: null, floor: 'standard', output: 'mm1.an.out.code_review', tools: [...READ_TOOLS, 'git_diff'] },
+  testing: { caps: ['tool_calling'], strengths: ['coding'], engine: null, floor: 'light', output: 'mm1.an.out.testing', tools: ['read_file', 'run_command', 'write_file'] },
+  creative_direction: { caps: ['tool_calling'], strengths: ['reasoning'], engine: null, floor: 'standard', output: 'mm1.an.out.creative_direction', tools: READ_TOOLS },
+  ui_ux: { caps: ['tool_calling'], strengths: ['coding'], engine: null, floor: 'standard', output: 'mm1.an.out.ui_ux', tools: CODE_TOOLS },
+  graphic_design: { caps: ['tool_calling'], strengths: ['reasoning'], engine: 'image_generation', floor: 'light', output: 'mm1.an.out.imageFiles', tools: ['generate_image'] },
+  image_prompt_engineering: { caps: [], strengths: ['reasoning'], engine: null, floor: 'light', output: 'mm1.an.out.image_prompt_engineering', tools: [] },
+  motion_design: { caps: ['tool_calling'], strengths: [], engine: null, floor: 'standard', output: 'mm1.an.out.motion_design', tools: [], never: 'mm1.an.never.motion' },
+  animation: { caps: ['tool_calling'], strengths: ['coding'], engine: null, floor: 'standard', output: 'mm1.an.out.animation', tools: CODE_TOOLS, limitation: 'mm1.an.lim.animation' },
+  web_research: { caps: ['tool_calling'], strengths: ['research'], engine: null, floor: 'standard', output: 'mm1.an.out.web_research', tools: ['browser_navigate'] },
+  deep_research: { caps: ['tool_calling'], strengths: ['research', 'reasoning'], engine: null, floor: 'strong', output: 'mm1.an.out.deep_research', tools: READ_TOOLS },
+  technical_research: { caps: ['tool_calling'], strengths: ['research'], engine: null, floor: 'light', output: 'mm1.an.out.technical_research', tools: READ_TOOLS },
+  data_analysis: { caps: ['tool_calling'], strengths: ['reasoning'], engine: null, floor: 'standard', output: 'mm1.an.out.data_analysis', tools: ['read_file', 'run_command', 'write_file'] },
+  document_analysis: { caps: ['tool_calling'], strengths: ['research'], engine: null, floor: 'standard', output: 'mm1.an.out.document_analysis', tools: READ_TOOLS },
+  image_generation: { caps: ['tool_calling'], strengths: [], engine: 'image_generation', floor: 'light', output: 'mm1.an.out.imageFiles', tools: ['generate_image'] },
+  image_editing: { caps: ['tool_calling'], strengths: [], engine: 'image_editing', floor: 'light', output: 'mm1.an.out.image_editing', tools: [] },
+  video_generation: { caps: ['tool_calling'], strengths: [], engine: 'video_generation', floor: 'light', output: 'mm1.an.out.video_generation', tools: ['create_video'], limitation: 'mm1.an.lim.video' },
+  tts: { caps: ['tool_calling'], strengths: [], engine: 'tts', floor: 'light', output: 'mm1.an.out.tts', tools: ['text_to_speech'] },
+  asr: { caps: [], strengths: [], engine: 'asr', floor: 'light', output: 'mm1.an.out.asr', tools: [] },
+  music_generation: { caps: [], strengths: [], engine: 'music', floor: 'light', output: 'mm1.an.out.music_generation', tools: [] },
+  sound_effects: { caps: [], strengths: [], engine: null, floor: 'light', output: 'mm1.an.out.sound_effects', tools: [], never: 'mm1.an.never.sfx' }
 }
 
-const ENGINE_HINT: Partial<Record<ModelCapKey, string>> = {
-  image_generation: 'Ayarlar → Görsel üretimi (ComfyUI + Z-Image Turbo)',
-  video_generation: 'Ayarlar → Video üretimi (FFmpeg + Türkçe ses)',
-  tts: 'Ayarlar → Ses (Türkçe TTS)',
-  image_editing: 'Kurulu görsel düzenleme iş akışı yok',
-  asr: 'Kurulu konuşma tanıma (ASR) modeli yok',
-  music: 'Kurulu müzik üretim modeli yok'
+const ENGINE_HINT: Partial<Record<ModelCapKey, MessageKey>> = {
+  image_generation: 'mm1.an.hint.image_generation',
+  video_generation: 'mm1.an.hint.video_generation',
+  tts: 'mm1.an.hint.tts',
+  image_editing: 'mm1.an.hint.image_editing',
+  asr: 'mm1.an.hint.asr',
+  music: 'mm1.an.hint.music'
 }
-export const engineHint = (k: ModelCapKey): string => ENGINE_HINT[k] ?? 'Kurulu motor yok'
+export const engineHint = (k: ModelCapKey): string => mt(ENGINE_HINT[k] ?? 'mm1.an.hint.none')
 
 const rank = (t: QualityTier): number => QUALITY_TIERS.indexOf(t)
 export const maxTier = (a: QualityTier, b: QualityTier): QualityTier => (rank(a) >= rank(b) ? a : b)
@@ -171,13 +175,13 @@ export function analyzeTask(i: AnalyzeInput): RoutingAnalysis {
   const signals = [...matched.signals]
   if (i.role) {
     category = roleCategory(i.role, i.capability, text, complex)
-    signals.push(`rol: ${i.role}${i.capability ? `, yetenek: ${i.capability}` : ''}`)
+    signals.push(i.capability ? mt('mm1.an.sigRoleCap', { role: i.role, cap: i.capability }) : mt('mm1.an.sigRole', { role: i.role }))
   } else {
     category = matched.category ?? 'technical_research'
     // Çok parçalı büyük yazılım işi: test/hata/arayüz sözcükleri geçse de bütün iş karmaşık kodlamadır
     if (complex && (groupOf(category) === 'software' || category === 'ui_ux') && category !== 'architecture' && category !== 'code_review') category = 'complex_coding'
   }
-  signals.push(`karmaşıklık: ${complexity}`)
+  signals.push(mt('mm1.an.sigComplexity', { complexity }))
   const req = CATEGORY_REQ[category]
   const requiredCaps = new Set<ModelCapKey>(req.caps)
   if (!i.toolsEnabled) requiredCaps.delete('tool_calling')
@@ -190,10 +194,10 @@ export function analyzeTask(i: AnalyzeInput): RoutingAnalysis {
   const extra = complex ? 20_000 : complexity === 'moderate' ? 8_000 : 3_000
   const outTokens = complex ? 6_000 : complexity === 'moderate' ? 3_000 : 1_500
   const limitations: string[] = []
-  if (req.limitation) limitations.push(req.limitation)
+  if (req.limitation) limitations.push(mt(req.limitation))
   const capOf = (id: CapabilityId): CapabilityStatus | undefined => i.systemCaps?.find((c) => c.id === id)
   if (category === 'web_research' && i.systemCaps && !capOf('web_browser')?.available) {
-    limitations.push('Web erişimi (tarayıcı) kapalı: araştırma proje dosyaları ve modelin bilgisiyle sınırlı kalır (Ayarlar → Computer Use → tarayıcı)')
+    limitations.push(mt('mm1.an.lim.web'))
   }
   return {
     category,
@@ -206,13 +210,13 @@ export function analyzeTask(i: AnalyzeInput): RoutingAnalysis {
     estimatedInputTokens: i.historyTokens + taskTokens + 6_000 + extra,
     requiredContextTokens: i.historyTokens + taskTokens + 6_000,
     estimatedOutputTokens: outTokens,
-    expectedOutput: req.output,
+    expectedOutput: mt(req.output),
     tools: i.toolsEnabled ? req.tools : [],
     privacy: i.preferLocal ? 'local_only' : 'cloud_allowed',
     latency: i.latency,
     quality: i.quality,
     budgetUsd: i.budgetUsd,
-    unsupportedReason: req.never ?? null,
+    unsupportedReason: req.never ? mt(req.never) : null,
     limitations,
     signals
   }

@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { createTwoFilesPatch } from 'diff'
 import { call } from '../../lib/api'
 import { cn } from '../../lib/utils'
+import { t, useT } from '../../lib/i18n'
 
 /** Unified diff metnini satır renklendirmesiyle gösterir. */
 export function DiffText({ diff, maxLines = 400 }: { diff: string; maxLines?: number }) {
+  const t = useT()
   const lines = useMemo(() => diff.split('\n').filter((l) => !l.startsWith('===') && !l.startsWith('Index:')), [diff])
   const shown = lines.slice(0, maxLines)
   return (
@@ -28,7 +30,7 @@ export function DiffText({ diff, maxLines = 400 }: { diff: string; maxLines?: nu
           {l || ' '}
         </div>
       ))}
-      {lines.length > maxLines && <div className="px-3 py-1 text-subtle">… {lines.length - maxLines} satır daha (editörde açın)</div>}
+      {lines.length > maxLines && <div className="px-3 py-1 text-subtle">{t('chat1.DiffView.moreLines', { n: lines.length - maxLines })}</div>}
     </div>
   )
 }
@@ -43,10 +45,10 @@ export function ChangeDiff({ diff, fileChangeId }: { diff?: string; fileChangeId
       .then((c) => {
         if (!alive) return
         if (c.op === 'rename') setText(`${c.path} → ${c.newPath}`)
-        else if (c.before === null && c.after === null) setText('(içerik günlüğe kaydedilmemiş)')
+        else if (c.before === null && c.after === null) setText(t('chat1.DiffView.noContentLogged'))
         else setText(createTwoFilesPatch(c.before === null ? '/dev/null' : `a/${c.path}`, c.after === null ? '/dev/null' : `b/${c.path}`, c.before ?? '', c.after ?? '', '', '', { context: 3 }))
       })
-      .catch(() => alive && setText('(değişiklik kaydı bulunamadı)'))
+      .catch(() => alive && setText(t('chat1.DiffView.changeNotFound')))
     return () => {
       alive = false
     }

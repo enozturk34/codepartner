@@ -3,6 +3,7 @@
 // modelin planı geçersiz olduğunda kontrollü bir yedek analiz sunmak.
 import type { CapabilityId, CapabilityStatus, Complexity, OrchestratorCategory, TaskAnalysis } from '@shared/orchestrator-types'
 import { CATEGORY_CAPABILITIES, toolsOf } from './capabilities'
+import { mt } from './i18n'
 
 // Sıra önemlidir: daha özgül kategoriler önce
 const RULES: Array<[OrchestratorCategory, RegExp]> = [
@@ -103,9 +104,9 @@ function expectedOutputFor(c: OrchestratorCategory): string {
   switch (c) {
     case 'research':
     case 'architecture':
-      return 'Dosya yollarıyla desteklenmiş yazılı rapor'
+      return mt('mm1.cl.out.report')
     case 'documentation':
-      return 'Güncellenmiş/oluşturulmuş doküman dosyaları'
+      return mt('mm1.cl.out.docs')
     case 'image_generation':
     case 'graphic_design':
     case 'ad_creative':
@@ -113,21 +114,21 @@ function expectedOutputFor(c: OrchestratorCategory): string {
     case 'brand_design':
     case 'image_editing':
     case 'style_transfer':
-      return 'Proje içinde üretilmiş görsel dosyaları'
+      return mt('mm1.cl.out.images')
     case 'motion_design':
-      return 'Proje içinde koddan oluşturulmuş kareler veya MP4'
+      return mt('mm1.cl.out.motion')
     case 'creative_analysis':
-      return 'Görselin kompozisyon değerlendirmesi ve düzeltme önerileri'
+      return mt('mm1.cl.out.creativeAnalysis')
     case 'text_to_speech':
-      return 'Proje içinde WAV ses dosyası'
+      return mt('mm1.cl.out.tts')
     case 'video_generation':
-      return 'Proje içinde anlatımlı MP4 video'
+      return mt('mm1.cl.out.video')
     case 'data_analysis':
-      return 'Analiz raporu ve gerekirse betik/çıktı dosyaları'
+      return mt('mm1.cl.out.data')
     case 'computer_use':
-      return 'Uygulama/tarayıcıda yapılan işlemlerin raporu'
+      return mt('mm1.cl.out.computer')
     default:
-      return 'Kod değişiklikleri ve kısa değişiklik raporu'
+      return mt('mm1.cl.out.code')
   }
 }
 

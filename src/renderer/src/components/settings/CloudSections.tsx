@@ -6,12 +6,14 @@ import { useModels } from '../../stores/models'
 import { toast } from '../../stores/toast'
 import { call, errorMessage } from '../../lib/api'
 import { cn } from '../../lib/utils'
+import { useT } from '../../lib/i18n'
 import { Button } from '../ui/button'
 import { Badge, ConfirmDialog, Input, Switch } from '../ui/primitives'
 import { Card, Row, Segmented, Title } from './parts'
 
 /** Anahtar alanı: değer yalnızca kaydetme anında main process'e gider; sonra temizlenir ve geri okunamaz. */
 function KeyField({ hasKey, onSave, onClear, testId }: { hasKey: boolean; onSave(key: string): Promise<boolean>; onClear(): void; testId?: string }) {
+  const t = useT()
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
   return (
@@ -19,14 +21,14 @@ function KeyField({ hasKey, onSave, onClear, testId }: { hasKey: boolean; onSave
       <div className="flex items-center gap-2">
         {hasKey ? (
           <Badge tone="ok">
-            <ShieldCheck className="size-3" /> Anahtar kayıtlı (şifreli)
+            <ShieldCheck className="size-3" /> {t('set1.Cloud.keySaved')}
           </Badge>
         ) : (
-          <Badge tone="warn">Anahtar yok</Badge>
+          <Badge tone="warn">{t('set1.Cloud.noKey')}</Badge>
         )}
         {hasKey && (
           <Button size="sm" variant="ghost" onClick={onClear}>
-            <X /> Kaldır
+            <X /> {t('set1.Cloud.remove')}
           </Button>
         )}
       </div>
@@ -47,12 +49,12 @@ function KeyField({ hasKey, onSave, onClear, testId }: { hasKey: boolean; onSave
           spellCheck={false}
           value={key}
           onChange={(e) => setKey(e.target.value)}
-          placeholder={hasKey ? 'Yeni anahtarla değiştir…' : 'API anahtarı'}
+          placeholder={hasKey ? t('set1.Cloud.replaceKeyPh') : t('set1.Cloud.apiKeyPh')}
           className="font-mono"
           data-testid={testId}
         />
         <Button type="submit" variant="primary" disabled={!key.trim() || busy}>
-          <KeyRound /> {busy ? 'Doğrulanıyor…' : 'Kaydet ve doğrula'}
+          <KeyRound /> {busy ? t('set1.Cloud.verifying') : t('set1.Cloud.saveVerify')}
         </Button>
       </form>
     </div>
@@ -61,6 +63,7 @@ function KeyField({ hasKey, onSave, onClear, testId }: { hasKey: boolean; onSave
 
 // ---------------- OpenRouter ----------------
 export function OpenRouterSection() {
+  const t = useT()
   const settings = useApp((s) => s.settings)
   const update = useApp((s) => s.updateSettings)
   const info = useApp((s) => s.info)
@@ -78,9 +81,9 @@ export function OpenRouterSection() {
 
   return (
     <>
-      <Title desc="OpenRouter üzerinden yüzlerce bulut modeline erişin. Bulut modeline geçişte konuşma ve araç çıktıları OpenRouter'a gönderilir; her geçişte onayınız istenir.">OpenRouter</Title>
+      <Title desc={t('set1.Cloud.orDesc')}>OpenRouter</Title>
       <Card>
-        <Row label="OpenRouter'ı kullan">
+        <Row label={t('set1.Cloud.orUse')}>
           <Switch
             checked={conf.enabled}
             onCheckedChange={async (v) => {
@@ -89,8 +92,8 @@ export function OpenRouterSection() {
           />
         </Row>
         <div className="border-b border-border py-3.5">
-          <div className="mb-2 text-[13px] font-medium">API anahtarı</div>
-          {!info?.encryptionAvailable && <div className="mb-2 text-[12px] text-danger">İşletim sistemi şifrelemesi kullanılamıyor; anahtar kaydedilemez.</div>}
+          <div className="mb-2 text-[13px] font-medium">{t('set1.Cloud.apiKey')}</div>
+          {!info?.encryptionAvailable && <div className="mb-2 text-[12px] text-danger">{t('set1.Cloud.noEncryption')}</div>}
           <KeyField
             testId="openrouter-key"
             hasKey={!!st?.hasKey}
@@ -99,7 +102,7 @@ export function OpenRouterSection() {
                 const r = await call('providers:setKey', { providerId: 'openrouter', key })
                 setKeyInfo(r.keyInfo ?? null)
                 if (r.warning) toast.error(r.warning)
-                else toast.success('OpenRouter anahtarı doğrulandı ve şifreli olarak kaydedildi.')
+                else toast.success(t('set1.Cloud.orKeyVerified'))
                 await refresh(true)
                 return true
               } catch (err) {
@@ -115,26 +118,26 @@ export function OpenRouterSection() {
           />
           {keyInfo && (
             <div className="mt-2 text-[12px] text-muted" data-testid="key-info">
-              {keyInfo.label && <>Anahtar: {keyInfo.label} · </>}
-              Kullanım: ${(keyInfo.usage ?? 0).toFixed(4)}
-              {keyInfo.limit != null ? ` / limit $${keyInfo.limit}` : ' · limitsiz'}
-              {keyInfo.isFreeTier ? ' · ücretsiz katman' : ''}
+              {keyInfo.label && <>{t('set1.Cloud.keyInfoLabel', { label: keyInfo.label })}</>}
+              {t('set1.Cloud.keyInfoUsage', { usage: (keyInfo.usage ?? 0).toFixed(4) })}
+              {keyInfo.limit != null ? t('set1.Cloud.keyInfoLimit', { limit: keyInfo.limit }) : t('set1.Cloud.keyInfoUnlimited')}
+              {keyInfo.isFreeTier ? t('set1.Cloud.keyInfoFree') : ''}
             </div>
           )}
-          <div className="mt-2 text-[11.5px] text-subtle">Anahtar Windows DPAPI ile şifrelenir; arayüze, loglara veya model istemlerine hiçbir zaman yazılmaz.</div>
+          <div className="mt-2 text-[11.5px] text-subtle">{t('set1.Cloud.keyNote')}</div>
         </div>
-        <Row label="Model kataloğu" desc={orCatalog ? `${orCatalog.length} model (${free} ücretsiz, openrouter/free yönlendiricisi dahil). Liste API'den alınır, 6 saatte bir yenilenir.` : 'Henüz alınmadı.'}>
+        <Row label={t('set1.Cloud.catalog')} desc={orCatalog ? t('set1.Cloud.catalogDesc', { count: orCatalog.length, free }) : t('set1.Cloud.catalogNotLoaded')}>
           <div className="flex gap-2">
             <Button size="sm" onClick={() => void loadCatalog(true)} disabled={orLoading}>
-              <RefreshCw className={cn(orLoading && 'animate-spin')} /> Yenile
+              <RefreshCw className={cn(orLoading && 'animate-spin')} /> {t('set1.Cloud.refresh')}
             </Button>
-            <Button size="sm" variant="primary" onClick={() => setBrowserOpen(true)} disabled={!st?.hasKey} title={st?.hasKey ? undefined : 'Önce API anahtarı ekleyin'}>
-              <Library /> Kataloğu aç
+            <Button size="sm" variant="primary" onClick={() => setBrowserOpen(true)} disabled={!st?.hasKey} title={st?.hasKey ? undefined : t('set1.Cloud.addKeyFirst')}>
+              <Library /> {t('set1.Cloud.openCatalog')}
             </Button>
           </div>
         </Row>
         <div className="py-3.5">
-          <div className="text-[13px] font-medium">API adresi</div>
+          <div className="text-[13px] font-medium">{t('set1.Cloud.apiUrl')}</div>
           <div className="mt-2 flex gap-2">
             <Input value={url} onChange={(e) => setUrl(e.target.value)} className="font-mono" data-testid="openrouter-url" />
             <Button
@@ -148,10 +151,10 @@ export function OpenRouterSection() {
                 }
               }}
             >
-              Kaydet
+              {t('set1.Common.save')}
             </Button>
           </div>
-          <div className="mt-1 text-[11px] text-subtle">Varsayılan: https://openrouter.ai/api/v1</div>
+          <div className="mt-1 text-[11px] text-subtle">{t('set1.Cloud.defaultUrl')}</div>
         </div>
       </Card>
     </>
@@ -162,6 +165,7 @@ export function OpenRouterSection() {
 const emptyModel = (): CustomModelSpec => ({ id: '', tools: false, vision: false, streaming: true })
 
 function CustomProviderForm({ initial, onDone }: { initial?: CustomProvider; onDone(): void }) {
+  const t = useT()
   const [name, setName] = useState(initial?.name ?? '')
   const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? '')
   const [locality, setLocality] = useState<'local' | 'cloud'>(initial?.locality ?? 'cloud')
@@ -186,7 +190,7 @@ function CustomProviderForm({ initial, onDone }: { initial?: CustomProvider; onD
             models: models.filter((m) => m.id.trim()).map((m) => ({ ...m, id: m.id.trim() })),
             ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {})
           })
-          toast.success('Sağlayıcı kaydedildi.')
+          toast.success(t('set1.Cloud.providerSaved'))
           onDone()
         } catch (err) {
           toast.error(errorMessage(err))
@@ -197,8 +201,8 @@ function CustomProviderForm({ initial, onDone }: { initial?: CustomProvider; onD
     >
       <div className="grid grid-cols-2 gap-3">
         <label className="text-[12px] text-muted">
-          Sağlayıcı adı
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="ör. Şirket vLLM sunucusu" className="mt-1" required />
+          {t('set1.Cloud.providerName')}
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('set1.Cloud.providerNamePh')} className="mt-1" required />
         </label>
         <label className="text-[12px] text-muted">
           API Base URL
@@ -214,17 +218,17 @@ function CustomProviderForm({ initial, onDone }: { initial?: CustomProvider; onD
           />
         </label>
         <label className="text-[12px] text-muted">
-          API anahtarı {initial?.hasKey && <span className="text-ok">(kayıtlı — boş bırakılırsa korunur)</span>}
-          <Input type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="isteğe bağlı" className="mt-1 font-mono" />
+          {t('set1.Cloud.apiKey')} {initial?.hasKey && <span className="text-ok">{t('set1.Cloud.keptIfEmpty')}</span>}
+          <Input type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={t('set1.Cloud.optionalPh')} className="mt-1 font-mono" />
         </label>
         <div className="text-[12px] text-muted">
-          Konum
+          {t('set1.Cloud.location')}
           <div className="mt-1">
             <Segmented<'local' | 'cloud'>
               value={locality}
               options={[
-                { value: 'local', label: 'Yerel (bilgisayarım/ağım)' },
-                { value: 'cloud', label: 'Bulut' }
+                { value: 'local', label: t('set1.Cloud.localityLocal') },
+                { value: 'cloud', label: t('set1.Cloud.cloud') }
               ]}
               onChange={setLocality}
             />
@@ -232,22 +236,22 @@ function CustomProviderForm({ initial, onDone }: { initial?: CustomProvider; onD
         </div>
       </div>
       <div>
-        <div className="mb-1 text-[12px] text-muted">Modeller ve yetenekleri (sağlayıcı bildirmediği için sizin beyanınız esas alınır)</div>
+        <div className="mb-1 text-[12px] text-muted">{t('set1.Cloud.modelsHint')}</div>
         <div className="space-y-1.5">
           {models.map((m, i) => (
             <div key={i} className="flex flex-wrap items-center gap-2">
-              <Input value={m.id} onChange={(e) => setM(i, { id: e.target.value })} placeholder="model ID" className="w-64 font-mono" />
+              <Input value={m.id} onChange={(e) => setM(i, { id: e.target.value })} placeholder={t('set1.Cloud.modelIdPh')} className="w-64 font-mono" />
               <Input
                 type="number"
                 value={m.contextWindow ?? ''}
                 onChange={(e) => setM(i, { contextWindow: e.target.value ? Number(e.target.value) : undefined })}
-                placeholder="bağlam (token)"
+                placeholder={t('set1.Cloud.contextPh')}
                 className="w-32"
               />
               {(['tools', 'vision', 'streaming'] as const).map((k) => (
                 <label key={k} className="flex items-center gap-1 text-[12px] text-muted">
                   <input type="checkbox" checked={m[k]} onChange={(e) => setM(i, { [k]: e.target.checked })} />
-                  {k === 'tools' ? 'Tool calling' : k === 'vision' ? 'Görsel' : 'Streaming'}
+                  {k === 'tools' ? 'Tool calling' : k === 'vision' ? t('set1.Cloud.vision') : 'Streaming'}
                 </label>
               ))}
               {models.length > 1 && (
@@ -259,15 +263,15 @@ function CustomProviderForm({ initial, onDone }: { initial?: CustomProvider; onD
           ))}
         </div>
         <Button type="button" size="sm" variant="ghost" className="mt-1" onClick={() => setModels([...models, emptyModel()])}>
-          <Plus /> Model ekle
+          <Plus /> {t('set1.Cloud.addModel')}
         </Button>
       </div>
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onDone}>
-          Vazgeç
+          {t('set1.Common.cancel')}
         </Button>
         <Button type="submit" variant="primary" disabled={busy}>
-          Kaydet
+          {t('set1.Common.save')}
         </Button>
       </div>
     </form>
@@ -275,6 +279,7 @@ function CustomProviderForm({ initial, onDone }: { initial?: CustomProvider; onD
 }
 
 export function CustomProvidersPanel() {
+  const t = useT()
   const { customs, loadCustoms, refresh, statuses } = useModels()
   const [editing, setEditing] = useState<CustomProvider | 'new' | null>(null)
   const [removing, setRemoving] = useState<CustomProvider | null>(null)
@@ -291,12 +296,12 @@ export function CustomProvidersPanel() {
     <div className="rounded-lg border border-border bg-panel p-4">
       <div className="flex items-center justify-between">
         <div>
-          <div className="text-[14px] font-semibold">Özel OpenAI uyumlu sağlayıcılar</div>
-          <div className="text-[12px] text-muted">vLLM, llama.cpp sunucusu, şirket içi ağ geçitleri veya OpenAI uyumlu herhangi bir API.</div>
+          <div className="text-[14px] font-semibold">{t('set1.Cloud.customTitle')}</div>
+          <div className="text-[12px] text-muted">{t('set1.Cloud.customDesc')}</div>
         </div>
         {editing === null && (
           <Button size="sm" onClick={() => setEditing('new')}>
-            <Plus /> Sağlayıcı ekle
+            <Plus /> {t('set1.Cloud.addProvider')}
           </Button>
         )}
       </div>
@@ -306,8 +311,8 @@ export function CustomProvidersPanel() {
           <div key={c.id} className="mt-3 flex items-center gap-2 rounded-md bg-panel-2 px-3 py-2 text-[12.5px]">
             <span className={cn('size-2 rounded-full', st?.connected ? 'bg-ok' : 'bg-subtle')} />
             <span className="font-medium">{c.name}</span>
-            <Badge tone={c.locality === 'cloud' ? 'warn' : 'accent'}>{c.locality === 'cloud' ? 'Bulut' : 'Yerel'}</Badge>
-            {c.hasKey && <Badge tone="ok">anahtar</Badge>}
+            <Badge tone={c.locality === 'cloud' ? 'warn' : 'accent'}>{c.locality === 'cloud' ? t('set1.Cloud.cloud') : t('set1.Cloud.local')}</Badge>
+            {c.hasKey && <Badge tone="ok">{t('set1.Cloud.keyBadge')}</Badge>}
             <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-subtle">
               {c.baseUrl} · {c.models.map((m) => m.id).join(', ')}
             </span>
@@ -326,8 +331,8 @@ export function CustomProvidersPanel() {
                 setTesting(c.id)
                 try {
                   const r = await call('providers:test', { providerId: c.id })
-                  if (r.connected) toast.success(`${c.name}: bağlantı başarılı.`)
-                  else toast.error(`${c.name}: ${r.error ?? 'bağlanılamadı'}`)
+                  if (r.connected) toast.success(t('set1.Cloud.testOk', { name: c.name }))
+                  else toast.error(t('set1.Cloud.testFail', { name: c.name, error: r.error ?? t('set1.Cloud.couldNotConnect') }))
                   void refresh(false)
                 } catch (err) {
                   toast.error(errorMessage(err))
@@ -336,12 +341,12 @@ export function CustomProvidersPanel() {
                 }
               }}
             >
-              <RefreshCw className={cn(testing === c.id && 'animate-spin')} /> Test et
+              <RefreshCw className={cn(testing === c.id && 'animate-spin')} /> {t('set1.Cloud.test')}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setEditing(c)}>
-              Düzenle
+              {t('set1.Common.edit')}
             </Button>
-            <Button size="icon-sm" variant="ghost" onClick={() => setRemoving(c)} title="Sil">
+            <Button size="icon-sm" variant="ghost" onClick={() => setRemoving(c)} title={t('set1.Common.delete')}>
               <Trash2 />
             </Button>
           </div>
@@ -351,9 +356,9 @@ export function CustomProvidersPanel() {
       <ConfirmDialog
         open={!!removing}
         onOpenChange={(v) => !v && setRemoving(null)}
-        title="Sağlayıcı silinsin mi?"
-        description={`"${removing?.name ?? ''}" ve kayıtlı anahtarı silinir. Bu sağlayıcıyı kullanan oturumlar başka bir model seçene kadar çalışmaz.`}
-        confirmLabel="Sil"
+        title={t('set1.Cloud.removeTitle')}
+        description={t('set1.Cloud.removeDesc', { name: removing?.name ?? '' })}
+        confirmLabel={t('set1.Common.delete')}
         danger
         onConfirm={async () => {
           if (removing) await call('customProviders:remove', { id: removing.id }).catch((e) => toast.error(errorMessage(e)))

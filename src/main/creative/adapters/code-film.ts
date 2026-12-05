@@ -121,11 +121,11 @@ class CodeFilmAdapter implements CreativeAdapter<typeof filmInput> {
     const node = findNode()
     const ff = ffmpegCached()
     const deps = [
-      dep('library', 'Kütüphane klasörü', !!lib, lib ?? `bulunamadı (aranan: ${this.spec.candidates().join(', ')})`),
-      dep('node', 'Node.js 20+', !!node && nodeMajor(node.version) >= 20, node ? `${node.version} (${node.exe})` : 'PATH\'te node yok')
+      dep('library', 'Kütüphane klasörü', !!lib, lib ?? `bulunamadı (aranan: ${this.spec.candidates().join(', ')})`, true, `kütüphaneyi şu klasörlerden birine kurun: ${this.spec.candidates().join(' | ')} (ya da CP_LEMO_DIR / CP_MG_STYLES_DIR ortam değişkeniyle yolunu verin)`),
+      dep('node', 'Node.js 20+', !!node && nodeMajor(node.version) >= 20, node ? `${node.version} (${node.exe})` : 'PATH\'te node yok', true, 'nodejs.org adresinden Node.js 20+ (LTS) kurun ve uygulamayı yeniden başlatın')
     ]
     if (lib) {
-      deps.push(fileDep('renderer', 'Oluşturucu betiği', path.join(lib, this.spec.renderScript(false))))
+      deps.push(fileDep('renderer', 'Oluşturucu betiği', path.join(lib, this.spec.renderScript(false)), true, 'kütüphane eksik/bozuk: yeniden klonlayın veya güncelleyin'))
       deps.push(...this.spec.extraDeps(lib))
     }
     deps.push(dep('ffmpeg', 'FFmpeg (video kodlama)', !!ff, ff ? `${ff.version} (${ff.ffmpeg})` : 'bulunamadı — yalnızca sabit kareler üretilebilir', false))
@@ -270,8 +270,8 @@ export function mgStylesAdapter(): CreativeAdapter {
     extraDeps: (dir) => {
       const chrome = findChrome()
       return [
-        fileDep('puppeteer', 'puppeteer-core (node_modules)', path.join(dir, 'node_modules', 'puppeteer-core', 'package.json')),
-        dep('chrome', 'Google Chrome (MG_CHROME)', !!chrome, chrome ?? 'Chrome bulunamadı'),
+        fileDep('puppeteer', 'puppeteer-core (node_modules)', path.join(dir, 'node_modules', 'puppeteer-core', 'package.json'), true, `${dir} klasöründe şunu çalıştırın: npm install`),
+        dep('chrome', 'Google Chrome (MG_CHROME)', !!chrome, chrome ?? 'Chrome bulunamadı', true, 'Google Chrome kurun ya da MG_CHROME ortam değişkenine chrome.exe yolunu verin'),
         fileDep('prompts', 'Stil istemleri (prompts/)', path.join(dir, 'prompts')),
         fileDep('rubric', 'İnceleme ölçütü (rubric.md)', path.join(dir, 'rubric.md'), false)
       ]
@@ -326,8 +326,8 @@ export function lemoOpuscarAdapter(): CreativeAdapter {
       const shell = findPlaywrightShell()
       const kokoro = path.join(dir, 'core', 'tts', 'kokoro-v1.0.onnx')
       return [
-        fileDep('playwright', 'playwright-core (node_modules)', path.join(dir, 'node_modules', 'playwright-core', 'package.json')),
-        dep('headless-shell', 'Playwright headless Chrome', !!shell, shell ?? 'ms-playwright/chromium_headless_shell bulunamadı'),
+        fileDep('playwright', 'playwright-core (node_modules)', path.join(dir, 'node_modules', 'playwright-core', 'package.json'), true, `${dir} klasöründe şunu çalıştırın: npm install`),
+        dep('headless-shell', 'Playwright headless Chrome', !!shell, shell ?? 'ms-playwright/chromium_headless_shell bulunamadı', true, `${dir} klasöründe (önce npm install) şunu çalıştırın: npx playwright install chromium-headless-shell — ya da PLAYWRIGHT_CHROME ortam değişkenine headless_shell yolunu verin`),
         dep('voice', 'Kokoro ses modeli (anlatım katmanı)', existsSync(kokoro), existsSync(kokoro) ? kokoro : 'kurulu değil — kütüphanenin İngilizce anlatımı kullanılamaz (Türkçe anlatım için CodePartner TTS)', false),
         fileDep('venv', 'Python .venv (ses/miks araçları)', path.join(dir, '.venv'), false)
       ]

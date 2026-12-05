@@ -3,15 +3,18 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { FolderOpen, Plus, ScrollText, Search, TerminalSquare } from 'lucide-react'
 import type { CommandView, SkillView } from '@shared/types'
 import { call, errorMessage } from '../../lib/api'
+import { t as tr, useLang, useT } from '../../lib/i18n'
 import { toast } from '../../stores/toast'
 import { selectActiveProject, useApp } from '../../stores/app'
 import { Button } from '../ui/button'
 import { Dialog, Input, Switch } from '../ui/primitives'
 import { Card, Row, Title } from './parts'
 
-const SCOPE: Record<'project' | 'user', string> = { project: 'Proje', user: 'Kullanıcı' }
+const scopeLabel = (scope: 'project' | 'user'): string => (scope === 'project' ? tr('set2.SkillsSection.scopeProject') : tr('set2.SkillsSection.scopeUser'))
 
 export function SkillsSection() {
+  const t = useT()
+  const locale = useLang((x) => (x.lang === 'en' ? 'en-US' : 'tr-TR'))
   const s = useApp((x) => x.settings?.skills)
   const update = useApp((x) => x.updateSettings)
   const project = useApp(selectActiveProject)
@@ -30,21 +33,21 @@ export function SkillsSection() {
   useEffect(load, [load])
 
   const shown = useMemo(() => {
-    const needle = q.trim().toLocaleLowerCase('tr-TR')
-    return (skills ?? []).filter((k) => !needle || k.name.toLocaleLowerCase('tr-TR').includes(needle) || k.description.toLocaleLowerCase('tr-TR').includes(needle))
-  }, [skills, q])
+    const needle = q.trim().toLocaleLowerCase(locale)
+    return (skills ?? []).filter((k) => !needle || k.name.toLocaleLowerCase(locale).includes(needle) || k.description.toLocaleLowerCase(locale).includes(needle))
+  }, [skills, q, locale])
   if (!s) return null
 
   const groups: Array<{ title: string; list: SkillView[] }> = [
-    { title: project ? `Bu proje (${project.name})` : 'Proje', list: shown.filter((k) => k.scope === 'project') },
-    { title: 'Kullanıcı', list: shown.filter((k) => k.scope === 'user') }
+    { title: project ? t('set2.SkillsSection.thisProject', { name: project.name }) : t('set2.SkillsSection.scopeProject'), list: shown.filter((k) => k.scope === 'project') },
+    { title: t('set2.SkillsSection.scopeUser'), list: shown.filter((k) => k.scope === 'user') }
   ]
 
   return (
     <>
-      <Title desc="Skill, ajanın gerektiğinde yüklediği talimat paketidir (SKILL.md). Ajan yalnızca adını ve açıklamasını görür; görev uyuyorsa içeriği yükler. Claude Code skill'leri (.claude/skills) de okunur.">Skills</Title>
+      <Title desc={t('set2.SkillsSection.titleDesc')}>Skills</Title>
       <Card>
-        <Row label="Skills" desc="Kapalıyken ajan skill listesini görmez ve yükleyemez.">
+        <Row label="Skills" desc={t('set2.SkillsSection.enabledDesc')}>
           <Switch checked={s.enabled} onCheckedChange={(v) => void update({ skills: { enabled: v } })} />
         </Row>
       </Card>
@@ -52,19 +55,19 @@ export function SkillsSection() {
       <div className="mb-2 mt-6 flex items-center gap-2">
         <div className="flex flex-1 items-center gap-2 rounded-md border border-border bg-panel-2 px-2.5">
           <Search className="size-3.5 text-subtle" />
-          <input data-testid="skills-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Skill ara" className="h-8 min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-subtle" />
+          <input data-testid="skills-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('set2.SkillsSection.searchPh')} className="h-8 min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-subtle" />
         </div>
         <Button size="sm" variant="secondary" onClick={() => void call('skills:openDir', {}).catch((e) => toast.error(errorMessage(e)))} title="~/.codepartner/skills">
-          <FolderOpen /> Klasör
+          <FolderOpen /> {t('set2.SkillsSection.folder')}
         </Button>
         <Button size="sm" variant="primary" data-testid="skills-new" onClick={() => setCreating(true)}>
-          <Plus /> Yeni skill
+          <Plus /> {t('set2.SkillsSection.newSkill')}
         </Button>
       </div>
 
       {skills && skills.length === 0 && (
         <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-[12.5px] text-muted">
-          Henüz skill yok. "Yeni skill" ile oluşturabilir ya da proje klasöründe <span className="font-mono">.codepartner/skills/&lt;ad&gt;/SKILL.md</span> ekleyebilirsiniz.
+          {t('set2.SkillsSection.emptyA')}<span className="font-mono">.codepartner/skills/&lt;{t('set2.SkillsSection.nameToken')}&gt;/SKILL.md</span>{t('set2.SkillsSection.emptyB')}
         </p>
       )}
       {groups
@@ -84,7 +87,7 @@ export function SkillsSection() {
                       {k.compat && <span className="rounded border border-border px-1 text-[10px] font-normal text-subtle">Claude</span>}
                     </div>
                     <div className="truncate text-[12px] text-muted" title={k.description}>
-                      {k.description || 'Açıklama yok (SKILL.md önbilgisine description ekleyin)'}
+                      {k.description || t('set2.SkillsSection.noDescription')}
                     </div>
                   </div>
                   <Button size="sm" variant="ghost" title={k.dir} onClick={() => void call('skills:openDir', { ...pid, key: k.key }).catch((e) => toast.error(errorMessage(e)))}>
@@ -105,19 +108,19 @@ export function SkillsSection() {
         ))}
 
       <h3 className="mb-1.5 mt-6 flex items-center gap-1.5 text-[13px] font-semibold">
-        <TerminalSquare className="size-4" /> Özel komutlar
+        <TerminalSquare className="size-4" /> {t('set2.SkillsSection.commands')}
       </h3>
       <p className="mb-2 text-[12px] text-muted">
-        Mesaj kutusunda <span className="font-mono">/</span> yazınca listelenir. Bir komut, <span className="font-mono">.codepartner/commands/&lt;ad&gt;.md</span> (projede ya da kullanıcı klasöründe; <span className="font-mono">.claude/commands</span> da okunur) dosyasındaki şablondur; <span className="font-mono">$ARGUMENTS</span> ve <span className="font-mono">$1…$9</span> komuttan sonra yazdıklarınızla doldurulur.
+        {t('set2.SkillsSection.cmdA')}<span className="font-mono">/</span>{t('set2.SkillsSection.cmdB')}<span className="font-mono">.codepartner/commands/&lt;{t('set2.SkillsSection.nameToken')}&gt;.md</span>{t('set2.SkillsSection.cmdC')}<span className="font-mono">.claude/commands</span>{t('set2.SkillsSection.cmdD')}<span className="font-mono">$ARGUMENTS</span>{t('set2.SkillsSection.cmdE')}<span className="font-mono">$1…$9</span>{t('set2.SkillsSection.cmdF')}
       </p>
       <Card>
         {commands.length === 0 ? (
-          <div className="py-3 text-[12.5px] text-muted">Özel komut yok.</div>
+          <div className="py-3 text-[12.5px] text-muted">{t('set2.SkillsSection.noCommands')}</div>
         ) : (
           commands.map((c) => (
             <Row key={`${c.scope}-${c.name}`} label={`/${c.name}${c.argumentHint ? ` ${c.argumentHint}` : ''}`} desc={c.description}>
               <span className="text-[11px] text-subtle">
-                {SCOPE[c.scope as 'project' | 'user']}
+                {scopeLabel(c.scope as 'project' | 'user')}
                 {c.compat ? ' · Claude' : ''}
               </span>
             </Row>
@@ -128,12 +131,12 @@ export function SkillsSection() {
       <Dialog
         open={creating}
         onOpenChange={setCreating}
-        title="Yeni skill"
-        description="Kullanıcı skills klasöründe (~/.codepartner/skills) bir SKILL.md şablonu oluşturulur ve klasör açılır."
+        title={t('set2.SkillsSection.newSkill')}
+        description={t('set2.SkillsSection.dialogDesc')}
         footer={
           <>
             <Button variant="ghost" onClick={() => setCreating(false)}>
-              Vazgeç
+              {t('set2.SkillsSection.cancel')}
             </Button>
             <Button
               variant="primary"
@@ -142,7 +145,7 @@ export function SkillsSection() {
               onClick={() =>
                 void call('skills:create', { name: name.trim(), description: desc.trim() })
                   .then((v) => {
-                    toast.success(`Skill oluşturuldu: ${v.name}`)
+                    toast.success(t('set2.SkillsSection.created', { name: v.name }))
                     setCreating(false)
                     setName('')
                     setDesc('')
@@ -151,19 +154,19 @@ export function SkillsSection() {
                   .catch((e) => toast.error(errorMessage(e)))
               }
             >
-              Oluştur
+              {t('set2.SkillsSection.create')}
             </Button>
           </>
         }
       >
         <div className="space-y-2">
-          <Input data-testid="skills-name" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} placeholder="ad (ör. rapor-yaz)" />
+          <Input data-testid="skills-name" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} placeholder={t('set2.SkillsSection.namePh')} />
           <textarea
             data-testid="skills-desc"
             value={desc}
             onChange={(e) => setDesc(e.target.value)}
             rows={3}
-            placeholder="Ne zaman kullanılacağını anlatan açıklama (ajan buna bakarak yükler)"
+            placeholder={t('set2.SkillsSection.descPh')}
             className="w-full resize-none rounded-md border border-border bg-panel-2 px-2.5 py-2 text-[13px] outline-none focus:border-border-strong"
           />
         </div>

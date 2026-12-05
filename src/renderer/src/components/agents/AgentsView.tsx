@@ -18,18 +18,26 @@ import { BudgetApprovals } from './BudgetApprovals'
 import { UnifiedCost } from './UnifiedCost'
 import { ModeBadge, ModeUsage } from '../modes/ModeUsage'
 import { AccountUsage } from './AccountUsage'
+import { t, useLang, useT, type MessageKey } from '../../lib/i18n'
 
-export const STATUS_LABEL: Record<AgentStatus, string> = {
-  queued: 'Sırada',
-  planning: 'Planlıyor',
-  running: 'Çalışıyor',
-  waiting_tool: 'Araç bekliyor',
-  waiting_approval: 'Onay bekliyor',
-  paused: 'Duraklatıldı',
-  completed: 'Tamamlandı',
-  failed: 'Başarısız',
-  cancelled: 'İptal edildi'
+/** Anahtar sözlüğünden, okunduğu anda geçerli dilde çözülen etiket nesnesi (modül yüklenirken çevrilmez). */
+function labels<K extends string>(keys: Record<K, MessageKey>): Record<K, string> {
+  const out = {} as Record<K, string>
+  for (const k of Object.keys(keys) as K[]) Object.defineProperty(out, k, { get: () => t(keys[k]), enumerable: true })
+  return out
 }
+
+export const STATUS_LABEL: Record<AgentStatus, string> = labels<AgentStatus>({
+  queued: 'agents.AgentsView.status.queued',
+  planning: 'agents.AgentsView.status.planning',
+  running: 'agents.AgentsView.status.running',
+  waiting_tool: 'agents.AgentsView.status.waiting_tool',
+  waiting_approval: 'agents.AgentsView.status.waiting_approval',
+  paused: 'agents.AgentsView.status.paused',
+  completed: 'agents.AgentsView.status.completed',
+  failed: 'agents.AgentsView.status.failed',
+  cancelled: 'agents.AgentsView.status.cancelled'
+})
 /** Kullanıcının istediği İngilizce durum adları (ipucu olarak) */
 export const STATUS_EN: Record<AgentStatus, string> = {
   queued: 'Queued',
@@ -53,47 +61,48 @@ const STATUS_TONE: Record<AgentStatus, 'neutral' | 'accent' | 'ok' | 'warn' | 'd
   failed: 'danger',
   cancelled: 'neutral'
 }
-export const ROLE_LABEL: Record<AgentRoleId, string> = {
-  main: 'Ana ajan',
-  research: 'Araştırma',
-  code: 'Kod',
-  test: 'Test',
-  review: 'İnceleme',
-  creative: 'Yaratıcı'
-}
-const EVENT_LABEL: Record<string, string> = {
-  AgentCreated: 'Ajan oluşturuldu',
-  AgentStarted: 'Başladı',
-  TaskAssigned: 'Görev atandı',
-  PlanningStarted: 'Model çağrısı (planlama)',
-  ToolCallStarted: 'Araç başladı',
-  ToolCallCompleted: 'Araç bitti',
-  FileRead: 'Dosya okundu',
-  FileChanged: 'Dosya değişti',
-  TerminalCommandStarted: 'Komut başladı',
-  TerminalCommandCompleted: 'Komut bitti',
-  WaitingForApproval: 'Onay bekliyor',
-  AgentPaused: 'Duraklatıldı',
-  AgentResumed: 'Devam etti',
-  AgentCompleted: 'Tamamlandı',
-  AgentFailed: 'Başarısız',
-  AgentCancelled: 'İptal edildi',
-  UsageRecorded: 'Kullanım kaydedildi',
-  BudgetWarning: 'Bütçe uyarısı',
-  BudgetExceeded: 'Bütçe aşıldı',
-  OrchestrationStarted: 'Orchestrator başladı',
-  OrchestrationDirect: 'Doğrudan yürütme (alt ajan yok)',
-  PlanCreated: 'Plan oluşturuldu',
-  PlanInvalid: 'Geçersiz plan',
-  PlanNote: 'Plan notu',
-  PlanApproved: 'Plan onaylandı',
-  PlanRejected: 'Plan reddedildi',
-  TaskResultReceived: 'Görev sonucu alındı',
-  ContextLimitReached: 'Bağlam sınırı',
-  OrchestrationCompleted: 'Orchestrator bitti'
-}
+export const ROLE_LABEL: Record<AgentRoleId, string> = labels<AgentRoleId>({
+  main: 'agents.AgentsView.role.main',
+  research: 'agents.AgentsView.role.research',
+  code: 'agents.AgentsView.role.code',
+  test: 'agents.AgentsView.role.test',
+  review: 'agents.AgentsView.role.review',
+  creative: 'agents.AgentsView.role.creative'
+})
+const EVENT_LABEL: Record<string, string> = labels<string>({
+  AgentCreated: 'agents.AgentsView.event.AgentCreated',
+  AgentStarted: 'agents.AgentsView.event.AgentStarted',
+  TaskAssigned: 'agents.AgentsView.event.TaskAssigned',
+  PlanningStarted: 'agents.AgentsView.event.PlanningStarted',
+  ToolCallStarted: 'agents.AgentsView.event.ToolCallStarted',
+  ToolCallCompleted: 'agents.AgentsView.event.ToolCallCompleted',
+  FileRead: 'agents.AgentsView.event.FileRead',
+  FileChanged: 'agents.AgentsView.event.FileChanged',
+  TerminalCommandStarted: 'agents.AgentsView.event.TerminalCommandStarted',
+  TerminalCommandCompleted: 'agents.AgentsView.event.TerminalCommandCompleted',
+  WaitingForApproval: 'agents.AgentsView.event.WaitingForApproval',
+  AgentPaused: 'agents.AgentsView.event.AgentPaused',
+  AgentResumed: 'agents.AgentsView.event.AgentResumed',
+  AgentCompleted: 'agents.AgentsView.event.AgentCompleted',
+  AgentFailed: 'agents.AgentsView.event.AgentFailed',
+  AgentCancelled: 'agents.AgentsView.event.AgentCancelled',
+  UsageRecorded: 'agents.AgentsView.event.UsageRecorded',
+  BudgetWarning: 'agents.AgentsView.event.BudgetWarning',
+  BudgetExceeded: 'agents.AgentsView.event.BudgetExceeded',
+  OrchestrationStarted: 'agents.AgentsView.event.OrchestrationStarted',
+  OrchestrationDirect: 'agents.AgentsView.event.OrchestrationDirect',
+  PlanCreated: 'agents.AgentsView.event.PlanCreated',
+  PlanInvalid: 'agents.AgentsView.event.PlanInvalid',
+  PlanNote: 'agents.AgentsView.event.PlanNote',
+  PlanApproved: 'agents.AgentsView.event.PlanApproved',
+  PlanRejected: 'agents.AgentsView.event.PlanRejected',
+  TaskResultReceived: 'agents.AgentsView.event.TaskResultReceived',
+  ContextLimitReached: 'agents.AgentsView.event.ContextLimitReached',
+  OrchestrationCompleted: 'agents.AgentsView.event.OrchestrationCompleted'
+})
 
 export function StatusBadge({ status }: { status: AgentStatus }) {
+  useT()
   return (
     <Badge tone={STATUS_TONE[status]} title={STATUS_EN[status]}>
       <span data-testid="agent-status" data-status={status}>
@@ -103,35 +112,43 @@ export function StatusBadge({ status }: { status: AgentStatus }) {
   )
 }
 
-export function costText(t: TokenTotals): string {
-  if (t.calls === 0) return '—'
-  if (t.unknownCostCalls === t.calls) return 'bilinmiyor'
-  return `${formatCost(t.costUsd)}${t.unknownCostCalls ? ' +?' : ''}${t.estimatedCostCalls ? ' (tahmini)' : ''}`
+export function costText(totals: TokenTotals): string {
+  if (totals.calls === 0) return '—'
+  if (totals.unknownCostCalls === totals.calls) return t('agents.AgentsView.unknown')
+  return `${formatCost(totals.costUsd)}${totals.unknownCostCalls ? ' +?' : ''}${totals.estimatedCostCalls ? ` (${t('agents.AgentsView.estimatedShort')})` : ''}`
 }
-export function tokenText(t: TokenTotals): string {
-  if (t.calls === 0) return '—'
-  if (t.unknownUsageCalls === t.calls) return 'bildirilmedi'
-  return `${formatTokens(t.total)}${t.unknownUsageCalls ? ' +?' : ''}`
+export function tokenText(totals: TokenTotals): string {
+  if (totals.calls === 0) return '—'
+  if (totals.unknownUsageCalls === totals.calls) return t('agents.AgentsView.notReported')
+  return `${formatTokens(totals.total)}${totals.unknownUsageCalls ? ' +?' : ''}`
 }
 
 function elapsed(a: AgentView, now: number): string {
   const start = a.startedAt ?? a.createdAt
   const end = a.finishedAt ?? (ACTIVE_AGENT_STATUSES.includes(a.status) ? now : start)
   const s = Math.max(0, Math.round((end - start) / 1000))
-  return s < 60 ? `${s} sn` : s < 3600 ? `${Math.floor(s / 60)} dk ${s % 60} sn` : `${Math.floor(s / 3600)} sa ${Math.floor((s % 3600) / 60)} dk`
+  return s < 60
+    ? t('agents.AgentsView.elapsed.s', { s })
+    : s < 3600
+      ? t('agents.AgentsView.elapsed.ms', { m: Math.floor(s / 60), s: s % 60 })
+      : t('agents.AgentsView.elapsed.hm', { h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60) })
 }
+
+/** Tarih/saat biçimleri için geçerli arayüz diline göre locale */
+const loc = (): string => (useLang.getState().lang === 'en' ? 'en-US' : 'tr-TR')
 
 function useNow(active: boolean): number {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     if (!active) return
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
   }, [active])
   return now
 }
 
 export function AgentsView() {
+  const tr = useT()
   const tab = useAgents((s) => s.tab)
   const setTab = useAgents((s) => s.setTab)
   const refresh = useAgents((s) => s.refresh)
@@ -140,16 +157,16 @@ export function AgentsView() {
     void refresh()
   }, [refresh])
   const tabs: Array<[AgentsTab, string]> = [
-    ['agents', 'Ajanlar'],
-    ['usage', 'Kullanım ve maliyet'],
-    ['budgets', 'Bütçeler'],
-    ['creative', 'Yaratıcı yetenekler']
+    ['agents', tr('agents.AgentsView.tab.agents')],
+    ['usage', tr('agents.AgentsView.tab.usage')],
+    ['budgets', tr('agents.AgentsView.tab.budgets')],
+    ['creative', tr('agents.AgentsView.tab.creative')]
   ]
   return (
     <div data-testid="agents-view" className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-2 border-b border-border px-4 py-2">
         <Bot className="size-4 text-accent" />
-        <h2 className="text-[14px] font-semibold">Ajan Yönetim Merkezi</h2>
+        <h2 className="text-[14px] font-semibold">{tr('agents.AgentsView.title')}</h2>
         <div className="ml-4 flex gap-1">
           {tabs.map(([k, l]) => (
             <button
@@ -163,8 +180,8 @@ export function AgentsView() {
           ))}
         </div>
         <div className="flex-1" />
-        <Button size="sm" variant="ghost" onClick={() => void refresh()} title="Yenile">
-          <RefreshCw className={cn(loading && 'animate-spin')} /> Yenile
+        <Button size="sm" variant="ghost" onClick={() => void refresh()} title={tr('agents.AgentsView.refresh')}>
+          <RefreshCw className={cn(loading && 'animate-spin')} /> {tr('agents.AgentsView.refresh')}
         </Button>
       </div>
       <BudgetApprovals />
@@ -189,6 +206,8 @@ function Select({ value, onChange, children, testId, title }: { value: string; o
 }
 
 function Filters() {
+  const tr = useT()
+  const lang = useLang((s) => s.lang)
   const f = useAgents((s) => s.filters)
   const setFilters = useAgents((s) => s.setFilters)
   const agents = useAgents((s) => s.agents)
@@ -200,57 +219,57 @@ function Filters() {
   const models = useMemo(() => [...new Set([...agents.map((a) => a.modelId), ...(summary?.tokensByModel ?? []).map((m) => m.modelId)].filter(Boolean) as string[])], [agents, summary])
   return (
     <div data-testid="agent-filters" className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2 text-[12px] text-muted">
-      <Select testId="filter-project" title="Proje" value={f.projectId ?? ''} onChange={(v) => setFilters({ projectId: v || undefined, sessionId: undefined })}>
-        <option value="">Tüm projeler</option>
+      <Select testId="filter-project" title={tr('agents.AgentsView.project')} value={f.projectId ?? ''} onChange={(v) => setFilters({ projectId: v || undefined, sessionId: undefined })}>
+        <option value="">{tr('agents.AgentsView.allProjects')}</option>
         {projects.map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}
           </option>
         ))}
       </Select>
-      <Select testId="filter-session" title="Oturum" value={f.sessionId ?? ''} onChange={(v) => setFilters({ sessionId: v || undefined })}>
-        <option value="">Tüm oturumlar</option>
+      <Select testId="filter-session" title={tr('agents.AgentsView.session')} value={f.sessionId ?? ''} onChange={(v) => setFilters({ sessionId: v || undefined })}>
+        <option value="">{tr('agents.AgentsView.allSessions')}</option>
         {(f.projectId === activeProjectId || !f.projectId ? sessions : []).map((s) => (
           <option key={s.id} value={s.id}>
             {s.title}
           </option>
         ))}
       </Select>
-      <Select testId="filter-range" title="Tarih" value={f.range} onChange={(v) => setFilters({ range: v as DateRange })}>
-        <option value="all">Tüm zamanlar</option>
-        <option value="today">Bugün</option>
-        <option value="7d">Son 7 gün</option>
-        <option value="30d">Son 30 gün</option>
+      <Select testId="filter-range" title={tr('agents.AgentsView.date')} value={f.range} onChange={(v) => setFilters({ range: v as DateRange })}>
+        <option value="all">{tr('agents.AgentsView.allTime')}</option>
+        <option value="today">{tr('agents.AgentsView.today')}</option>
+        <option value="7d">{tr('agents.AgentsView.last7')}</option>
+        <option value="30d">{tr('agents.AgentsView.last30')}</option>
       </Select>
-      <Select testId="filter-provider" title="Sağlayıcı" value={f.providerId ?? ''} onChange={(v) => setFilters({ providerId: v || undefined })}>
-        <option value="">Tüm sağlayıcılar</option>
+      <Select testId="filter-provider" title={tr('agents.AgentsView.provider')} value={f.providerId ?? ''} onChange={(v) => setFilters({ providerId: v || undefined })}>
+        <option value="">{tr('agents.AgentsView.allProviders')}</option>
         {providers.map((p) => (
           <option key={p} value={p}>
             {p}
           </option>
         ))}
       </Select>
-      <Select testId="filter-model" title="Model" value={f.modelId ?? ''} onChange={(v) => setFilters({ modelId: v || undefined })}>
-        <option value="">Tüm modeller</option>
+      <Select testId="filter-model" title={tr('agents.AgentsView.model')} value={f.modelId ?? ''} onChange={(v) => setFilters({ modelId: v || undefined })}>
+        <option value="">{tr('agents.AgentsView.allModels')}</option>
         {models.map((m) => (
           <option key={m} value={m}>
             {m}
           </option>
         ))}
       </Select>
-      <Select testId="filter-role" title="Ajan tipi" value={f.role ?? ''} onChange={(v) => setFilters({ role: (v || undefined) as AgentRoleId | undefined })}>
-        <option value="">Tüm ajan tipleri</option>
+      <Select testId="filter-role" title={tr('agents.AgentsView.agentType')} value={f.role ?? ''} onChange={(v) => setFilters({ role: (v || undefined) as AgentRoleId | undefined })}>
+        <option value="">{tr('agents.AgentsView.allAgentTypes')}</option>
         {(Object.keys(ROLE_LABEL) as AgentRoleId[]).map((r) => (
           <option key={r} value={r}>
             {ROLE_LABEL[r]}
           </option>
         ))}
       </Select>
-      <Select testId="filter-status" title="Durum" value={f.status ?? ''} onChange={(v) => setFilters({ status: (v || undefined) as AgentStatus | undefined })}>
-        <option value="">Tüm durumlar</option>
+      <Select testId="filter-status" title={tr('agents.AgentsView.statusLabel')} value={f.status ?? ''} onChange={(v) => setFilters({ status: (v || undefined) as AgentStatus | undefined })}>
+        <option value="">{tr('agents.AgentsView.allStatuses')}</option>
         {(Object.keys(STATUS_LABEL) as AgentStatus[]).map((s) => (
           <option key={s} value={s}>
-            {STATUS_LABEL[s]} ({STATUS_EN[s]})
+            {lang === 'tr' ? `${STATUS_LABEL[s]} (${STATUS_EN[s]})` : STATUS_LABEL[s]}
           </option>
         ))}
       </Select>
@@ -260,21 +279,23 @@ function Filters() {
 
 // ---------------- Ajanlar sekmesi ----------------
 
-const GROUPS: Array<[string, AgentStatus[]]> = [
-  ['Aktif', ['planning', 'running', 'waiting_tool']],
-  ['Bekleyen', ['queued', 'waiting_approval', 'paused']],
-  ['Tamamlanan', ['completed']],
-  ['Başarısız', ['failed']],
-  ['İptal', ['cancelled']]
+// İlk öğe kararlı kimliktir (test seçicileri ve durum için); görünen ad ikinci öğedeki anahtardan çözülür.
+const GROUPS: Array<[string, MessageKey, AgentStatus[]]> = [
+  ['Aktif', 'agents.AgentsView.group.active', ['planning', 'running', 'waiting_tool']],
+  ['Bekleyen', 'agents.AgentsView.group.pending', ['queued', 'waiting_approval', 'paused']],
+  ['Tamamlanan', 'agents.AgentsView.group.completed', ['completed']],
+  ['Başarısız', 'agents.AgentsView.group.failed', ['failed']],
+  ['İptal', 'agents.AgentsView.group.cancelled', ['cancelled']]
 ]
 
 function AgentsTabView() {
+  const tr = useT()
   const agents = useAgents((s) => s.agents)
   const selectedId = useAgents((s) => s.selectedId)
   const select = useAgents((s) => s.select)
   const [group, setGroup] = useState<string | null>(null)
   const now = useNow(agents.some((a) => ACTIVE_AGENT_STATUSES.includes(a.status)))
-  const visible = group ? agents.filter((a) => GROUPS.find((g) => g[0] === group)![1].includes(a.status)) : agents
+  const visible = group ? agents.filter((a) => GROUPS.find((g) => g[0] === group)![2].includes(a.status)) : agents
   // Hiyerarşik sıra: kökler (en yeni önce), ardından çocukları
   const ordered = useMemo(() => {
     const ids = new Set(visible.map((a) => a.id))
@@ -317,12 +338,12 @@ function AgentsTabView() {
           subtitle = a.projectPath ?? undefined
         } else {
           key = 'p:__other'
-          title = 'Diğer'
-          subtitle = 'Projesi bilinmeyen kayıtlar'
+          title = tr('agents.AgentsView.other')
+          subtitle = tr('agents.AgentsView.otherSub')
         }
       } else {
         key = `s:${a.rootSessionId}`
-        title = a.sessionPrompt || a.sessionTitle || 'Bilinmeyen oturum'
+        title = a.sessionPrompt || a.sessionTitle || tr('agents.AgentsView.unknownSession')
         title = title.length > 80 ? `${title.slice(0, 80)}…` : title
         subtitle = [a.sessionTitle && a.sessionTitle !== title ? a.sessionTitle : '', a.projectName ?? ''].filter(Boolean).join(' · ') || undefined
       }
@@ -332,54 +353,55 @@ function AgentsTabView() {
       s.totals = addTotals(s.totals, a.usage)
     }
     return [...map.values()].sort((x, y) => (x.key === 'p:__other' ? 1 : 0) - (y.key === 'p:__other' ? 1 : 0))
-  }, [ordered, groupBy])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ordered, groupBy, tr])
 
   return (
     <div className="flex h-full min-h-0">
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex flex-wrap items-center gap-1.5 px-4 py-2">
           <button onClick={() => setGroup(null)} className={cn('rounded-full border px-2.5 py-0.5 text-[12px]', !group ? 'border-accent text-accent' : 'border-border text-muted')}>
-            Tümü {agents.length}
+            {tr('agents.AgentsView.all', { n: agents.length })}
           </button>
-          {GROUPS.map(([g, st]) => (
+          {GROUPS.map(([g, gKey, st]) => (
             <button
               key={g}
               data-testid={`agent-group-${g}`}
               onClick={() => setGroup(group === g ? null : g)}
               className={cn('rounded-full border px-2.5 py-0.5 text-[12px]', group === g ? 'border-accent text-accent' : 'border-border text-muted')}
             >
-              {g} {agents.filter((a) => st.includes(a.status)).length}
+              {tr(gKey)} {agents.filter((a) => st.includes(a.status)).length}
             </button>
           ))}
           <div className="ml-auto flex items-center gap-1.5 text-[12px] text-muted">
             <label className="flex cursor-pointer items-center gap-1">
               <input data-testid="agents-group-toggle" type="checkbox" checked={groupBy !== 'none'} onChange={(e) => setGroupBy(e.target.checked ? 'project' : 'none')} />
-              Projeye göre grupla
+              {tr('agents.AgentsView.groupByProject')}
             </label>
             {groupBy !== 'none' && (
-              <Select testId="agents-group-by" title="Gruplandır" value={groupBy} onChange={(v) => setGroupBy(v as AgentGroupBy)}>
-                <option value="project">Proje / Klasör</option>
-                <option value="session">Oturum</option>
+              <Select testId="agents-group-by" title={tr('agents.AgentsView.groupBy')} value={groupBy} onChange={(v) => setGroupBy(v as AgentGroupBy)}>
+                <option value="project">{tr('agents.AgentsView.groupProjectFolder')}</option>
+                <option value="session">{tr('agents.AgentsView.session')}</option>
               </Select>
             )}
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-auto px-4 pb-4">
           {ordered.length === 0 ? (
-            <p className="py-10 text-center text-[13px] text-subtle">Henüz ajan kaydı yok. Bir sohbette görev verdiğinizde ajanlar burada canlı olarak görünür.</p>
+            <p className="py-10 text-center text-[13px] text-subtle">{tr('agents.AgentsView.empty')}</p>
           ) : (
             <table className="w-full border-separate border-spacing-0 text-[12px]">
               <thead className="sticky top-0 bg-bg text-left text-[11px] uppercase tracking-wide text-subtle">
                 <tr>
-                  <th className="py-1.5 pr-2 font-medium">Ajan / görev</th>
-                  <th className="pr-2 font-medium">Durum</th>
-                  <th className="pr-2 font-medium">Model</th>
-                  <th className="pr-2 font-medium">Süre</th>
-                  <th className="pr-2 font-medium" title="Adım (model çağrısı turu) / araç çağrısı">
-                    Adım/Araç
+                  <th className="py-1.5 pr-2 font-medium">{tr('agents.AgentsView.thAgentTask')}</th>
+                  <th className="pr-2 font-medium">{tr('agents.AgentsView.statusLabel')}</th>
+                  <th className="pr-2 font-medium">{tr('agents.AgentsView.model')}</th>
+                  <th className="pr-2 font-medium">{tr('agents.AgentsView.thDuration')}</th>
+                  <th className="pr-2 font-medium" title={tr('agents.AgentsView.thStepsToolTitle')}>
+                    {tr('agents.AgentsView.thStepsTool')}
                   </th>
                   <th className="pr-2 font-medium">Token</th>
-                  <th className="pr-2 font-medium">Maliyet</th>
+                  <th className="pr-2 font-medium">{tr('agents.AgentsView.cost')}</th>
                   <th className="font-medium" />
                 </tr>
               </thead>
@@ -401,7 +423,7 @@ function AgentsTabView() {
                             )}
                             <span className="flex-1" />
                             <span className="whitespace-nowrap text-[11px] text-muted">
-                              {sec.rows.length} kayıt · {tokenText(sec.totals)} token · {costText(sec.totals)}
+                              {tr('agents.AgentsView.groupSummary', { n: sec.rows.length, tokens: tokenText(sec.totals), cost: costText(sec.totals) })}
                             </span>
                           </div>
                         </td>
@@ -442,7 +464,7 @@ function AgentsTabView() {
                     <td className="border-b border-border pr-2 text-muted">
                       {a.steps}/{a.toolCalls}
                     </td>
-                    <td className="whitespace-nowrap border-b border-border pr-2" data-testid="agent-tokens" title={a.parentAgentId ? undefined : `Alt ağaç dahil: ${tokenText(a.subtreeUsage)}`}>
+                    <td className="whitespace-nowrap border-b border-border pr-2" data-testid="agent-tokens" title={a.parentAgentId ? undefined : tr('agents.AgentsView.subtreeIncluded', { tokens: tokenText(a.subtreeUsage) })}>
                       {tokenText(a.usage)}
                     </td>
                     <td className="whitespace-nowrap border-b border-border pr-2" data-testid="agent-cost">
@@ -466,6 +488,7 @@ function AgentsTabView() {
 }
 
 function AgentControls({ a, compact }: { a: AgentView; compact?: boolean }) {
+  const tr = useT()
   const control = useAgents((s) => s.control)
   const select = useAgents((s) => s.select)
   const active = ACTIVE_AGENT_STATUSES.includes(a.status)
@@ -473,15 +496,15 @@ function AgentControls({ a, compact }: { a: AgentView; compact?: boolean }) {
   return (
     <div className="flex items-center gap-0.5">
       {active && a.status !== 'paused' && (
-        <Button data-testid="agent-pause" size={size} variant="ghost" title="Duraklat (Pause)" onClick={() => void control(a.id, 'pause')}>
+        <Button data-testid="agent-pause" size={size} variant="ghost" title={tr('agents.AgentsView.pauseTitle')} onClick={() => void control(a.id, 'pause')}>
           <Pause />
-          {!compact && 'Duraklat'}
+          {!compact && tr('agents.AgentsView.pause')}
         </Button>
       )}
       {a.status === 'paused' && (
-        <Button data-testid="agent-resume" size={size} variant="ghost" title="Devam et (Resume)" onClick={() => void control(a.id, 'resume')}>
+        <Button data-testid="agent-resume" size={size} variant="ghost" title={tr('agents.AgentsView.resumeTitle')} onClick={() => void control(a.id, 'resume')}>
           <Play />
-          {!compact && 'Devam'}
+          {!compact && tr('agents.AgentsView.resume')}
         </Button>
       )}
       {active && (
@@ -489,21 +512,21 @@ function AgentControls({ a, compact }: { a: AgentView; compact?: boolean }) {
           data-testid="agent-cancel"
           size={size}
           variant="ghost"
-          title={a.role === 'main' ? 'İptal et (Cancel) — ana görev ve tüm alt ajanları durur' : 'İptal et (Cancel) — yalnızca bu alt ajan durur, ana görev devam eder'}
+          title={a.role === 'main' ? tr('agents.AgentsView.cancelMainTitle') : tr('agents.AgentsView.cancelSubTitle')}
           onClick={() => void control(a.id, 'cancel')}
         >
           <Square />
-          {!compact && 'İptal'}
+          {!compact && tr('agents.AgentsView.cancel')}
         </Button>
       )}
       {(a.status === 'failed' || a.status === 'cancelled') && (
-        <Button data-testid="agent-retry" size={size} variant="ghost" title="Yeniden dene (Retry)" onClick={() => void control(a.id, 'retry')}>
+        <Button data-testid="agent-retry" size={size} variant="ghost" title={tr('agents.AgentsView.retryTitle')} onClick={() => void control(a.id, 'retry')}>
           <RotateCcw />
-          {!compact && 'Yeniden dene'}
+          {!compact && tr('agents.AgentsView.retry')}
         </Button>
       )}
       {compact && (
-        <Button data-testid="agent-details" size={size} variant="ghost" title="Ayrıntılar (View Details)" onClick={() => void select(a.id)}>
+        <Button data-testid="agent-details" size={size} variant="ghost" title={tr('agents.AgentsView.detailsTitle')} onClick={() => void select(a.id)}>
           <Eye />
         </Button>
       )}
@@ -539,7 +562,7 @@ function eventText(e: AgentEventRecord): string {
     case 'WaitingForApproval':
       return s('summary')
     case 'UsageRecorded':
-      return `${d.input ?? '?'} giriş / ${d.output ?? '?'} çıkış token${typeof d.costUsd === 'number' ? ` · ${formatCost(d.costUsd)}` : ''} (${s('usageSource')})`
+      return `${t('agents.AgentsView.usageTokens', { input: String(d.input ?? '?'), output: String(d.output ?? '?') })}${typeof d.costUsd === 'number' ? ` · ${formatCost(d.costUsd)}` : ''} (${s('usageSource')})`
     case 'AgentFailed':
     case 'AgentCancelled':
       return s('error')
@@ -547,11 +570,11 @@ function eventText(e: AgentEventRecord): string {
     case 'BudgetExceeded':
       return `${s('label')}: ${s('detail')}`
     case 'PlanningStarted':
-      return d.phase === 'plan' ? 'merkezi model plan hazırlıyor' : `adım ${d.step ?? ''}`
+      return d.phase === 'plan' ? t('agents.AgentsView.planPhase') : t('agents.AgentsView.stepN', { n: String(d.step ?? '') })
     case 'OrchestrationDirect':
       return s('reason')
     case 'PlanCreated':
-      return `${d.tasks ?? '?'} görev${typeof d.unsupported === 'number' && d.unsupported ? ` (${d.unsupported} desteklenmiyor)` : ''}`
+      return `${t('agents.AgentsView.planTasks', { n: String(d.tasks ?? '?') })}${typeof d.unsupported === 'number' && d.unsupported ? ` ${t('agents.AgentsView.planUnsupported', { n: d.unsupported })}` : ''}`
     case 'PlanInvalid':
     case 'ContextLimitReached':
       return s('error')
@@ -560,18 +583,19 @@ function eventText(e: AgentEventRecord): string {
     case 'PlanApproved':
       return s('by')
     case 'TaskResultReceived':
-      return `${s('taskId')}${d.isError ? ' (hata)' : ''}`
+      return `${s('taskId')}${d.isError ? ` (${t('agents.AgentsView.errorShort')})` : ''}`
     case 'OrchestrationCompleted':
-      return `${d.completed ?? 0} tamamlandı, ${d.failed ?? 0} tamamlanamadı`
+      return t('agents.AgentsView.orchDone', { done: String(d.completed ?? 0), failed: String(d.failed ?? 0) })
     default:
       return ''
   }
 }
 
 function AgentDetailPanel({ now }: { now: number }) {
+  const tr = useT()
   const detail = useAgents((s) => s.detail)
   const select = useAgents((s) => s.select)
-  if (!detail) return <aside className="w-[460px] shrink-0 border-l border-border p-4 text-[12px] text-subtle">Yükleniyor…</aside>
+  if (!detail) return <aside className="w-[460px] shrink-0 border-l border-border p-4 text-[12px] text-subtle">{tr('agents.AgentsView.loading')}</aside>
   const a = detail.agent
   const activeFile = a.currentAction && /→|\.[a-z0-9]{1,6}\b/i.test(a.currentAction) ? a.currentAction : null
   return (
@@ -582,80 +606,88 @@ function AgentDetailPanel({ now }: { now: number }) {
         <StatusBadge status={a.status} />
         <div className="flex-1" />
         <AgentControls a={a} />
-        <Button size="icon-sm" variant="ghost" title="Kapat" onClick={() => void select(null)}>
+        <Button size="icon-sm" variant="ghost" title={tr('agents.AgentsView.close')} onClick={() => void select(null)}>
           ×
         </Button>
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3">
         {detail.tree.length > 1 && (
-          <Card title="Hiyerarşi">
+          <Card title={tr('agents.AgentsView.hierarchy')}>
             <AgentTree agents={detail.tree} selectedId={a.id} onSelect={(id) => void select(id)} />
           </Card>
         )}
         {a.role === 'main' && <OrchestrationForAgent agent={a} />}
-        <Card title="Görev">
-          <Field label="Görev">{a.task}</Field>
-          {a.instruction && <Field label="Ana ajandan talimat">{a.instruction}</Field>}
-          <Field label="Üst ajan">{a.parentAgentId ? (detail.tree.find((t) => t.id === a.parentAgentId)?.name ?? a.parentAgentId) : '—'}</Field>
-          <Field label="Model / sağlayıcı">
+        <Card title={tr('agents.AgentsView.task')}>
+          <Field label={tr('agents.AgentsView.task')}>{a.task}</Field>
+          {a.instruction && <Field label={tr('agents.AgentsView.instruction')}>{a.instruction}</Field>}
+          <Field label={tr('agents.AgentsView.parentAgent')}>{a.parentAgentId ? (detail.tree.find((n) => n.id === a.parentAgentId)?.name ?? a.parentAgentId) : '—'}</Field>
+          <Field label={tr('agents.AgentsView.modelProvider')}>
             {a.modelId ?? '—'} / {a.providerId ?? '—'}
             {a.backend === 'claude-agent' ? ' (Claude Agent)' : ''}
           </Field>
-          <Field label="Çalışma modu">{a.operatingMode ? <ModeBadge mode={a.operatingMode} /> : '—'}</Field>
-          <Field label="Gerçekten çağrılan modeller">
+          <Field label={tr('agents.AgentsView.opMode')}>{a.operatingMode ? <ModeBadge mode={a.operatingMode} /> : '—'}</Field>
+          <Field label={tr('agents.AgentsView.usedModels')}>
             <span data-testid="agent-used-models">
-              {a.usedModels && a.usedModels.length ? a.usedModels.map((m) => `${m.providerId}/${m.modelId} (${m.calls} çağrı)`).join(', ') : 'Henüz model çağrısı kaydı yok'}
+              {a.usedModels && a.usedModels.length
+                ? a.usedModels.map((m) => tr('agents.AgentsView.modelCalls', { provider: m.providerId, model: m.modelId, n: m.calls })).join(', ')
+                : tr('agents.AgentsView.noModelCalls')}
             </span>
           </Field>
-          <Field label="Başlama">{a.startedAt ? new Date(a.startedAt).toLocaleString('tr-TR') : '—'}</Field>
-          <Field label="Geçen süre">{elapsed(a, now)}</Field>
-          <Field label="Adım / araç çağrısı">
+          <Field label={tr('agents.AgentsView.started')}>{a.startedAt ? new Date(a.startedAt).toLocaleString(loc()) : '—'}</Field>
+          <Field label={tr('agents.AgentsView.elapsedLabel')}>{elapsed(a, now)}</Field>
+          <Field label={tr('agents.AgentsView.stepsTools')}>
             {a.steps} / {a.toolCalls}
           </Field>
-          <Field label="Son işlem">{a.lastAction ?? '—'}</Field>
-          <Field label="Mevcut işlem">{a.currentAction ?? '—'}</Field>
-          <Field label="Sonraki (plan)">{a.nextAction ?? '—'}</Field>
-          <Field label="Aktif dosya">{activeFile ?? '—'}</Field>
-          {a.retryOf && <Field label="Yeniden deneme">önceki kayıt: {a.retryOf.slice(0, 8)}</Field>}
+          <Field label={tr('agents.AgentsView.lastAction')}>{a.lastAction ?? '—'}</Field>
+          <Field label={tr('agents.AgentsView.currentAction')}>{a.currentAction ?? '—'}</Field>
+          <Field label={tr('agents.AgentsView.nextAction')}>{a.nextAction ?? '—'}</Field>
+          <Field label={tr('agents.AgentsView.activeFile')}>{activeFile ?? '—'}</Field>
+          {a.retryOf && <Field label={tr('agents.AgentsView.retryLabel')}>{tr('agents.AgentsView.retryOf', { id: a.retryOf.slice(0, 8) })}</Field>}
         </Card>
         {a.routing && (
-          <Card title="Model seçimi" testId="agent-routing">
-            <Field label="Kategori">
+          <Card title={tr('agents.AgentsView.modelChoice')} testId="agent-routing">
+            <Field label={tr('agents.AgentsView.category')}>
               {ROUTING_GROUP_LABEL[a.routing.group]} · {ROUTING_CATEGORY_LABEL[a.routing.category]} ({ROLE_PROFILE_LABEL[a.routing.profile]})
             </Field>
-            <Field label="Seçim kaynağı">
+            <Field label={tr('agents.AgentsView.selectionSource')}>
               <SourceBadge source={a.routing.source} />
             </Field>
-            <Field label="Gerekçe">
+            <Field label={tr('agents.AgentsView.rationale')}>
               <ul className="list-disc pl-4">
                 {a.routing.rationale.slice(0, 6).map((x, i) => (
                   <li key={i}>{x}</li>
                 ))}
               </ul>
             </Field>
-            <Field label="Tahmini / gerçek">
-              {formatTokens(a.routing.estimatedInputTokens + a.routing.estimatedOutputTokens)} token · {a.routing.estimatedCostUsd === null ? 'bilinmiyor' : formatCost(a.routing.estimatedCostUsd)} / {tokenText(a.usage)} token · {costText(a.usage)}
+            <Field label={tr('agents.AgentsView.estActual')}>
+              {formatTokens(a.routing.estimatedInputTokens + a.routing.estimatedOutputTokens)} token · {a.routing.estimatedCostUsd === null ? tr('agents.AgentsView.unknown') : formatCost(a.routing.estimatedCostUsd)} / {tokenText(a.usage)} token · {costText(a.usage)}
             </Field>
             {a.routing.fallbacks.map((f, i) => (
               <p key={i} className="text-[11px] text-warning">
-                Yedek: {f.from.modelId} → {f.to ? f.to.modelId : 'durdu'} — {f.reason}
+                {tr('agents.AgentsView.fallback', { from: f.from.modelId, to: f.to ? f.to.modelId : tr('agents.AgentsView.stopped'), reason: f.reason })}
               </p>
             ))}
           </Card>
         )}
-        <Card title="Token ve maliyet" testId="agent-usage">
-          <Field label="Kendi çağrıları">
-            {a.usage.calls} çağrı · {tokenText(a.usage)} token ({formatTokens(a.usage.input)} giriş / {formatTokens(a.usage.output)} çıkış
-            {a.usage.cached ? ` / ${formatTokens(a.usage.cached)} önbellek` : ''}) · {costText(a.usage)}
+        <Card title={tr('agents.AgentsView.tokenCost')} testId="agent-usage">
+          <Field label={tr('agents.AgentsView.ownCalls')}>
+            {tr('agents.AgentsView.ownValue', {
+              calls: a.usage.calls,
+              tokens: tokenText(a.usage),
+              input: formatTokens(a.usage.input),
+              output: formatTokens(a.usage.output),
+              cached: a.usage.cached ? tr('agents.AgentsView.cachedSfx', { n: formatTokens(a.usage.cached) }) : '',
+              cost: costText(a.usage)
+            })}
           </Field>
           {a.subtreeUsage.calls !== a.usage.calls && (
-            <Field label="Alt ajanlar dahil">
-              {a.subtreeUsage.calls} çağrı · {tokenText(a.subtreeUsage)} token · {costText(a.subtreeUsage)}
+            <Field label={tr('agents.AgentsView.withSubagents')}>
+              {tr('agents.AgentsView.subValue', { calls: a.subtreeUsage.calls, tokens: tokenText(a.subtreeUsage), cost: costText(a.subtreeUsage) })}
             </Field>
           )}
-          {a.usage.unknownUsageCalls > 0 && <p className="text-[11px] text-warning">{a.usage.unknownUsageCalls} çağrıda sağlayıcı token sayısı bildirmedi (tahmin üretilmedi).</p>}
+          {a.usage.unknownUsageCalls > 0 && <p className="text-[11px] text-warning">{tr('agents.AgentsView.unknownUsage', { n: a.usage.unknownUsageCalls })}</p>}
         </Card>
-        <Card title={`Dosyalar (incelenen ${a.filesRead.length}, değiştirilen ${a.filesChanged.length})`}>
+        <Card title={tr('agents.AgentsView.filesTitle', { read: a.filesRead.length, changed: a.filesChanged.length })}>
           {a.filesRead.length + a.filesChanged.length === 0 ? (
             <p className="text-[12px] text-subtle">—</p>
           ) : (
@@ -673,7 +705,7 @@ function AgentDetailPanel({ now }: { now: number }) {
             </ul>
           )}
         </Card>
-        <Card title={`Araç çağrıları (${detail.toolCalls.length})`}>
+        <Card title={tr('agents.AgentsView.toolCalls', { n: detail.toolCalls.length })}>
           {detail.toolCalls.length === 0 ? (
             <p className="text-[12px] text-subtle">—</p>
           ) : (
@@ -691,11 +723,11 @@ function AgentDetailPanel({ now }: { now: number }) {
           )}
         </Card>
         {detail.fileChanges.length > 0 && (
-          <Card title={`Değişiklik günlüğü (${detail.fileChanges.length})`} testId="agent-file-audit">
+          <Card title={tr('agents.AgentsView.changeLog', { n: detail.fileChanges.length })} testId="agent-file-audit">
             <ul className="selectable space-y-0.5 font-mono text-[11px]">
               {detail.fileChanges.map((f) => (
-                <li key={f.id} title={`önceki: ${f.beforeHash ?? '—'}\nyeni: ${f.afterHash ?? '—'}`}>
-                  {new Date(f.createdAt).toLocaleTimeString('tr-TR')} {f.op} {f.path}
+                <li key={f.id} title={tr('agents.AgentsView.hashTitle', { before: f.beforeHash ?? '—', after: f.afterHash ?? '—' })}>
+                  {new Date(f.createdAt).toLocaleTimeString(loc())} {f.op} {f.path}
                   {f.newPath ? ` → ${f.newPath}` : ''} <span className="text-subtle">{(f.beforeHash ?? '∅').slice(0, 8)} → {(f.afterHash ?? '∅').slice(0, 8)}</span>
                 </li>
               ))}
@@ -703,11 +735,11 @@ function AgentDetailPanel({ now }: { now: number }) {
           </Card>
         )}
         {detail.commands.length > 0 && (
-          <Card title={`Komut günlüğü (${detail.commands.length})`} testId="agent-command-log">
+          <Card title={tr('agents.AgentsView.commandLog', { n: detail.commands.length })} testId="agent-command-log">
             {detail.commands.map((c) => (
               <div key={c.id} className="mb-2">
                 <div className="font-mono text-[11px] text-accent">
-                  &gt; {c.command} <span className="text-subtle">({c.cwd} · {c.exitCode === null ? (c.tool === 'run_command' ? 'çıkış kodu yok' : 'etkileşimli') : `çıkış ${c.exitCode}`}{c.timedOut ? ' · zaman aşımı' : ''}{c.cancelled ? ' · iptal' : ''})</span>
+                  &gt; {c.command} <span className="text-subtle">({c.cwd} · {c.exitCode === null ? (c.tool === 'run_command' ? tr('agents.AgentsView.noExitCode') : tr('agents.AgentsView.interactive')) : tr('agents.AgentsView.exitCode', { code: c.exitCode })}{c.timedOut ? tr('agents.AgentsView.timedOut') : ''}{c.cancelled ? tr('agents.AgentsView.cancelledSfx') : ''})</span>
                 </div>
                 {c.output && <pre className="selectable max-h-32 overflow-auto whitespace-pre-wrap rounded bg-bg p-1.5 font-mono text-[11px] text-muted">{c.output.slice(-3000)}</pre>}
               </div>
@@ -715,17 +747,17 @@ function AgentDetailPanel({ now }: { now: number }) {
           </Card>
         )}
         {detail.terminal.length > 0 && detail.commands.length === 0 && (
-          <Card title="Terminal çıktısı">
-            {detail.terminal.map((t) => (
-              <div key={t.toolCallId} className="mb-2">
-                <div className="font-mono text-[11px] text-accent">&gt; {t.command}</div>
-                <pre className={cn('selectable max-h-40 overflow-auto whitespace-pre-wrap rounded bg-bg p-1.5 font-mono text-[11px]', t.isError ? 'text-danger' : 'text-muted')}>{t.output.slice(-4000) || '(çıktı yok)'}</pre>
+          <Card title={tr('agents.AgentsView.terminalOutput')}>
+            {detail.terminal.map((term) => (
+              <div key={term.toolCallId} className="mb-2">
+                <div className="font-mono text-[11px] text-accent">&gt; {term.command}</div>
+                <pre className={cn('selectable max-h-40 overflow-auto whitespace-pre-wrap rounded bg-bg p-1.5 font-mono text-[11px]', term.isError ? 'text-danger' : 'text-muted')}>{term.output.slice(-4000) || tr('agents.AgentsView.noOutput')}</pre>
               </div>
             ))}
           </Card>
         )}
         {detail.errors.length > 0 && (
-          <Card title="Hatalar">
+          <Card title={tr('agents.AgentsView.errors')}>
             <ul className="selectable space-y-1 text-[12px] text-danger">
               {detail.errors.map((e, i) => (
                 <li key={i}>{e}</li>
@@ -733,14 +765,14 @@ function AgentDetailPanel({ now }: { now: number }) {
             </ul>
           </Card>
         )}
-        <Card title={`Canlı geçmiş (${detail.events.length})`} testId="agent-events">
+        <Card title={tr('agents.AgentsView.liveHistory', { n: detail.events.length })} testId="agent-events">
           <ol className="space-y-0.5 text-[11.5px]">
             {detail.events
               .slice()
               .reverse()
               .map((e) => (
                 <li key={e.id} data-testid="agent-event" data-type={e.type} className="flex gap-2">
-                  <span className="shrink-0 text-subtle">{new Date(e.createdAt).toLocaleTimeString('tr-TR')}</span>
+                  <span className="shrink-0 text-subtle">{new Date(e.createdAt).toLocaleTimeString(loc())}</span>
                   <span className="shrink-0 font-medium" title={e.type}>
                     {EVENT_LABEL[e.type] ?? e.type}
                   </span>
@@ -771,87 +803,119 @@ function Stat({ label, value, sub, testId }: { label: string; value: string; sub
 }
 
 function UsageTab() {
+  const tr = useT()
   const s = useAgents((st) => st.summary)
   const records = useAgents((st) => st.records)
-  if (!s) return <p className="p-6 text-[12px] text-subtle">Yükleniyor…</p>
+  if (!s) return <p className="p-6 text-[12px] text-subtle">{tr('agents.AgentsView.loading')}</p>
   const c = s.cards
   return (
     <div data-testid="usage-dashboard" className="h-full overflow-auto p-4">
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-8">
-        <Stat testId="card-active" label="Aktif ajan" value={String(c.activeAgents)} />
-        <Stat testId="card-completed" label="Tamamlanan ajan" value={String(c.completedAgents)} />
-        <Stat testId="card-failed" label="Başarısız ajan" value={String(c.failedAgents)} sub={c.cancelledAgents ? `${c.cancelledAgents} iptal` : undefined} />
-        <Stat testId="card-input" label="Toplam giriş tokenı" value={formatTokens(c.input)} sub={c.unknownUsageCalls ? `${c.unknownUsageCalls} çağrıda bildirilmedi` : `${c.calls} çağrı`} />
-        <Stat testId="card-output" label="Toplam çıkış tokenı" value={formatTokens(c.output)} />
-        <Stat testId="card-total" label="Toplam token" value={formatTokens(c.total)} />
+        <Stat testId="card-active" label={tr('agents.AgentsView.cardActive')} value={String(c.activeAgents)} />
+        <Stat testId="card-completed" label={tr('agents.AgentsView.cardCompleted')} value={String(c.completedAgents)} />
+        <Stat testId="card-failed" label={tr('agents.AgentsView.cardFailed')} value={String(c.failedAgents)} sub={c.cancelledAgents ? tr('agents.AgentsView.cancelledSub', { n: c.cancelledAgents }) : undefined} />
+        <Stat
+          testId="card-input"
+          label={tr('agents.AgentsView.cardInput')}
+          value={formatTokens(c.input)}
+          sub={c.unknownUsageCalls ? tr('agents.AgentsView.notReportedCalls', { n: c.unknownUsageCalls }) : tr('agents.AgentsView.callsN', { n: c.calls })}
+        />
+        <Stat testId="card-output" label={tr('agents.AgentsView.cardOutput')} value={formatTokens(c.output)} />
+        <Stat testId="card-total" label={tr('agents.AgentsView.cardTotal')} value={formatTokens(c.total)} />
         <Stat
           testId="card-cost"
-          label="Toplam API maliyeti"
+          label={tr('agents.AgentsView.cardCost')}
           value={formatCost(c.costUsd)}
-          sub={[c.unknownCostCalls ? `${c.unknownCostCalls} çağrının maliyeti bilinmiyor` : '', c.estimatedCostCalls ? `${c.estimatedCostCalls} tahmini` : ''].filter(Boolean).join(' · ') || 'yerel modeller $0'}
+          sub={
+            [c.unknownCostCalls ? tr('agents.AgentsView.unknownCostCalls', { n: c.unknownCostCalls }) : '', c.estimatedCostCalls ? tr('agents.AgentsView.estimatedN', { n: c.estimatedCostCalls }) : '']
+              .filter(Boolean)
+              .join(' · ') || tr('agents.AgentsView.localZero')
+          }
         />
         <Stat
           testId="card-top"
-          label="En çok token / maliyet"
+          label={tr('agents.AgentsView.cardTop')}
           value={c.topTokenModel ? c.topTokenModel.modelId : '—'}
-          sub={c.topCostAgent ? `En pahalı ajan: ${c.topCostAgent.name} (${formatCost(c.topCostAgent.costUsd)})` : 'Maliyet oluşturan ajan yok'}
+          sub={c.topCostAgent ? tr('agents.AgentsView.topAgent', { name: c.topCostAgent.name, cost: formatCost(c.topCostAgent.costUsd) }) : tr('agents.AgentsView.noCostAgent')}
         />
       </div>
       <div className="mt-3 grid gap-3 xl:grid-cols-2">
-        <Card title={<span className="flex items-center justify-between">Zamana göre token ({s.bucket === 'hour' ? 'saatlik' : 'günlük'}) <Legend items={[{ label: 'giriş', className: 'bg-accent/70' }, { label: 'çıkış', className: 'bg-indigo-400/70' }]} /></span>}>
+        <Card
+          title={
+            <span className="flex items-center justify-between">
+              {tr('agents.AgentsView.timeTokens', { bucket: s.bucket === 'hour' ? tr('agents.AgentsView.hourly') : tr('agents.AgentsView.daily') })}{' '}
+              <Legend items={[{ label: tr('agents.AgentsView.input'), className: 'bg-accent/70' }, { label: tr('agents.AgentsView.output'), className: 'bg-indigo-400/70' }]} />
+            </span>
+          }
+        >
           <TimeStackChart testId="chart-time" points={s.tokensOverTime} bucket={s.bucket} format={(n) => formatTokens(Math.round(n))} />
         </Card>
-        <Card title="Modele göre token">
-          <HBarChart testId="chart-model-tokens" items={s.tokensByModel.slice(0, 10).map((m) => ({ key: `${m.providerId}:${m.modelId}`, label: m.modelId, value: m.total, title: `${m.providerId} / ${m.modelId}: ${m.input} giriş, ${m.output} çıkış` }))} format={formatTokens} />
-        </Card>
-        <Card title="Modele göre maliyet">
+        <Card title={tr('agents.AgentsView.byModelTokens')}>
           <HBarChart
-            testId="chart-model-cost"
-            items={s.costByModel.slice(0, 10).map((m) => ({ key: `${m.providerId}:${m.modelId}`, label: m.modelId, value: m.costUsd, note: [m.estimated ? 'tahmini' : '', m.unknown ? `${m.unknown} bilinmiyor` : ''].filter(Boolean).join(', ') || undefined }))}
-            format={formatCost}
-            empty="Maliyet oluşturan çağrı yok (yerel modeller $0)"
+            testId="chart-model-tokens"
+            items={s.tokensByModel.slice(0, 10).map((m) => ({
+              key: `${m.providerId}:${m.modelId}`,
+              label: m.modelId,
+              value: m.total,
+              title: tr('agents.AgentsView.modelTokensTitle', { provider: m.providerId, model: m.modelId, input: m.input, output: m.output })
+            }))}
+            format={formatTokens}
           />
         </Card>
-        <Card title="Ajan bazında maliyet (ajanın kendi çağrıları)">
-          <HBarChart testId="chart-agent-cost" items={s.costByAgent.map((a) => ({ key: a.agentId, label: `${a.name} · ${a.agentId.slice(0, 6)}`, value: a.costUsd }))} format={formatCost} empty="Maliyet oluşturan ajan yok" />
+        <Card title={tr('agents.AgentsView.byModelCost')}>
+          <HBarChart
+            testId="chart-model-cost"
+            items={s.costByModel.slice(0, 10).map((m) => ({
+              key: `${m.providerId}:${m.modelId}`,
+              label: m.modelId,
+              value: m.costUsd,
+              note: [m.estimated ? tr('agents.AgentsView.estimatedShort') : '', m.unknown ? tr('agents.AgentsView.unknownN', { n: m.unknown }) : ''].filter(Boolean).join(', ') || undefined
+            }))}
+            format={formatCost}
+            empty={tr('agents.AgentsView.noCostCalls')}
+          />
+        </Card>
+        <Card title={tr('agents.AgentsView.byAgentCost')}>
+          <HBarChart testId="chart-agent-cost" items={s.costByAgent.map((a) => ({ key: a.agentId, label: `${a.name} · ${a.agentId.slice(0, 6)}`, value: a.costUsd }))} format={formatCost} empty={tr('agents.AgentsView.noCostAgent')} />
         </Card>
       </div>
       <ModeUsage />
       <UnifiedCost />
       <AccountUsage />
-      <Card title={`Son kullanım kayıtları (${records.length})`} className="mt-3">
+      <Card title={tr('agents.AgentsView.recentRecords', { n: records.length })} className="mt-3">
         <UsageTable records={records} />
       </Card>
     </div>
   )
 }
 
-const SOURCE_LABEL: Record<string, string> = {
-  provider: 'sağlayıcı',
-  estimated: 'tahmini',
-  unavailable: 'yok',
-  cache: 'yanıt önbelleği',
-  pricing: 'fiyat tablosu',
-  free: 'ücretsiz',
-  local: 'yerel ($0)'
-}
+const SOURCE_LABEL: Record<string, string> = labels<string>({
+  provider: 'agents.AgentsView.source.provider',
+  estimated: 'agents.AgentsView.source.estimated',
+  unavailable: 'agents.AgentsView.source.unavailable',
+  cache: 'agents.AgentsView.source.cache',
+  pricing: 'agents.AgentsView.source.pricing',
+  free: 'agents.AgentsView.source.free',
+  local: 'agents.AgentsView.source.local'
+})
 
 export function UsageTable({ records }: { records: UsageRecordView[] }) {
-  if (!records.length) return <p className="text-[12px] text-subtle">Kayıt yok.</p>
+  const tr = useT()
+  if (!records.length) return <p className="text-[12px] text-subtle">{tr('agents.AgentsView.noRecords')}</p>
   return (
     <div className="overflow-auto">
       <table data-testid="usage-table" className="w-full text-[11.5px]">
         <thead className="text-left text-subtle">
           <tr>
-            <th className="pr-2 font-medium">Zaman</th>
-            <th className="pr-2 font-medium">Model</th>
-            <th className="pr-2 font-medium">Amaç</th>
-            <th className="pr-2 font-medium">Giriş</th>
-            <th className="pr-2 font-medium">Çıkış</th>
-            <th className="pr-2 font-medium">Önbellek</th>
-            <th className="pr-2 font-medium">Token kaynağı</th>
-            <th className="pr-2 font-medium">Maliyet</th>
-            <th className="font-medium">Durum</th>
+            <th className="pr-2 font-medium">{tr('agents.AgentsView.thTime')}</th>
+            <th className="pr-2 font-medium">{tr('agents.AgentsView.model')}</th>
+            <th className="pr-2 font-medium">{tr('agents.AgentsView.thPurpose')}</th>
+            <th className="pr-2 font-medium">{tr('agents.AgentsView.thIn')}</th>
+            <th className="pr-2 font-medium">{tr('agents.AgentsView.thOut')}</th>
+            <th className="pr-2 font-medium">{tr('agents.AgentsView.thCache')}</th>
+            <th className="pr-2 font-medium">{tr('agents.AgentsView.thTokenSource')}</th>
+            <th className="pr-2 font-medium">{tr('agents.AgentsView.cost')}</th>
+            <th className="font-medium">{tr('agents.AgentsView.statusLabel')}</th>
           </tr>
         </thead>
         <tbody>
@@ -861,15 +925,15 @@ export function UsageTable({ records }: { records: UsageRecordView[] }) {
               <td className="max-w-[200px] truncate pr-2" title={`${r.providerId} / ${r.modelId}${r.providerRequestId ? ` · ${r.providerRequestId}` : ''}`}>
                 {r.modelId}
               </td>
-              <td className="pr-2 text-muted">{r.purpose === 'agent' ? 'ajan' : r.purpose === 'compaction' ? 'sıkıştırma' : r.purpose === 'orchestration' ? 'orchestrator' : 'benchmark'}</td>
+              <td className="pr-2 text-muted">{r.purpose === 'agent' ? tr('agents.AgentsView.purposeAgent') : r.purpose === 'compaction' ? tr('agents.AgentsView.purposeCompaction') : r.purpose === 'orchestration' ? 'orchestrator' : 'benchmark'}</td>
               <td className="pr-2">{r.inputTokens ?? '—'}</td>
               <td className="pr-2">{r.outputTokens ?? '—'}</td>
-              <td className="pr-2 text-muted">{r.cachedTokens !== null || r.cacheWriteTokens !== null ? `${r.cachedTokens ?? 0} okuma / ${r.cacheWriteTokens ?? 0} yazma` : '—'}</td>
+              <td className="pr-2 text-muted">{r.cachedTokens !== null || r.cacheWriteTokens !== null ? tr('agents.AgentsView.cacheRW', { read: r.cachedTokens ?? 0, write: r.cacheWriteTokens ?? 0 }) : '—'}</td>
               <td className="pr-2">
                 <Badge tone={r.usageSource === 'provider' ? 'ok' : r.usageSource === 'unavailable' ? 'warn' : 'neutral'}>{SOURCE_LABEL[r.usageSource]}</Badge>
               </td>
-              <td className="whitespace-nowrap pr-2" title={`${SOURCE_LABEL[r.costSource]}${r.pricingId ? ` · fiyat sürümü ${r.pricingId.slice(0, 8)}` : ''}`}>
-                {r.costUsd === null ? 'bilinmiyor' : formatCost(r.costUsd)} <span className="text-subtle">({SOURCE_LABEL[r.costSource]})</span>
+              <td className="whitespace-nowrap pr-2" title={`${SOURCE_LABEL[r.costSource]}${r.pricingId ? ` · ${tr('agents.AgentsView.pricingVersion', { id: r.pricingId.slice(0, 8) })}` : ''}`}>
+                {r.costUsd === null ? tr('agents.AgentsView.unknown') : formatCost(r.costUsd)} <span className="text-subtle">({SOURCE_LABEL[r.costSource]})</span>
               </td>
               <td className={cn(r.status === 'ok' ? 'text-muted' : 'text-danger')}>{r.status}</td>
             </tr>
@@ -882,9 +946,15 @@ export function UsageTable({ records }: { records: UsageRecordView[] }) {
 
 // ---------------- Bütçeler sekmesi ----------------
 
-const SCOPE_LABEL: Record<BudgetScope, string> = { session: 'Oturum', project: 'Proje', agent: 'Ajan başına', daily: 'Günlük' }
+const SCOPE_LABEL: Record<BudgetScope, string> = labels<BudgetScope>({
+  session: 'agents.AgentsView.scope.session',
+  project: 'agents.AgentsView.scope.project',
+  agent: 'agents.AgentsView.scope.agent',
+  daily: 'agents.AgentsView.scope.daily'
+})
 
 function BudgetsTab() {
+  const tr = useT()
   const budgets = useAgents((s) => s.budgets)
   const save = useAgents((s) => s.saveBudget)
   const remove = useAgents((s) => s.removeBudget)
@@ -921,14 +991,12 @@ function BudgetsTab() {
   return (
     <div data-testid="budgets-tab" className="h-full overflow-auto p-4">
       <p className="mb-3 max-w-3xl text-[12px] text-muted">
-        Bütçe sınırına yaklaşınca uyarı verilir. Sınır aşılınca <b>yeni model çağrıları ve alt ajan görevlendirmeleri durdurulur</b> ve devam için onayınız istenir. Sürmekte olan bir model
-        çağrısı kesilmez; ücretlendirmesinin anında durduğu varsayılmaz, tamamlanınca bütçeye eklenir. Yerel modellerin API maliyeti $0 olduğundan onlar için ayrı bir token sınırı
-        kullanılır. Maliyeti bilinmeyen çağrılar (fiyatı olmayan özel sağlayıcı vb.) maliyet sınırına katılamaz; bu durumda ayrıca belirtilir.
+        {tr('agents.AgentsView.budgetInfo1')} <b>{tr('agents.AgentsView.budgetInfoBold')}</b> {tr('agents.AgentsView.budgetInfo2')}
       </p>
-      <Card title="Yeni bütçe" className="mb-3">
+      <Card title={tr('agents.AgentsView.newBudget')} className="mb-3">
         <div className="flex flex-wrap items-end gap-2 text-[12px]">
           <label className="flex flex-col gap-1">
-            Kapsam
+            {tr('agents.AgentsView.scopeLabel')}
             <Select testId="budget-scope" value={scope} onChange={(v) => setScope(v as BudgetScope)}>
               {(Object.keys(SCOPE_LABEL) as BudgetScope[]).map((s) => (
                 <option key={s} value={s}>
@@ -939,9 +1007,9 @@ function BudgetsTab() {
           </label>
           {scope === 'session' && (
             <label className="flex flex-col gap-1">
-              Oturum
+              {tr('agents.AgentsView.session')}
               <Select testId="budget-session" value={scopeId} onChange={setScopeId}>
-                <option value="">Seçin</option>
+                <option value="">{tr('agents.AgentsView.choose')}</option>
                 {sessions.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.title}
@@ -952,9 +1020,9 @@ function BudgetsTab() {
           )}
           {scope === 'project' && (
             <label className="flex flex-col gap-1">
-              Proje
+              {tr('agents.AgentsView.project')}
               <Select testId="budget-project" value={scopeId} onChange={setScopeId}>
-                <option value="">Seçin</option>
+                <option value="">{tr('agents.AgentsView.choose')}</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -964,28 +1032,28 @@ function BudgetsTab() {
             </label>
           )}
           <label className="flex flex-col gap-1">
-            Bulut maliyet sınırı ($)
-            <Input data-testid="budget-usd" value={usd} onChange={(e) => setUsd(e.target.value)} placeholder="ör. 1.00" className="h-7 w-28" />
+            {tr('agents.AgentsView.cloudUsdLimit')}
+            <Input data-testid="budget-usd" value={usd} onChange={(e) => setUsd(e.target.value)} placeholder={tr('agents.AgentsView.phUsd')} className="h-7 w-28" />
           </label>
           <label className="flex flex-col gap-1">
-            Bulut token sınırı
-            <Input data-testid="budget-tokens" value={tokens} onChange={(e) => setTokens(e.target.value)} placeholder="ör. 500000" className="h-7 w-32" />
+            {tr('agents.AgentsView.cloudTokenLimit')}
+            <Input data-testid="budget-tokens" value={tokens} onChange={(e) => setTokens(e.target.value)} placeholder={tr('agents.AgentsView.phTokens')} className="h-7 w-32" />
           </label>
           <label className="flex flex-col gap-1">
-            Yerel token sınırı
-            <Input data-testid="budget-local" value={local} onChange={(e) => setLocal(e.target.value)} placeholder="ör. 2000000" className="h-7 w-32" />
+            {tr('agents.AgentsView.localTokenLimit')}
+            <Input data-testid="budget-local" value={local} onChange={(e) => setLocal(e.target.value)} placeholder={tr('agents.AgentsView.phLocal')} className="h-7 w-32" />
           </label>
           <label className="flex flex-col gap-1">
-            Uyarı eşiği (%)
+            {tr('agents.AgentsView.warnThreshold')}
             <Input value={warn} onChange={(e) => setWarn(e.target.value)} className="h-7 w-16" />
           </label>
           <Button data-testid="budget-save" size="sm" variant="primary" onClick={() => void submit()}>
-            <Wallet /> Bütçe ekle
+            <Wallet /> {tr('agents.AgentsView.addBudget')}
           </Button>
         </div>
       </Card>
       {budgets.length === 0 ? (
-        <p className="text-[12px] text-subtle">Tanımlı bütçe yok.</p>
+        <p className="text-[12px] text-subtle">{tr('agents.AgentsView.noBudgets')}</p>
       ) : (
         <div className="space-y-2">
           {budgets.map((b) => (
@@ -994,13 +1062,13 @@ function BudgetsTab() {
               <div className="min-w-[200px] flex-1">
                 <div className="font-medium">{b.label}</div>
                 <div className="text-muted">
-                  {b.budget.limitUsd !== null && <>Maliyet: {formatCost(b.spentUsd)} / ${b.budget.limitUsd.toFixed(2)} · </>}
-                  {b.budget.limitTokens !== null && <>Bulut token: {formatTokens(b.cloudTokens)} / {formatTokens(b.budget.limitTokens)} · </>}
-                  {b.budget.localLimitTokens !== null && <>Yerel token: {formatTokens(b.localTokens)} / {formatTokens(b.budget.localLimitTokens)} · </>}
-                  uyarı %{Math.round(b.budget.warnRatio * 100)}
-                  {b.budget.scope === 'agent' && ' (her ajan ayrı değerlendirilir)'}
+                  {b.budget.limitUsd !== null && <>{tr('agents.AgentsView.budgetCost', { spent: formatCost(b.spentUsd), limit: b.budget.limitUsd.toFixed(2) })} · </>}
+                  {b.budget.limitTokens !== null && <>{tr('agents.AgentsView.budgetCloud', { used: formatTokens(b.cloudTokens), limit: formatTokens(b.budget.limitTokens) })} · </>}
+                  {b.budget.localLimitTokens !== null && <>{tr('agents.AgentsView.budgetLocal', { used: formatTokens(b.localTokens), limit: formatTokens(b.budget.localLimitTokens) })} · </>}
+                  {tr('agents.AgentsView.warnPct', { pct: Math.round(b.budget.warnRatio * 100) })}
+                  {b.budget.scope === 'agent' && ` ${tr('agents.AgentsView.perAgent')}`}
                 </div>
-                {b.unknownCostCalls > 0 && <div className="text-warning">{b.unknownCostCalls} çağrının maliyeti bilinmiyor; maliyet hesabına katılmadı.</div>}
+                {b.unknownCostCalls > 0 && <div className="text-warning">{tr('agents.AgentsView.budgetUnknownCost', { n: b.unknownCostCalls })}</div>}
               </div>
               <div className="h-1.5 w-40 overflow-hidden rounded bg-border">
                 <div className={cn('h-full', b.state === 'exceeded' ? 'bg-danger' : b.state === 'warning' ? 'bg-warning' : 'bg-ok')} style={{ width: `${Math.min(100, b.ratio * 100)}%` }} />
@@ -1008,15 +1076,15 @@ function BudgetsTab() {
               <Badge tone={b.state === 'exceeded' ? 'danger' : b.state === 'warning' ? 'warn' : 'ok'}>
                 {b.state === 'exceeded' ? (
                   <>
-                    <AlertTriangle className="size-3" /> Aşıldı
+                    <AlertTriangle className="size-3" /> {tr('agents.AgentsView.exceeded')}
                   </>
                 ) : b.state === 'warning' ? (
-                  'Uyarı'
+                  tr('agents.AgentsView.warning')
                 ) : (
-                  'Normal'
+                  tr('agents.AgentsView.normal')
                 )}
               </Badge>
-              <Button size="icon-sm" variant="ghost" title="Sil" onClick={() => void remove(b.budget.id)}>
+              <Button size="icon-sm" variant="ghost" title={tr('agents.AgentsView.delete')} onClick={() => void remove(b.budget.id)}>
                 <Trash2 />
               </Button>
             </div>

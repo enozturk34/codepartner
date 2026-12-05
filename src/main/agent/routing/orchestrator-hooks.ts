@@ -11,6 +11,10 @@ import type { DecideInput, ModelRouter } from './service'
 import { formatResetTime, pickFallback } from './fallback'
 import { sameRef } from './select'
 import { claudeTierFor } from './claude-tier'
+import { mt } from '../orchestrator/i18n'
+
+// Claude kademesi seçilirken "elle seçilen / kayıtta yok" gerekçeleri (her iki dilde) atılır
+const FIXED_MODEL_RATIONALE = /Elle seçilen|kayıtta yok|Manually selected|not in the registry/
 
 export const CLAUDE_AGENT_REF: ModelRef = { providerId: 'claude-agent', modelId: 'default' }
 
@@ -143,7 +147,7 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
     })
     if (claudeBackend) {
       d.source = 'pinned'
-      d.rationale.unshift(`Rolün arka ucu Claude Agent (Ayarlar → Claude Agent); model CLI ayarından gelir (${s.claudeAgent.model || 'CLI varsayılanı'}).`)
+      d.rationale.unshift(mt('mm1.hook.claudeBackend', { model: s.claudeAgent.model || mt('mm1.hook.cliDefault') }))
     } else if (claudeTiered()) {
       // 1.0.6: merkezi model Claude ve Intelligent mod → görev, işine yeten en küçük Claude kademesiyle çalışır
       const tier = claudeTierFor(taskComplexity(t, analysis.complexity, c.estimateComplexity(text)), c.central.ref.modelId, { text, userText: c.userText, role: t.role })
@@ -157,7 +161,7 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
       d.source = 'automatic'
       d.requiresApproval = false
       d.approvalReason = null
-      d.rationale = [tier.reason, ...d.rationale.filter((r) => !/Elle seçilen|kayıtta yok/.test(r))]
+      d.rationale = [tier.reason, ...d.rationale.filter((r) => !FIXED_MODEL_RATIONALE.test(r))]
     }
     return d
   }
@@ -185,7 +189,7 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
     t.estimatedCostUsd = d.estimatedCostUsd
     if (blocked) {
       t.status = 'unsupported'
-      t.error = d.approvalReason ?? (d.budget.status === 'insufficient' ? d.budget.note : null) ?? d.rationale[0] ?? 'Uygun model yok'
+      t.error = d.approvalReason ?? (d.budget.status === 'insufficient' ? d.budget.note : null) ?? d.rationale[0] ?? mt('mm1.hook.noModel')
     } else if (!wasUnsupported && t.status === 'unsupported') {
       t.status = 'pending'
       t.error = null
@@ -230,8 +234,8 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
       const isAvailable = (r: ModelRef): boolean =>
         !isCoolingDown(r) && (!c.fallbackAllowed || c.fallbackAllowed(r)) && !c.router.accountBlockReason(r, isFree(r)) && !c.router.quotaReason(r, isFree(r) && r.providerId === failed.providerId)
       const fb = pickFallback(row.decision, failed, { tried: row.fallbacks.map((f) => f.from), isAvailable, accountBlocked })
-      if (quota && fb.action === 'stop') fb.reason = `${failed.providerId} günlük ücretsiz model kotası doldu (sıfırlanma: ${formatResetTime(quota.resetAt)}); kuralara uyan başka yedek model yok. Kredi ekleyin, yerel bir model (Ollama) kurup seçin veya sıfırlanmayı bekleyin.`
-      else if (quota && fb.action === 'switch') fb.reason = `Günlük ücretsiz kota doldu (${failed.providerId}/${failed.modelId}); ${fb.to.label} modeline geçildi.`
+      if (quota && fb.action === 'stop') fb.reason = mt('mm1.hook.quotaStop', { provider: failed.providerId, time: formatResetTime(quota.resetAt) })
+      else if (quota && fb.action === 'switch') fb.reason = mt('mm1.hook.quotaSwitch', { failed: `${failed.providerId}/${failed.modelId}`, label: fb.to.label })
       const ev = { from: failed, to: fb.action === 'switch' ? fb.to.ref : null, reason: fb.reason, at: Date.now() }
       c.router.update(row.id, { fallback: ev, ...(fb.action === 'switch' ? { chosen: fb.to.ref, estimatedCostUsd: fb.to.estimatedCostUsd } : {}) })
       t.routing = { ...t.routing!, fallbacks: [...t.routing!.fallbacks, ev] }
@@ -240,7 +244,7 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
         t.routing = { ...t.routing, model: fb.to.ref, modelLabel: fb.to.label, provider: fb.to.providerName, locality: fb.to.locality, estimatedCostUsd: fb.to.estimatedCostUsd }
         return { model: fb.to.ref, note: fb.reason }
       }
-      return { stop: [fb.reason, 'Seçenekler:', ...fb.options.map((o) => `- ${o}`)].join('\n') }
+      return { stop: [fb.reason, mt('mm1.hook.optionsHeader'), ...fb.options.map((o) => `- ${o}`)].join('\n') }
     },
 
     routeLink(t: PlanTask, agentId: string): void {
@@ -257,23 +261,23 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
 
     /** Kullanıcı görev modelini plan onayı beklerken değiştirir (manuel). Kurallar ihlal edilirse hata fırlatır. */
     async setTaskModel(t: PlanTask, model: ModelRef, confirmCloud: boolean): Promise<void> {
-      if (!state.analysis || !t.routing) throw new Error('Bu görev için yönlendirme kararı yok')
-      if (sameRef(model, CLAUDE_AGENT_REF)) throw new Error("Claude Agent görev başına seçilmez; rolün arka ucu Ayarlar → Claude Agent'tan ayarlanır")
+      if (!state.analysis || !t.routing) throw new Error(mt('mm1.hook.errNoDecision'))
+      if (sameRef(model, CLAUDE_AGENT_REF)) throw new Error(mt('mm1.hook.errClaudePerTask'))
       const reg = await c.router.registry(false)
       const e = reg.find((x) => sameRef(x.ref, model))
-      if (!e || e.kind !== 'llm') throw new Error('Model kayıtta yok')
-      if (!e.available) throw new Error(`Model kullanılamıyor: ${e.availabilityReason ?? 'bağlantı yok'}`)
-      if (c.settings().router.preferLocal && e.locality === 'cloud') throw new Error('Gizlilik tercihi "yalnızca yerel modeller" açık; bulut modeli seçilemez')
+      if (!e || e.kind !== 'llm') throw new Error(mt('mm1.hook.errNotInRegistry'))
+      if (!e.available) throw new Error(mt('mm1.hook.errUnavailable', { reason: e.availabilityReason ?? mt('mm1.hook.noConnection') }))
+      if (c.settings().router.preferLocal && e.locality === 'cloud') throw new Error(mt('mm1.hook.errPreferLocal'))
       if (e.locality === 'cloud' && !state.autoCloud.includes(e.ref.providerId) && !confirmCloud) {
-        throw Object.assign(new Error(`${e.displayName} bulutta: görev verileri ${e.providerName} sağlayıcısına gönderilecek. Onaylamanız gerekir.`), { code: 'CLOUD_CONFIRM_REQUIRED' })
+        throw Object.assign(new Error(mt('mm1.hook.errCloudConfirm', { name: e.displayName, provider: e.providerName })), { code: 'CLOUD_CONFIRM_REQUIRED' })
       }
       const wasUnsupported = t.status === 'unsupported' && !t.routing.blocked
-      if (wasUnsupported) throw new Error('Görev bir yetenek eksikliği nedeniyle çalıştırılamıyor; model değişikliği bunu çözmez')
+      if (wasUnsupported) throw new Error(mt('mm1.hook.errCapMissing'))
       const reserved = 0
       const d = await route(t, state.analysis, reserved, model)
       // Kullanıcının seçtiği model bile bütçeyi aşamaz, bağlama sığmalı (kırpılmaz) ve zorunlu yetenekleri karşılamalı
       if (d.approvalReason) throw new Error(d.approvalReason)
-      d.rationale.push('Bağlam: görev talimatı ve bağımlı görev sonuçları dağıtım anında seçilen modele aktarılır; sığmazsa değişiklik reddedilir (içerik sessizce kırpılmaz).')
+      d.rationale.push(mt('mm1.hook.contextNote'))
       const row = c.router.update(t.routing.decisionId, { decision: d, chosen: d.chosen, source: 'manual', estimatedCostUsd: d.estimatedCostUsd })
       apply(t, d, t.routing.decisionId, false, row?.fallbacks ?? [])
       c.emit('ModelManuallySelected', { taskId: t.id, model: `${model.providerId}/${model.modelId}` })
@@ -296,12 +300,12 @@ export function createRoutingHooks(c: HookContext, state: OrchestrationRoutingSt
       const label = c.central.kind === 'claude' && c.central.ref.modelId !== 'default' ? `Claude ${c.central.ref.modelId}` : (d.chosenLabel ?? '')
       d.rationale[0] =
         source === 'pinned'
-          ? `Merkezi model sabitlenmiş (Ayarlar → Merkezi Orchestrator): ${label}`
+          ? mt('mm1.hook.centralPinned', { label })
           : source === 'automatic'
-            ? `Merkezi model yönlendirici (otomatik mod) tarafından seçildi: ${label}`
-            : `Merkezi model oturumda seçili model: ${label}`
+            ? mt('mm1.hook.centralAuto', { label })
+            : mt('mm1.hook.centralSession', { label })
       if (c.central.kind === 'claude' && c.intelligent) {
-        d.rationale.push('Intelligent: plan en fazla Claude Sonnet ile çıkarılır; site/arayüz/tasarım işleri ve daha iyisi istenen işler seçilen modelle, kod işleri en az Sonnet ile, soru/özet gibi basit işler Haiku ile yapılır (seçilen model üst sınır).')
+        d.rationale.push(mt('mm1.hook.intelligentNote'))
       }
       return c.router.record({ requestId: c.requestId, sessionId: c.sessionId, orchestrationId: null, taskId: null, agentId: mainAgentId, decision: d, status: 'running' })
     },

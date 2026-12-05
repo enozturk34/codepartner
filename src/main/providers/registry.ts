@@ -7,6 +7,7 @@ import type { SecretStore } from '../security/secrets'
 import type { CustomProviderRepo } from '../persistence/repositories'
 import { LOCAL_PROVIDERS } from './local-providers'
 import { OPENROUTER_HEADERS } from './openrouter'
+import { mt } from '../agent/orchestrator/i18n'
 
 export interface ResolvedProvider {
   id: ProviderId
@@ -80,7 +81,7 @@ export class ProviderRegistry {
         apiKey: () => this.key(id),
         authHeaders: () => {
           const k = this.key(id)
-          if (!k) throw new ProviderError('OpenRouter API anahtarı ayarlanmamış. Ayarlar → OpenRouter bölümünden ekleyin.', 'NO_KEY')
+          if (!k) throw new ProviderError(mt('mm5.prov.orNoKey'), 'NO_KEY')
           return { ...OPENROUTER_HEADERS, Authorization: `Bearer ${k}` }
         },
         // Yanıtın sonunda gerçek maliyeti (usage.cost) döndürür
@@ -106,7 +107,7 @@ export class ProviderRegistry {
         requiresKey: false
       }
     }
-    throw new ProviderError(`Bilinmeyen sağlayıcı: ${id}`, 'BAD_PROVIDER')
+    throw new ProviderError(mt('mm5.prov.unknownProvider', { id }), 'BAD_PROVIDER')
   }
 
   isCloud(id: ProviderId): boolean {

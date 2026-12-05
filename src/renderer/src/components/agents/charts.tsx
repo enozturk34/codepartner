@@ -1,6 +1,7 @@
 // Grafik kütüphanesi eklemeden, saf SVG ile çizilen küçük grafikler.
 import type { ReactNode } from 'react'
 import { cn } from '../../lib/utils'
+import { useLang, useT } from '../../lib/i18n'
 
 export interface BarItem {
   key: string
@@ -12,9 +13,10 @@ export interface BarItem {
 }
 
 /** Yatay çubuk grafik */
-export function HBarChart({ items, format, empty = 'Veri yok', testId }: { items: BarItem[]; format: (n: number) => string; empty?: string; testId?: string }) {
+export function HBarChart({ items, format, empty, testId }: { items: BarItem[]; format: (n: number) => string; empty?: string; testId?: string }) {
+  const tr = useT()
   const max = Math.max(0, ...items.map((i) => i.value))
-  if (!items.length || max <= 0) return <p className="py-6 text-center text-[12px] text-subtle">{empty}</p>
+  if (!items.length || max <= 0) return <p className="py-6 text-center text-[12px] text-subtle">{empty ?? tr('agents.charts.noData')}</p>
   const rowH = 22
   const labelW = 170
   const valueW = 90
@@ -45,8 +47,11 @@ export function HBarChart({ items, format, empty = 'Veri yok', testId }: { items
 
 /** Zamana göre yığılmış sütun grafik (giriş/çıkış tokenı) */
 export function TimeStackChart({ points, bucket, format, testId }: { points: Array<{ t: number; input: number; output: number }>; bucket: 'hour' | 'day'; format: (n: number) => string; testId?: string }) {
+  const tr = useT()
+  const lang = useLang((s) => s.lang)
+  const loc = lang === 'en' ? 'en-US' : 'tr-TR'
   const max = Math.max(0, ...points.map((p) => p.input + p.output))
-  if (!points.length || max <= 0) return <p className="py-6 text-center text-[12px] text-subtle">Token bildirilen çağrı yok</p>
+  if (!points.length || max <= 0) return <p className="py-6 text-center text-[12px] text-subtle">{tr('agents.charts.noTokens')}</p>
   const width = 560
   const height = 170
   const padL = 44
@@ -56,7 +61,7 @@ export function TimeStackChart({ points, bucket, format, testId }: { points: Arr
   const gap = 4
   const bw = Math.max(3, Math.min(40, plotW / points.length - gap))
   const label = (t: number): string =>
-    bucket === 'hour' ? new Date(t).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }) : new Date(t).toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' })
+    bucket === 'hour' ? new Date(t).toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' }) : new Date(t).toLocaleDateString(loc, { day: '2-digit', month: '2-digit' })
   const step = Math.ceil(points.length / 8)
   return (
     <svg data-testid={testId} viewBox={`0 0 ${width} ${height}`} className="w-full" role="img">
@@ -74,7 +79,7 @@ export function TimeStackChart({ points, bucket, format, testId }: { points: Arr
         const hOut = (p.output / max) * plotH
         return (
           <g key={p.t}>
-            <title>{`${label(p.t)} — giriş ${format(p.input)}, çıkış ${format(p.output)}`}</title>
+            <title>{tr('agents.charts.timeTitle', { time: label(p.t), input: format(p.input), output: format(p.output) })}</title>
             <rect x={x} y={8 + plotH - hIn} width={bw} height={hIn} className="fill-accent/70" />
             <rect x={x} y={8 + plotH - hIn - hOut} width={bw} height={hOut} className="fill-indigo-400/70" />
             {i % step === 0 && (

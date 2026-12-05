@@ -1,6 +1,7 @@
 // Akıllı Model Yönlendirici ve Uzman Model Seçimi (Aşama 10.5; şartnamede "Phase 10.2").
 // Bu dosya Node veya DOM API'si içermez.
 import type { ModelRef } from './types'
+import { translate, type Lang } from './i18n'
 
 // ---------------- Model Yetenek Kaydı ----------------
 
@@ -67,6 +68,11 @@ export const MODEL_CAP_LABEL: Record<ModelCapKey, string> = {
   asr: 'ASR',
   music: 'Müzik',
   streaming: 'Streaming'
+}
+
+/** Seçilen dilde yetenek etiketi (MODEL_CAP_LABEL Türkçe varsayılan olarak ana süreçte kullanılmaya devam eder) */
+export function modelCapLabel(lang: Lang, k: ModelCapKey): string {
+  return translate(lang, `lbl.cap.${k}`)
 }
 
 export interface CapValue {

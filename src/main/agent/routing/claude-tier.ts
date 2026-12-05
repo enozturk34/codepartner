@@ -2,11 +2,13 @@
 // küçük ve ucuz bir kademe kullanılır (abonelikte kota, API'de ücret tasarrufu). Kademeler (küçükten büyüğe):
 // haiku < sonnet < opus < fable. Asla seçilenden büyüğüne çıkılmaz. Manual modda bu modül kullanılmaz (seçilen model aynen).
 import type { Complexity } from '@shared/orchestrator-types'
+import type { MessageKey } from '@shared/i18n'
+import { mt } from '../orchestrator/i18n'
 
 export type ClaudeFamily = 'haiku' | 'sonnet' | 'opus' | 'fable'
 const RANK: Record<ClaudeFamily, number> = { haiku: 1, sonnet: 2, opus: 3, fable: 4 }
 const LABEL: Record<ClaudeFamily, string> = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' }
-const COMPLEXITY_LABEL: Record<Complexity, string> = { simple: 'basit', moderate: 'orta', complex: 'karmaşık' }
+const COMPLEXITY_LABEL: Record<Complexity, MessageKey> = { simple: 'mm1.tier.simple', moderate: 'mm1.tier.moderate', complex: 'mm1.tier.complex' }
 
 /** Takma ad (opus) ya da tam ad (claude-opus-5-5) → aile; 'default' / bilinmeyen → null */
 export function claudeFamily(model: string | null | undefined): ClaudeFamily | null {
@@ -63,7 +65,7 @@ export function claudeTierFor(complexity: Complexity, selected: string | null | 
   const cap = capOf(selected)
   const text = `${hints.text ?? ''}\n${hints.userText ?? ''}`
   let want: ClaudeFamily = complexity === 'simple' ? 'haiku' : complexity === 'moderate' ? 'sonnet' : cap
-  let why = `İş ${COMPLEXITY_LABEL[complexity]}`
+  let why = mt('mm1.tier.whyComplexity', { complexity: mt(COMPLEXITY_LABEL[complexity]) })
   // Kalite sinyali yalnızca sonucu üreten işe uygulanır (doğrudan iş, kod, yaratıcı); araştırma/test/inceleme
   // görevleri isteğin tamamı "site" olsa da ucuz kademede kalır (kota/ücret)
   const producer = !hints.role || hints.role === 'code' || hints.role === 'creative' || hints.role === 'design'
@@ -71,13 +73,13 @@ export function claudeTierFor(complexity: Complexity, selected: string | null | 
     // karmaşıklık kademesi aynen
   } else if (hints.userText && wantsBetter(hints.userText)) {
     want = cap
-    why = 'Önceki sonuç beğenilmedi, daha iyisi istendi'
+    why = mt('mm1.tier.whyBetter')
   } else if (qualitySensitive(text) || hints.role === 'design') {
     want = cap
-    why = 'Sonucun kalitesi önemli (site/arayüz/tasarım)'
+    why = mt('mm1.tier.whyQuality')
   } else if (want === 'haiku' && (buildsSomething(text) || hints.role === 'code')) {
     want = 'sonnet'
-    why = 'Kod/üretim işi (en az Sonnet)'
+    why = mt('mm1.tier.whyCode')
   }
   const family = RANK[want] <= RANK[cap] ? want : cap
   const downshifted = family !== cap
@@ -86,7 +88,7 @@ export function claudeTierFor(complexity: Complexity, selected: string | null | 
     model,
     family,
     downshifted,
-    reason: downshifted ? `${why}: Claude ${LABEL[family]} kullanıldı (seçilen ${LABEL[cap]} üst sınır; daha az kota/ücret).` : `${why}: seçilen Claude ${LABEL[cap]} kullanıldı.`
+    reason: downshifted ? mt('mm1.tier.downshifted', { why, family: LABEL[family], cap: LABEL[cap] }) : mt('mm1.tier.kept', { why, cap: LABEL[cap] })
   }
 }
 

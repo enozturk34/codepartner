@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { ChatAttachment } from '@shared/types'
+import { mt } from '../agent/orchestrator/i18n'
 
 const ID_RE = /^[0-9a-f-]{36}$/
 export const ATTACHMENT_LIMITS = {
@@ -119,7 +120,7 @@ export class ChatAttachmentStore {
   /** Dosyayı türüne göre doğrular, gerekirse metnini çıkarır ve saklar. Desteklenmeyen/bozuk dosyada AttachmentError. */
   async add(rawName: string, bytes: Buffer): Promise<ChatAttachment> {
     const name = path.basename(rawName).slice(0, 200) || 'dosya'
-    if (bytes.length === 0) throw new AttachmentError(`${name}: dosya boş`)
+    if (bytes.length === 0) throw new AttachmentError(mt('mm5.prov.att.empty', { name }))
     const s = sniff(name, bytes)
     const id = randomUUID()
     mkdirSync(this.dir, { recursive: true })
@@ -133,25 +134,25 @@ export class ChatAttachmentStore {
       } catch {
         // küçültülemezse özgün resim kullanılır
       }
-      if (out.bytes.length > ATTACHMENT_LIMITS.imageBytes) throw new AttachmentError(`${name}: resim çok büyük (${sizeText(out.bytes.length)}; en fazla ${sizeText(ATTACHMENT_LIMITS.imageBytes)})`)
+      if (out.bytes.length > ATTACHMENT_LIMITS.imageBytes) throw new AttachmentError(mt('mm5.prov.att.imageTooBig', { name, size: sizeText(out.bytes.length), max: sizeText(ATTACHMENT_LIMITS.imageBytes) }))
       writeFileSync(path.join(this.dir, `${id}.bin`), out.bytes)
       meta = { id, kind: 'image', name, mime: out.mime, size: out.bytes.length, ...(out.bytes !== bytes ? { originalSize: bytes.length } : {}) }
     } else if (s.kind === 'audio') {
-      if (bytes.length > ATTACHMENT_LIMITS.audioBytes) throw new AttachmentError(`${name}: ses dosyası çok büyük (${sizeText(bytes.length)}; en fazla ${sizeText(ATTACHMENT_LIMITS.audioBytes)})`)
-      if (!this.o.transcribe) throw new AttachmentError(`${name}: ses dosyaları için sesli mesaj (yerel Whisper) gerekli; bu bilgisayarda kullanılamıyor.`)
+      if (bytes.length > ATTACHMENT_LIMITS.audioBytes) throw new AttachmentError(mt('mm5.prov.att.audioTooBig', { name, size: sizeText(bytes.length), max: sizeText(ATTACHMENT_LIMITS.audioBytes) }))
+      if (!this.o.transcribe) throw new AttachmentError(mt('mm5.prov.att.audioNeedsWhisper', { name }))
       let r: { text: string; seconds: number }
       try {
         r = await this.o.transcribe(bytes, s.mime)
       } catch (err) {
-        throw new AttachmentError(`${name}: ses yazıya çevrilemedi (${err instanceof Error ? err.message.slice(0, 200) : String(err)})`)
+        throw new AttachmentError(mt('mm5.prov.att.transcribeFail', { name, err: err instanceof Error ? err.message.slice(0, 200) : String(err) }))
       }
-      if (!r.text.trim()) throw new AttachmentError(`${name}: seste konuşma algılanamadı`)
+      if (!r.text.trim()) throw new AttachmentError(mt('mm5.prov.att.noSpeech', { name }))
       const text = `(Ses kaydının yerel Whisper ile çıkarılmış dökümü, ${Math.round(r.seconds)} sn)\n${r.text.trim()}`
       writeFileSync(path.join(this.dir, `${id}.txt`), text.slice(0, ATTACHMENT_LIMITS.textChars), 'utf8')
       meta = { id, kind: 'document', name, mime: s.mime, size: bytes.length, format: 'Ses', chars: Math.min(text.length, ATTACHMENT_LIMITS.textChars), seconds: Math.round(r.seconds) }
     } else if (s.kind === 'pdf' || s.kind === 'docx' || s.kind === 'text') {
       const limit = s.kind === 'pdf' ? ATTACHMENT_LIMITS.pdfBytes : s.kind === 'docx' ? ATTACHMENT_LIMITS.docxBytes : ATTACHMENT_LIMITS.textBytes
-      if (bytes.length > limit) throw new AttachmentError(`${name}: dosya çok büyük (${sizeText(bytes.length)}; en fazla ${sizeText(limit)})`)
+      if (bytes.length > limit) throw new AttachmentError(mt('mm5.prov.att.tooBig', { name, size: sizeText(bytes.length), max: sizeText(limit) }))
       let text: string
       let pages: number | undefined
       try {
@@ -159,13 +160,13 @@ export class ChatAttachmentStore {
         else if (s.kind === 'docx') text = await extractDocxText(bytes)
         else text = bytes.toString('utf8').replace(/^﻿/, '')
       } catch (err) {
-        throw new AttachmentError(`${name}: dosya okunamadı (${err instanceof Error ? err.message.slice(0, 160) : String(err)})`)
+        throw new AttachmentError(mt('mm5.prov.att.readFail', { name, err: err instanceof Error ? err.message.slice(0, 160) : String(err) }))
       }
       const plain = text.replace(/\r\n/g, '\n')
       const meaningful = plain.replace(/--- Sayfa \d+ ---/g, '').trim()
       if (!meaningful) {
         throw new AttachmentError(
-          s.kind === 'pdf' ? `${name}: PDF'te seçilebilir metin yok (taranmış belge olabilir). Sayfaları resim olarak eklemeyi deneyin.` : `${name}: dosyada metin bulunamadı`
+          s.kind === 'pdf' ? mt('mm5.prov.att.pdfNoText', { name }) : mt('mm5.prov.att.noText', { name })
         )
       }
       const truncated = plain.length > ATTACHMENT_LIMITS.textChars
@@ -175,8 +176,8 @@ export class ChatAttachmentStore {
       const mime = s.kind === 'pdf' ? 'application/pdf' : s.kind === 'docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'text/plain'
       meta = { id, kind: 'document', name, mime, size: bytes.length, format, chars: kept.length, ...(pages !== undefined ? { pages } : {}), ...(truncated ? { truncated } : {}) }
     } else {
-      const ext = name.includes('.') ? `.${name.split('.').pop()}` : 'uzantısız'
-      throw new AttachmentError(`${name}: desteklenmeyen dosya türü (${ext}). Desteklenenler: resim (PNG, JPG, WebP, GIF), PDF, Word (.docx), metin ve kod dosyaları.`)
+      const ext = name.includes('.') ? `.${name.split('.').pop()}` : mt('mm5.prov.att.noExt')
+      throw new AttachmentError(mt('mm5.prov.att.unsupported', { name, ext }))
     }
     writeFileSync(path.join(this.dir, `${id}.json`), JSON.stringify(meta), 'utf8')
     return meta

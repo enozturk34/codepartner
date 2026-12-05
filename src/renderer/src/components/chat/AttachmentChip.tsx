@@ -5,15 +5,16 @@ import { AudioLines, FileText, FileType2, Image as ImageIcon, Loader2, X } from 
 import type { ChatAttachment, ChatAttachmentDraft } from '@shared/types'
 import { call } from '../../lib/api'
 import { cn } from '../../lib/utils'
+import { t, useT } from '../../lib/i18n'
 
 export const sizeLabel = (n: number): string => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
 
 const duration = (s: number): string => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
 
 function detail(a: ChatAttachment): string {
-  if (a.kind === 'image') return a.originalSize ? `${sizeLabel(a.size)} · küçültüldü (${sizeLabel(a.originalSize)})` : sizeLabel(a.size)
-  if (a.format === 'Ses') return ['Ses', a.seconds !== undefined ? duration(a.seconds) : null, 'yazıya çevrildi'].filter(Boolean).join(' · ')
-  return [a.format, a.pages ? `${a.pages} sayfa` : null, sizeLabel(a.size), a.truncated ? 'kısaltıldı' : null].filter(Boolean).join(' · ')
+  if (a.kind === 'image') return a.originalSize ? t('chat1.AttachmentChip.downscaled', { size: sizeLabel(a.size), original: sizeLabel(a.originalSize) }) : sizeLabel(a.size)
+  if (a.format === 'Ses') return [t('chat1.AttachmentChip.audio'), a.seconds !== undefined ? duration(a.seconds) : null, t('chat1.AttachmentChip.transcribed')].filter(Boolean).join(' · ')
+  return [a.format, a.pages ? t('chat1.AttachmentChip.pages', { n: a.pages }) : null, sizeLabel(a.size), a.truncated ? t('chat1.AttachmentChip.truncated') : null].filter(Boolean).join(' · ')
 }
 
 export function AttachmentChip({
@@ -29,6 +30,7 @@ export function AttachmentChip({
   warn?: string | null
   info?: string | null
 }) {
+  const t = useT()
   const [url, setUrl] = useState<string | null>(('previewUrl' in a && a.previewUrl) || null)
   const [failed, setFailed] = useState(false)
   const [open, setOpen] = useState(false)
@@ -56,12 +58,12 @@ export function AttachmentChip({
     <div
       data-testid="attachment-chip"
       data-kind={a.kind}
-      title={`${a.name}${a.truncated ? ' — çok uzun olduğu için metnin bir kısmı eklendi' : ''}${warn ? ` — ${warn}` : info ? ` — ${info}` : ''}`}
+      title={`${a.name}${a.truncated ? t('chat1.AttachmentChip.truncatedTitle') : ''}${warn ? ` — ${warn}` : info ? ` — ${info}` : ''}`}
       className={cn('group relative flex max-w-[260px] items-center gap-2 rounded-lg border bg-panel-2 p-1.5 pr-2.5', warn ? 'border-warning/50' : 'border-border')}
     >
       {a.kind === 'image' && url ? (
         // Görüntülenemeyen (bozuk) resimde dosya simgesine düşülür
-        <button type="button" aria-label={`${a.name} resmini büyüt`} data-testid="attachment-zoom" onClick={() => setOpen(true)} className="shrink-0 cursor-zoom-in rounded">
+        <button type="button" aria-label={t('chat1.AttachmentChip.zoom', { name: a.name })} data-testid="attachment-zoom" onClick={() => setOpen(true)} className="shrink-0 cursor-zoom-in rounded">
           <img src={url} alt={a.name} onError={() => setUrl(null)} className="size-10 rounded object-cover" />
         </button>
       ) : (
@@ -76,7 +78,7 @@ export function AttachmentChip({
       {onRemove && (
         <button
           type="button"
-          aria-label={`${a.name} ekini kaldır`}
+          aria-label={t('chat1.AttachmentChip.remove', { name: a.name })}
           data-testid="attachment-remove"
           onClick={onRemove}
           className="absolute -right-1.5 -top-1.5 hidden size-5 items-center justify-center rounded-full border border-border bg-panel text-muted hover:text-fg group-hover:flex"
@@ -96,7 +98,7 @@ export function AttachmentChip({
           >
             <button
               type="button"
-              aria-label="Kapat"
+              aria-label={t('chat1.AttachmentChip.close')}
               onClick={() => setOpen(false)}
               className="absolute right-4 top-4 flex size-9 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80"
             >
