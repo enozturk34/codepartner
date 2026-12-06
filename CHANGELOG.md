@@ -2,6 +2,30 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
+## 2.1.0
+
+Tarih: 2026-12-06 · Önceki sürüm: 2.0.0 (yayından kaldırıldı; düzeltmeleri bu sürümdedir) · Kurulum dosyası: `CodePartner-Setup-2.1.0.exe` · Veritabanı şeması: 14 (kullanım kaydına gerçek sağlayıcı sütunu; otomatik geçiş)
+
+Kararlı sürüm: OpenRouter'da önbellek (prompt caching) ve daha az token harcama.
+
+### Önbellek ve maliyet
+- **Turlar arası önbellek:** Aynı sohbette yeni mesaj yazıldığında önbellek boşa gidiyordu (istemin başı değişiyordu). Artık istemin başı sabit kalır; gerçek API ölçümünde Claude Haiku 5.5'te ikinci mesajın isteği %97 önbellekten okundu ve ~%87 daha ucuza geldi.
+- **Aynı sağlayıcıda kalma:** OpenRouter'a her sohbet için sabit bir oturum kimliği gönderilir; istekler önbelleğin bulunduğu sağlayıcıya gider.
+- **Daha az token:** Değişmemiş bir dosya kısa süre içinde tekrar okunursa içerik yeniden gönderilmez; terminaldeki ilerleme çubukları ve tekrarlanan satırlar kısaltılır; git farkı için önce özet alınabilir. Bağlam sıkıştırma özeti kararları, açık görevleri, dosya değişikliklerini ve test sonuçlarını korur.
+- **Ücretli modele kendiliğinden geçiş yok:** Bir model hata verince ücretsizden ücretliye ya da daha pahalı modele geçmeden önce izin istenir.
+
+### Görünürlük
+- **Ajanlar ekranında Cache sütunu:** Önbellek isabet oranı; üzerine gelince önbellekten okunan ve normal giriş tokenı, istek sayısı, isteği karşılayan gerçek sağlayıcı (değiştiyse belirtilir), önbellek tasarrufu ve gerçekleşen maliyet. Fiyatı bilinmeyen tasarruf "bilinmiyor" olarak gösterilir, tahmin edilmez.
+- **Katalogda önbellek rozeti:** Fiyatın altında sağlayıcının bildirdiği önbellek indirimi (ör. −%90) ve model bu bilgisayarda kullanıldıysa ölçülen önbellek oranı. Model açıklamasında sağlayıcı bazlı okuma/yazma fiyatları ve geçmiş görevlerin gerçek maliyeti.
+- **Model seçicide gerçek maliyet:** Kullanılmış modellerde bu bilgisayardaki görevlerin ortalama gerçek maliyeti görünür. Menü genişletildi; model adları artık kesilmiyor.
+
+### 2.0.0'dan gelen düzeltmeler
+- WSL'de resmi Claude CLI önceliği; CLI modeli desteklemezse takma adla tekrar.
+- Açılışta yanıp sönen konsol pencereleri giderildi.
+- Claude'a en yeni tam model adı verilir (ör. Sonnet 5.5).
+- Katalog fiyat filtresi düzeltildi; model seçicide giriş / çıkış fiyatı birlikte.
+- Açıklama çevirisi başarısız olunca hata yazılmaz.
+
 ## 2.0.0
 
 Tarih: 2026-12-06 · Önceki sürüm: 1.0.13 (1.0.14 yayından kaldırıldı; değişiklikleri bu sürümdedir) · Kurulum dosyası: `CodePartner-Setup-2.0.0.exe` · Veritabanı şeması değişmedi (13)
