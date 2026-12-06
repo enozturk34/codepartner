@@ -2,6 +2,7 @@
 // varsayılan (çoğu ekran kartında 4096 token) penceresiyle çalıştırır; uzun sohbet o zaman SESSİZCE baştan kesilir ve model
 // görevi, talimatları ve önceki konuşmayı göremez. Burada pencere (`options.num_ctx`) açıkça istenir.
 // Olay biçimi streamChat ile aynıdır (ProviderChatEvent), ajan döngüsü farkı görmez.
+import { mt } from '../agent/orchestrator/i18n'
 import type { ChatMessageIn, ProviderChatEvent, StreamChatOptions } from './openai-compatible'
 import { ProviderHttpError, StreamTimeoutError } from './openai-compatible'
 
@@ -141,6 +142,9 @@ export async function* streamOllamaNative(opts: StreamChatOptions & { numCtx: nu
     const dec = new TextDecoder()
     let buf = ''
     let finish = 'stop'
+    const thinkLimitMs = opts.thinkLimitMs ?? 600_000
+    const startedAt = Date.now()
+    let produced = false
     let n = 0
     const handle1 = function* (line: string): Generator<ProviderChatEvent> {
       if (!line.trim()) return
@@ -151,11 +155,18 @@ export async function* streamOllamaNative(opts: StreamChatOptions & { numCtx: nu
         return
       }
       if (c.error) throw new Error(`Ollama: ${c.error}`)
-      if (c.message?.thinking) yield { type: 'reasoning', delta: c.message.thinking }
-      if (c.message?.content) yield { type: 'text', delta: c.message.content }
+      if (c.message?.thinking) {
+        if (!produced && Date.now() - startedAt > thinkLimitMs) throw new StreamTimeoutError(mt('mm5.prov.thinkTimeout', { min: Math.round(thinkLimitMs / 60_000) }))
+        yield { type: 'reasoning', delta: c.message.thinking }
+      }
+      if (c.message?.content) {
+        produced = true
+        yield { type: 'text', delta: c.message.content }
+      }
       for (const tc of c.message?.tool_calls ?? []) {
         if (!tc.function?.name) continue
         const args = typeof tc.function.arguments === 'string' ? tc.function.arguments : JSON.stringify(tc.function.arguments ?? {})
+        produced = true
         yield { type: 'tool_call', id: `call_${n++}_${Date.now().toString(36)}`, name: tc.function.name, args }
         finish = 'tool_calls'
       }

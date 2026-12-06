@@ -65,6 +65,8 @@ export interface StreamChatOptions {
   cache?: { topLevel?: { type: 'ephemeral'; ttl?: '1h' }; systemBreakpoint?: { type: 'ephemeral' }; sessionId?: string }
   /** 2.1: Ollama — verilirse istek /api/chat yerel uç noktasına bu bağlam penceresiyle (num_ctx) gider (ollama-native.ts) */
   ollamaNumCtx?: number
+  /** Yanıt/araç çağrısı gelmeden yalnızca düşünme akışı için üst süre (ms; varsayılan 10 dk) */
+  thinkLimitMs?: number
 }
 
 /** Sağlayıcı hata gövdesinde olası anahtar sızıntısını önlemek için kısaltır ve maskeler */
@@ -211,6 +213,9 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
   // Şimdi: başlıklar gelene kadar bağlantı süresi; akış sırasında boşta kalma süresi (her veri parçasında sıfırlanır).
   const connectMs = opts.connectTimeoutMs ?? (streaming ? 120_000 : 600_000)
   const idleMs = opts.idleTimeoutMs ?? 180_000
+  const thinkLimitMs = opts.thinkLimitMs ?? 600_000
+  const startedAt = Date.now()
+  let produced = false
   const timer = new AbortController()
   let timeoutMsg: string | null = null
   let handle: ReturnType<typeof setTimeout> | null = null
@@ -322,9 +327,18 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
       }
       const choice = chunk.choices?.[0]
       const reasoning = choice?.delta?.reasoning ?? choice?.delta?.reasoning_content
-      if (reasoning) yield { type: 'reasoning', delta: reasoning }
-      if (choice?.delta?.content) yield { type: 'text', delta: choice.delta.content }
+      if (reasoning) {
+        // Yalnızca düşünme metni akarken (yanıt/araç çağrısı yok) boşta kalma sayacı hiç dolmaz; düşünme döngüsüne
+        // giren model görevi dakikalarca kilitliyordu. Üst sınır aşılınca akış zaman aşımı olarak kesilir.
+        if (!produced && Date.now() - startedAt > thinkLimitMs) throw new StreamTimeoutError(mt('mm5.prov.thinkTimeout', { min: Math.round(thinkLimitMs / 60_000) }))
+        yield { type: 'reasoning', delta: reasoning }
+      }
+      if (choice?.delta?.content) {
+        produced = true
+        yield { type: 'text', delta: choice.delta.content }
+      }
       for (const tc of choice?.delta?.tool_calls ?? []) {
+        produced = true
         const idx = tc.index ?? calls.size
         const cur = calls.get(idx) ?? { id: '', name: '', args: '' }
         if (tc.id) cur.id = tc.id

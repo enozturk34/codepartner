@@ -65,6 +65,7 @@ export const mm5Tr = {
   'mm5.sch.anthropicKey': 'Anthropic API anahtarı "sk-ant-" ile başlar',
   'mm5.sch.confirmName': 'Onay için model adını birebir yazın',
   'mm5.prov.connTimeout': 'Sağlayıcı {sec} sn içinde yanıt vermedi (bağlantı zaman aşımı)',
+  'mm5.prov.thinkTimeout': 'Model {min} dk boyunca yalnızca düşündü, yanıt üretmedi (düşünme döngüsü); istek kesildi',
   'mm5.prov.streamTimeout': 'Akış koptu: sağlayıcıdan {sec} sn boyunca veri gelmedi (akış zaman aşımı)',
   'mm5.prov.unknownError': 'Bilinmeyen sağlayıcı hatası',
   'mm5.prov.privacyBlock': 'OpenRouter hesabınızın gizlilik ayarı bu modeli engelliyor (guardrail restrictions and data policy).',

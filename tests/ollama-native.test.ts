@@ -21,6 +21,33 @@ describe('Ollama yerel /api/chat', () => {
     ])
   })
 
+  it('yalnızca düşünme akan (yanıt üretmeyen) model süre sınırında kesilir — OpenAI uyumlu ve Ollama yolu', async () => {
+    const slowStream = (chunk: (i: number) => string): Response => {
+      let i = 0
+      const body = new ReadableStream<Uint8Array>({
+        async pull(c) {
+          await new Promise((r) => setTimeout(r, 10))
+          c.enqueue(new TextEncoder().encode(chunk(i++)))
+        }
+      })
+      return new Response(body, { status: 200 })
+    }
+    const run = async (opts: Parameters<typeof streamChat>[0]): Promise<string> => {
+      try {
+        for await (const _ of streamChat(opts)) void _
+        return 'bitti'
+      } catch (err) {
+        return (err as Error).name + ': ' + (err as Error).message
+      }
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => slowStream(() => `data: ${JSON.stringify({ choices: [{ delta: { reasoning: 'hmm ' } }] })}\n\n`)))
+    const a = await run({ baseUrl: 'https://x/v1', model: 'm', messages: [{ role: 'user', content: 's' }], signal: new AbortController().signal, thinkLimitMs: 80 })
+    expect(a).toMatch(/yalnızca düşündü|only reasoned/)
+    vi.stubGlobal('fetch', vi.fn(async () => slowStream(() => JSON.stringify({ message: { thinking: 'hmm ' } }) + '\n')))
+    const b = await run({ baseUrl: 'http://localhost:11434/v1', model: 'm', messages: [{ role: 'user', content: 's' }], signal: new AbortController().signal, ollamaNumCtx: 8192, thinkLimitMs: 80 })
+    expect(b).toMatch(/yalnızca düşündü|only reasoned/)
+  })
+
   it('ollamaNumCtx verilince istek /api/chat uç noktasına num_ctx ile gider; akış olaylara çevrilir', async () => {
     const lines = [
       { message: { thinking: 'düşün' } },

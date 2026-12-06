@@ -66,6 +66,7 @@ export const mm5En: Record<keyof typeof mm5Tr, string> = {
   'mm5.sch.anthropicKey': 'Anthropic API keys start with "sk-ant-"',
   'mm5.sch.confirmName': 'Type the model name exactly to confirm',
   'mm5.prov.connTimeout': 'The provider did not respond within {sec} s (connection timeout)',
+  'mm5.prov.thinkTimeout': 'The model only reasoned for {min} min without producing a reply (reasoning loop); request stopped',
   'mm5.prov.streamTimeout': 'Stream dropped: no data from the provider for {sec} s (stream timeout)',
   'mm5.prov.unknownError': 'Unknown provider error',
   'mm5.prov.privacyBlock': 'Your OpenRouter account privacy setting blocks this model (guardrail restrictions and data policy).',
