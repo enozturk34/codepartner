@@ -167,4 +167,8 @@ export const chat1Tr = {
   "chat1.limit.hint": "Bekleyebilir ya da yerel veya ücretli bir modele geçip devam edebilirsiniz.",
   "chat1.limit.details": "Ayrıntı",
   "chat1.MessageItem.autoNote": "Yanıt çıktı sınırında kesildi; model dosyayı parçalara bölerek yazmaya yönlendirildi.",
+  "chat1.limit.keyLimit": "API anahtarının harcama limiti doldu",
+  "chat1.limit.keyLimitHint": "Bu limit kendiliğinden sıfırlanmaz. OpenRouter → Keys sayfasında anahtarın limitini artırın ya da kaldırın, sonra \"devam et\" yazın. Bu arada yerel bir modele geçebilirsiniz.",
+  "chat1.limit.credits": "Sağlayıcı hesabında bakiye yetersiz",
+  "chat1.limit.creditsHint": "OpenRouter → Credits sayfasından bakiye yükleyin, sonra \"devam et\" yazın. Bu arada ücretsiz ya da yerel bir modele geçebilirsiniz.",
 }

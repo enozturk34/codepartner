@@ -189,7 +189,7 @@ export interface MessageMeta {
   finishReason?: string
   error?: string
   /** Hata bir kullanım sınırıysa (ücretsiz kota/hız sınırı): sohbette kırmızı hata yerine sıfırlanma zamanlı uyarı */
-  limit?: { kind: 'daily' | 'weekly' | 'rate'; resetAt: number | null }
+  limit?: { kind: 'daily' | 'weekly' | 'rate' | 'keyLimit' | 'credits'; resetAt: number | null }
   cancelled?: boolean
   /** Merkezi Orchestrator kaydı (Aşama 10.4) */
   orchestrationId?: string

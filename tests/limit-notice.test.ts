@@ -31,4 +31,11 @@ describe('kullanım sınırı uyarısı', () => {
     expect(parseLimitNotice('HTTP 500 — sunucu hatası', NOW)).toBeNull()
     expect(parseLimitNotice('HTTP 401 — No auth credentials found', NOW)).toBeNull()
   })
+  it('anahtar harcama limiti (403) ve yetersiz bakiye (402) ayrı türdür, sıfırlanma zamanı yoktur', () => {
+    const key = 'Sağlayıcı hatası (HTTP 403): {"error":{"message":"Key limit exceeded (total limit). Manage it using https://openrouter.ai/x","code":403,"metadata":{"limit_source":"openrouter_key_limit"}}}'
+    expect(parseLimitNotice(key)).toEqual({ kind: 'keyLimit', resetAt: null })
+    const cr = 'Sağlayıcı hatası (HTTP 402) — Hesap bakiyesi yetersiz.: {"error":{"message":"This request requires more credits, or fewer max_tokens."}}'
+    expect(parseLimitNotice(cr)).toEqual({ kind: 'credits', resetAt: null })
+    expect(parseLimitNotice('HTTP 500 sunucu hatası')).toBeNull()
+  })
 })

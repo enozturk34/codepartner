@@ -7,9 +7,14 @@ const WEEKLY_QUOTA_RE = /per.week|weekly.(limit|quota)|haftalık/i
 /** Kısa süreli hız sınırı (dakikalık istek sayısı vb.) */
 const RATE_LIMIT_RE = /HTTP\s*429|\b429\b|rate.?limit|too many requests|free-models-per-min/i
 
+/** API anahtarına konmuş harcama sınırı doldu (OpenRouter: "Key limit exceeded", HTTP 403) */
+const KEY_LIMIT_RE = /key limit exceeded|openrouter_key_limit/i
+/** Hesap bakiyesi yetersiz (HTTP 402) */
+const CREDITS_RE = /HTTP\s*402|requires more credits|insufficient (credits|balance)|bakiyesi yetersiz/i
+
 export interface LimitNotice {
   /** daily: günlük kota · weekly: haftalık kota · rate: kısa süreli hız sınırı */
-  kind: 'daily' | 'weekly' | 'rate'
+  kind: 'daily' | 'weekly' | 'rate' | 'keyLimit' | 'credits'
   /** Sıfırlanma zamanı (epoch ms); bilinmiyorsa null */
   resetAt: number | null
 }
@@ -31,6 +36,8 @@ export function nextUtcMidnight(now = Date.now()): number {
 
 /** Hata bir kullanım sınırı mı? Değilse null. Günlük kotada başlık yoksa sonraki UTC gece yarısı varsayılır. */
 export function parseLimitNotice(message: string, now = Date.now()): LimitNotice | null {
+  if (KEY_LIMIT_RE.test(message)) return { kind: 'keyLimit', resetAt: null }
+  if (CREDITS_RE.test(message)) return { kind: 'credits', resetAt: null }
   if (DAILY_QUOTA_RE.test(message)) return { kind: 'daily', resetAt: parseResetHeader(message, now) ?? nextUtcMidnight(now) }
   if (!RATE_LIMIT_RE.test(message)) return null
   return { kind: WEEKLY_QUOTA_RE.test(message) ? 'weekly' : 'rate', resetAt: parseResetHeader(message, now) }

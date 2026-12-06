@@ -342,7 +342,9 @@ function LimitNoticeBox({ notice, detail }: { notice: LimitNotice; detail: strin
   const when = notice.resetAt
     ? new Date(notice.resetAt).toLocaleString(useLang.getState().lang === 'en' ? 'en-GB' : 'tr-TR', { dateStyle: 'short', timeStyle: 'short' })
     : null
-  const title = notice.kind === 'daily' ? t('chat1.limit.daily') : notice.kind === 'weekly' ? t('chat1.limit.weekly') : t('chat1.limit.rate')
+  const title = t(`chat1.limit.${notice.kind}`)
+  // Anahtar limiti / bakiye kendiliğinden sıfırlanmaz: sıfırlanma zamanı yerine kullanıcının yapacağı adım gösterilir
+  const billing = notice.kind === 'keyLimit' || notice.kind === 'credits'
   return (
     <div data-testid="limit-notice" className="mt-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12.5px] text-warning">
       <div className="flex gap-2">
@@ -350,7 +352,7 @@ function LimitNoticeBox({ notice, detail }: { notice: LimitNotice; detail: strin
         <div className="min-w-0">
           <div className="font-medium">{title}</div>
           <div className="text-fg/80">
-            {when ? t('chat1.limit.resetAt', { time: when }) : t('chat1.limit.resetSoon')} {t('chat1.limit.hint')}
+            {billing ? t(notice.kind === 'keyLimit' ? 'chat1.limit.keyLimitHint' : 'chat1.limit.creditsHint') : <>{when ? t('chat1.limit.resetAt', { time: when }) : t('chat1.limit.resetSoon')} {t('chat1.limit.hint')}</>}
           </div>
           <details className="mt-1 text-[11.5px] text-subtle">
             <summary className="cursor-pointer select-none">{t('chat1.limit.details')}</summary>

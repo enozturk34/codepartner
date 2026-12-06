@@ -168,4 +168,8 @@ export const chat1En: Record<keyof typeof chat1Tr, string> = {
   "chat1.limit.hint": "You can wait, or switch to a local or paid model and continue.",
   "chat1.limit.details": "Details",
   "chat1.MessageItem.autoNote": "The reply hit the output limit; the model was told to write the file in parts.",
+  "chat1.limit.keyLimit": "The API key spending limit has been reached",
+  "chat1.limit.keyLimitHint": "This limit does not reset on its own. Raise or remove the key limit on the OpenRouter → Keys page, then type \"continue\". Meanwhile you can switch to a local model.",
+  "chat1.limit.credits": "Not enough credits on the provider account",
+  "chat1.limit.creditsHint": "Add credits on the OpenRouter → Credits page, then type \"continue\". Meanwhile you can switch to a free or local model.",
 }
