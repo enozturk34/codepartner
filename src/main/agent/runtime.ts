@@ -516,7 +516,7 @@ export class AgentRuntime {
    */
   private localCtx(ref: ModelRef, info: ModelInfo | null): number | null {
     if (ref.providerId !== 'ollama') return null
-    const want = localContextSetting(this.d.settings.get().agent.localContext)
+    const want = localContextSetting(this.d.settings.get().agent.localContext, info?.sizeBytes)
     const max = info?.capabilities.contextLength
     return max ? Math.min(max, want) : want
   }
@@ -3436,7 +3436,12 @@ export class AgentRuntime {
         }
       },
       toolEnabled: (t) => this.toolEnabled(t),
-      candidates: () => this.modelCandidates(),
+      // 2.1.1: Manual → planlayıcıya yalnızca seçili model gösterilir; görevlere başka model önerilemez (alt ajanlar zaten
+      // seçili modelle çalışır, runAgent), plan kartında da yanlış model (ör. planlayıcının önerdiği qwen) görünmez
+      candidates: async () => {
+        const all = await this.modelCandidates()
+        return run.mode === 'manual' && run.model ? all.filter((c) => c.ref.providerId === run.model!.providerId && c.ref.modelId === run.model!.modelId) : all
+      },
       complete: (system, user) => this.centralComplete(run, h, central, withProjectContext(system), user),
       runDirect: async (analysis) => {
         if (central.kind === 'claude') {

@@ -431,6 +431,6 @@ export const set1En: Record<keyof typeof set1Tr, string> = {
   'set1.Voice.style.surprised': 'Surprised',
   'set1.Voice.style.angry': 'Angry',
   "set1.Local.ctxTitle": "Context window (Ollama)",
-  "set1.Local.ctxDesc": "How much of the conversation the model can see at once. Auto: 32K on GPUs with 12 GB or more, 16K otherwise. A larger window remembers more but uses more GPU memory; older parts that do not fit are summarized automatically.",
+  "set1.Local.ctxDesc": "How much of the conversation the model can see at once. Auto: 32K when the model fits comfortably on the GPU, 16K when it fills most of it (at most 16K on GPUs under 12 GB). A larger window remembers more but uses more GPU memory; older parts that do not fit are summarized automatically.",
   "set1.Local.ctxAuto": "Auto",
 }

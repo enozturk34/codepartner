@@ -17,8 +17,20 @@ let detectedVramMB = 0
 export function setDetectedVram(mb: number): void {
   detectedVramMB = Number.isFinite(mb) && mb > 0 ? mb : 0
 }
-/** Ayardaki değer (0 = otomatik) → istenecek num_ctx */
-export const localContextSetting = (v: number): number => (v > 0 ? v : detectedVramMB >= 11_000 ? LOCAL_AUTO_CONTEXT_LARGE : LOCAL_AUTO_CONTEXT)
+/**
+ * Ayardaki değer (0 = otomatik) → istenecek num_ctx. Otomatikte model ağırlıklarının ekran kartı belleğine oranına bakılır:
+ * pencere büyüdükçe KV önbelleği büyür; ağırlıklar kartın çoğunu dolduruyorsa büyük pencere modeli işlemciye taşırır
+ * (ör. qwen2.5-coder:14b ~9 GB, 12 GB kartta 32K'da taşar, çok yavaşlar). Boyut bilinmiyorsa yalnızca karta bakılır.
+ *   ağırlık ≤ %55 kart → 32K, daha büyük → 16K (8K'da sistem talimatı + araçlar sığmaz) · kart < 11 GB ise en fazla 16K
+ */
+export function localContextSetting(v: number, sizeBytes?: number | null): number {
+  if (v > 0) return v
+  const max = detectedVramMB >= 11_000 ? LOCAL_AUTO_CONTEXT_LARGE : LOCAL_AUTO_CONTEXT
+  if (!sizeBytes || !detectedVramMB) return max
+  const ratio = sizeBytes / 1_048_576 / detectedVramMB
+  const byModel = ratio <= 0.55 ? LOCAL_AUTO_CONTEXT_LARGE : LOCAL_AUTO_CONTEXT
+  return Math.min(max, byModel)
+}
 
 interface NativeMessage {
   role: string
@@ -121,7 +133,10 @@ export async function* streamOllamaNative(opts: StreamChatOptions & { numCtx: nu
       const text = await res.text().catch(() => '')
       throw new ProviderHttpError(res.status, `Ollama hatası (HTTP ${res.status}): ${text.slice(0, 500)}`)
     }
-    arm(idleMs, `Ollama akışı ${Math.round(idleMs / 1000)} sn boyunca veri göndermedi`)
+    // İlk veri gelene kadar Ollama modeli yüklüyor ve tüm istemi işliyor olabilir (büyük pencere, model takası):
+    // bu süre boşta kalma sayılmaz; ilk parçaya kadar en az 10 dk beklenir, sonra normal boşta kalma süresi
+    const firstMs = Math.max(idleMs, 600_000)
+    arm(firstMs, `Ollama ${Math.round(firstMs / 60_000)} dk içinde yanıt üretmeye başlamadı (model yükleme / istem işleme)`)
     reader = res.body.getReader()
     const dec = new TextDecoder()
     let buf = ''

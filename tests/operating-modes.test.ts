@@ -311,7 +311,7 @@ describe('Çalışma modları — çalışma zamanı (gerçek AgentRuntime + Orc
         routing: { enabled: true },
         claudeAgent: { backends: { research: 'claude-agent', code: 'claude-agent', test: 'native', review: 'native', creative: 'native' }, dataAck: true }
       },
-      respond: (o, who) => (who === 'planner' ? plan([T('T1', 'research', [], { model: 'ollama/big:32b' }), T('T2', 'code', ['T1'], { priority: 'high' })]) : say(`${who} ok`, [100, 20]))
+      respond: (o, who) => (who === 'planner' ? plan([T('T1', 'research', [], { preferredModel: 'ollama/big:32b' }), T('T2', 'code', ['T1'], { priority: 'high' })]) : say(`${who} ok`, [100, 20]))
     })
     const rid = await e.run(COMPLEX)
     expect(e.requests.length).toBeGreaterThanOrEqual(3)
@@ -324,6 +324,10 @@ describe('Çalışma modları — çalışma zamanı (gerçek AgentRuntime + Orc
     expect(e.repos.modes.runMode(rid)?.mode).toBe('manual')
     expect(e.repos.routing.list({ sessionId: e.sessionId })).toHaveLength(0)
     expect(e.repos.sessions.get(e.sessionId).modelId).toBe('small:3b')
+    // 2.1.1: planlayıcı T1 için big:32b önerse de Manual'da plan kartında başka model görünmez
+    const o = e.agent.orchestrations(e.sessionId)[0]!
+    expect(o.tasks.every((t) => !t.preferredModel || t.preferredModel.modelId === 'small:3b')).toBe(true)
+    expect(o.tasks.every((t) => !t.routing?.modelLabel || /small:3b/.test(t.routing.modelLabel))).toBe(true)
   })
 
   it('2) Manual: otomatik geçiş engellenir — otomatik yönlendirme açık olsa da oturum modeli değişmez, sağlayıcı hatasında yedeğe geçilmez', async () => {

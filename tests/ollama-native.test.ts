@@ -73,3 +73,18 @@ describe('yerel model araç listesi', () => {
     expect(localToolCategories('kaldığın yerden devam et', ['desktop']).has('desktop')).toBe(true)
   })
 })
+
+describe('otomatik pencere: model boyutuna göre', () => {
+  it('ağırlıklar kartın çoğunu dolduruyorsa küçük pencere (KV önbelleği taşmasın)', async () => {
+    const { localContextSetting: f, setDetectedVram: setV } = await import('../src/main/providers/ollama-native')
+    setV(12282)
+    expect(f(0, 5.23e9)).toBe(32768) // qwen3:8b
+    expect(f(0, 8.02e9)).toBe(16384) // gemma4:12b
+    expect(f(0, 8.99e9)).toBe(16384) // qwen2.5-coder:14b (8K'ya inmez: araçlar sığmaz)
+    expect(f(0, null)).toBe(32768)
+    expect(f(16384, 8.99e9)).toBe(16384) // elle seçilen aynen
+    setV(8192)
+    expect(f(0, 2.5e9)).toBe(16384) // küçük kartta en fazla 16K
+    setV(0)
+  })
+})

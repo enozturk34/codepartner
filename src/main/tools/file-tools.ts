@@ -1,5 +1,6 @@
 // Dosya araçları. Tüm yollar resolveScoped ile doğrulanır: realpath + junction + hassas dosya;
 // proje dışına yalnızca kullanıcının izin verdiği dizinlerde çıkılabilir.
+import { matchEdit } from './edit-match'
 import { existsSync, statSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, rmdir, stat, writeFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
@@ -303,13 +304,28 @@ const editFile = defineTool({
       oldS = oldS.replace(/\n/g, '\r\n')
       newS = newS.replace(/\r?\n/g, '\r\n')
     }
-    const count = before.split(oldS).length - 1
-    if (count === 0) throw new ToolError(`old_string ${rel} içinde bulunamadı. Dosyayı read_file ile tekrar okuyup birebir metni kullanın.`)
-    if (count > 1 && !a.replace_all) throw new ToolError(`old_string ${rel} içinde ${count} kez geçiyor. Daha fazla bağlam ekleyin veya replace_all=true kullanın.`)
     if (oldS === newS) throw new ToolError('old_string ve new_string aynı; değişiklik yok.')
-    const after = a.replace_all ? before.split(oldS).join(newS) : before.replace(oldS, () => newS)
+    const count = before.split(oldS).length - 1
+    if (count > 1 && !a.replace_all) throw new ToolError(`old_string ${rel} içinde ${count} kez geçiyor. Daha fazla bağlam ekleyin veya replace_all=true kullanın.`)
+    let after: string
+    let note = ''
+    if (count >= 1) after = a.replace_all ? before.split(oldS).join(newS) : before.replace(oldS, () => newS)
+    else {
+      // 2.1.1: birebir yoksa satır numarası önekleri / girinti farkı yok sayılarak TEK eşleşme aranır (edit-match.ts)
+      const m = matchEdit(before, oldS, newS, !!a.replace_all)
+      if (!m.ok) {
+        if (m.reason === 'multi') throw new ToolError(`old_string ${rel} içinde (boşluklar yok sayılınca) ${m.count} kez geçiyor. Daha fazla bağlam ekleyin.`)
+        throw new ToolError(
+          `old_string ${rel} içinde bulunamadı.` +
+            (m.hint ? ` Dosyadaki en yakın bölüm (satır numaraları dosyaya ait değildir, old_string'e yazmayın):\n${m.hint}\n` : ' ') +
+            'old_string\'i bu metinden birebir kopyalayın; aynı düzenleme tekrar tekrar başarısız olursa dosyanın ilgili bölümünü write_file ile yeniden yazın.'
+        )
+      }
+      after = before.slice(0, m.start) + m.newText + before.slice(m.end)
+      note = m.how === 'line-numbers' ? ' (old_string\'deki satır numaraları yok sayıldı)' : ' (girinti/boşluk farkı yok sayıldı)'
+    }
     await atomicWrite(abs, after)
-    return changeResult(ctx, `${rel} düzenlendi (${a.replace_all ? count : 1} değişiklik).`, rel, 'modify', before, after)
+    return changeResult(ctx, `${rel} düzenlendi (${a.replace_all ? Math.max(1, count) : 1} değişiklik)${note}.`, rel, 'modify', before, after)
   }
 })
 
