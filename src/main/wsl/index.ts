@@ -37,8 +37,10 @@ export function setWslConfig(c: { environment: 'windows' | 'wsl'; wslDistro: str
  * ~/.npm-global/bin altındaki claude gibi araçlar kullanıcının terminalinde görünüp ajanın komutlarında görünmez.
  * Bu ön ek kullanıcı araç klasörlerini PATH'e ekler ve varsa nvm'i sessizce yükler.
  */
+// 1.0.14: her klasör PATH'te zaten olsa bile en öne taşınır; sondaki en öncelikli olur. Sıra: ~/bin < ~/.npm-global/bin < ~/.local/bin
+// (resmi Claude Code kurucusu ~/.local/bin'e kurar; önceden eski npm kurulumu ~/.npm-global/bin öne geçiyordu)
 export const WSL_PATH_PRELUDE =
-  'for d in "$HOME/.local/bin" "$HOME/.npm-global/bin" "$HOME/bin"; do [ -d "$d" ] && case ":$PATH:" in *":$d:"*) ;; *) PATH="$d:$PATH" ;; esac; done; ' +
+  'for d in "$HOME/bin" "$HOME/.npm-global/bin" "$HOME/.local/bin"; do [ -d "$d" ] && { P=":$PATH:"; P="${P//:$d:/:}"; P="${P#:}"; P="${P%:}"; PATH="$d${P:+:$P}"; }; done; ' +
   'export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" >/dev/null 2>&1; export PATH; '
 
 /** Kaydedilen dağıtım artık yoksa (silinmiş/yeniden adlandırılmış) varsayılan dağıtım kullanılır */

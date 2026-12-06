@@ -58,6 +58,8 @@ describe('wsl.exe argümanları', () => {
     // nvm ve ~/.npm-global/bin, ~/.local/bin kullanıcının terminalindeki gibi görünür
     expect(WSL_PATH_PRELUDE).toContain('nvm.sh')
     expect(WSL_PATH_PRELUDE).toContain('.npm-global/bin')
+    // Son eklenen en öncelikli: resmi kurulum (~/.local/bin) eski npm kurulumunun (~/.npm-global/bin) önüne geçer
+    expect(WSL_PATH_PRELUDE.indexOf('.local/bin')).toBeGreaterThan(WSL_PATH_PRELUDE.indexOf('.npm-global/bin'))
   })
 
   it('kayıtlı dağıtım silinmişse varsayılana döner', () => {

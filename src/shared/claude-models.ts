@@ -97,7 +97,7 @@ export function resolveClaudeModel(model: string, catalogIds: readonly string[] 
   return rejected.has(full) ? model : full
 }
 
-/** CLI hata metni: seçilen model yok ya da hesabın erişimi yok (takma ada geri dönülür) */
+/** CLI hata metni: seçilen model yok, hesabın erişimi yok ya da CLI sürümü bu modeli desteklemiyor (takma ada geri dönülür) */
 export function claudeModelRejected(text: string): boolean {
-  return /issue with the selected model|may not exist or you may not have access|model_not_found|ask your admin to enable this model/i.test(text)
+  return /issue with the selected model|may not exist or you may not have access|model_not_found|ask your admin to enable this model|does not support this model/i.test(text)
 }

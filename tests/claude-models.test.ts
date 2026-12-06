@@ -96,6 +96,7 @@ describe('resolveClaudeModel (1.0.14)', () => {
   })
   it('CLI model hatasını tanır', () => {
     expect(claudeModelRejected("There's an issue with the selected model (claude-haiku-5-5). It may not exist or you may not have access to it.")).toBe(true)
+    expect(claudeModelRejected("API Error: 400 Claude Code 2.1.251 does not support this model; version 2.1.280 or newer is required. Run 'claude update'")).toBe(true)
     expect(claudeModelRejected('API Error: 529 overloaded')).toBe(false)
   })
 })

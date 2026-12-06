@@ -2,11 +2,14 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
-## 1.0.14
+## 2.0.0
 
-Tarih: 2026-12-06 · Önceki sürüm: 1.0.13 · Kurulum dosyası: `CodePartner-Setup-1.0.14.exe` · Veritabanı şeması değişmedi (13)
+Tarih: 2026-12-06 · Önceki sürüm: 1.0.13 (1.0.14 yayından kaldırıldı; değişiklikleri bu sürümdedir) · Kurulum dosyası: `CodePartner-Setup-2.0.0.exe` · Veritabanı şeması değişmedi (13)
+
+İlk kararlı sürüm.
 
 ### Düzeltmeler
+- **WSL'de eski Claude CLI:** WSL'de birden fazla Claude Code kuruluysa (ör. eski npm kurulumu ve resmi kurulum) eskisi seçilebiliyordu ve yeni modeller "bu sürüm bu modeli desteklemiyor" hatası veriyordu. Artık resmi kurulum (`~/.local/bin`) önceliklidir; CLI modeli desteklemezse istek takma adla tekrarlanır.
 - **Açılışta yanıp sönen terminaller:** Uygulama açılırken Ollama sunucusunu başlattığında 15-20 konsol penceresi açılıp kapanıyordu. Sunucu artık gizli bir konsolla başlatılır, alt süreçleri pencere açmaz.
 - **Claude'un en yeni sürümü:** Claude'a "sonnet", "haiku" gibi takma adlar yerine en yeni tam model adı verilir (ör. Sonnet 5.5). Önceden bazı CLI sürümleri ve hesaplarda eski modeller (Sonnet 5, Opus 5, Haiku 4.5) çalışıyordu. Hesap yeni modeli kabul etmezse istek bir kez takma adla tekrarlanır.
 - **Model kataloğunda fiyat filtresi:** "≤ $1 çıkış" gibi filtreler pahalı modelleri de gösteriyordu; artık doğru çalışır. Değişken fiyatlı modeller yalnızca "Tüm fiyatlar"da görünür.
