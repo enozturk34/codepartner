@@ -240,7 +240,9 @@ export const useChat = create<ChatState>((set, get) => ({
     switch (ev.type) {
       case 'start':
         set((s) => ({
-          messages: { ...s.messages, [sid]: [...(s.messages[sid] ?? []), ev.userMessage] },
+          // "Şimdi gönder": sıradaki mesaj zaten listede (aynı kimlik) — yinelenmez, güncel haliyle sona taşınır.
+          // Aynı anahtarlı iki öğe React'te her yeniden çizimde kopya biriktiriyordu.
+          messages: { ...s.messages, [sid]: [...(s.messages[sid] ?? []).filter((m) => m.id !== ev.userMessage.id), ev.userMessage] },
           lastRequest: { ...s.lastRequest, [sid]: ev.requestId },
           streams: {
             ...s.streams,
@@ -260,7 +262,12 @@ export const useChat = create<ChatState>((set, get) => ({
         break
       }
       case 'message':
-        set((s) => ({ messages: { ...s.messages, [sid]: [...(s.messages[sid] ?? []), ev.message] } }))
+        set((s) => {
+          const cur = s.messages[sid] ?? []
+          // Aynı kimlikli mesaj yeniden gelirse yerinde güncellenir (liste anahtarları tekil kalır)
+          const next = cur.some((m) => m.id === ev.message.id) ? cur.map((m) => (m.id === ev.message.id ? ev.message : m)) : [...cur, ev.message]
+          return { messages: { ...s.messages, [sid]: next } }
+        })
         patchStream({ text: '', reasoning: '' })
         break
       case 'tool':

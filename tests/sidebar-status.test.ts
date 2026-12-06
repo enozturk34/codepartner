@@ -26,6 +26,19 @@ describe('oturum durumu (okunmamış / çalışıyor)', () => {
     expect(useChat.getState().unread).toEqual({ hatali: 'error' })
   })
 
+  it('"Şimdi gönder": sıradaki mesaj yeni görevin isteği olunca listede tek kalır (aynı kimlik yinelenmez)', async () => {
+    const { useChat } = await import('../src/renderer/src/stores/chat')
+    const u = (id: string, meta: unknown = null) => ({ id, sessionId: 'q', role: 'user', content: 'devam et', createdAt: 0, meta }) as never
+    useChat.setState((s) => ({ messages: { ...s.messages, q: [] } }))
+    useChat.getState().handle({ type: 'start', sessionId: 'q', requestId: 'r1', userMessage: u('ilk') })
+    useChat.getState().handle({ type: 'message', sessionId: 'q', requestId: 'r1', message: u('sira', { interjection: true }) })
+    useChat.getState().handle({ type: 'message', sessionId: 'q', requestId: 'r1', message: u('sira', { interjection: true }) })
+    useChat.getState().handle({ type: 'start', sessionId: 'q', requestId: 'r2', userMessage: u('sira') })
+    const list = useChat.getState().messages['q']!
+    expect(list.map((m) => m.id)).toEqual(['ilk', 'sira'])
+    expect(list[1]!.meta).toBeNull()
+  })
+
   it('"Tümü" görünümünde oturumlar klasörlere göre gruplanır (en son kullanılan klasör önce)', () => {
     const s = (id: string, projectId: string, updatedAt: number) => ({ id, projectId, title: id, updatedAt, createdAt: 0, pinnedAt: null, archivedAt: null, forkedFromSessionId: null }) as never
     // AllSessions bileşenindeki gruplama mantığıyla aynı: listAll en yeni önce gelir, klasör sırası ilk görünüşe göre

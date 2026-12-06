@@ -231,6 +231,25 @@ describe('AgentRuntime', () => {
     expect(e.calls[1]!.messages.some((m) => m.role === 'tool' && /Cannot find module|çıkış kodu/.test(m.content))).toBe(true)
   }, 30000)
 
+  it('sıradaki mesaj "Şimdi gönder" ile yeni görev olur; mesaj çoğalmaz, ikinci kez başlatılamaz', async () => {
+    const e = setup([use('write_file', { path: 'x.txt', content: 'x' }), say('tamam, devam ediyorum')], { decide: () => null })
+    e.agent.send(e.sessionId, 'yaz')
+    while (!e.approvals.length) await new Promise((r) => setTimeout(r, 5))
+    const q = e.agent.send(e.sessionId, 'devam et')
+    expect(q.interjected).toBe(true)
+    const queued = e.repos.messages.list(e.sessionId).find((m) => m.content === 'devam et')!
+    expect(queued.meta?.interjection).toBe(true)
+    e.agent.cancelSession(e.sessionId)
+    await e.agent.whenIdle(e.sessionId)
+    const r = e.agent.sendQueued(e.sessionId, queued.id)
+    await r.done
+    const users = e.repos.messages.list(e.sessionId).filter((m) => m.role === 'user')
+    expect(users.map((m) => m.content)).toEqual(['yaz', 'devam et'])
+    expect(users[1]!.meta?.interjection).toBeFalsy()
+    expect(e.events.filter((ev) => ev.type === 'start').length).toBe(2)
+    expect(() => e.agent.sendQueued(e.sessionId, queued.id)).toThrow()
+  })
+
   it('onay beklerken iptal edilirse araç çalışmaz ve görev biter', async () => {
     const e = setup([use('write_file', { path: 'x.txt', content: 'x' }), say('-')], { decide: () => null })
     const { requestId, done } = e.agent.send(e.sessionId, 'yaz')
