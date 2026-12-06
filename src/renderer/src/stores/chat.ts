@@ -180,12 +180,17 @@ export const useChat = create<ChatState>((set, get) => ({
     try {
       const r = await call('chat:cancel', { ...(st ? { requestId: st.requestId } : {}), sessionId })
       // Ana süreçte çalışan iş yoksa arayüzde takılı kalmış akış kaydını temizle
-      if (!r.cancelled && st) {
+      const drop = (): void =>
         set((s) => {
           const { [sessionId]: _drop, ...rest } = s.streams
           return { streams: rest }
         })
-      }
+      if (!r.cancelled && st) drop()
+      // Ana süreç iptali 3 sn içinde sonuçlandıramazsa arayüz yine serbest bırakılır (tekrar tekrar basmak gerekmez)
+      else if (st)
+        setTimeout(() => {
+          if (get().streams[sessionId]?.requestId === st.requestId) drop()
+        }, 3000)
     } catch (err) {
       toast.error(errorMessage(err))
     }

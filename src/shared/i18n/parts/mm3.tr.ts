@@ -87,4 +87,6 @@ export const mm3Tr = {
   "mm3.err.busyCompress": "Ajan çalışırken elle sıkıştırma yapılamaz.",
   "mm3.chat.capCutCall": "Yanıtın çıktı sınırında kesildi; bu araç çağrısının içeriği yarım kaldığı için ÇALIŞTIRILMADI. Dosyayı parçalara bölerek yeniden yaz: önce create_file (veya write_file) ile ilk bölümü, ardından append_file ile kalan bölümleri sırayla ekle. Her çağrının içeriği yaklaşık {chunk} token'ı geçmesin.",
   "mm3.chat.capNudgeText": "[CodePartner notu — kullanıcı mesajı değildir] Önceki yanıtın çıktı sınırında kesildi. Dosya içeriğini sohbet yanıtına yazma; create_file ve append_file araçlarıyla dosyaya parçalar halinde yaz (her parça yaklaşık {chunk} token'ı geçmesin). Kaldığın yerden devam et.",
+  "mm3.err.queuedMissing": "Sıradaki mesaj bulunamadı ya da zaten gönderildi.",
+  "mm3.err.queuedBusy": "Oturum hâlâ çalışıyor; görev durdurulamadı.",
 }

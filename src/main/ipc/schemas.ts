@@ -184,6 +184,7 @@ export const invokeSchemas: { [C in InvokeChannel]: ZodType<InvokeMap[C]['in']> 
     // Uzak (localhost olmayan) adreslere anahtar düz http üzerinden gönderilmez
     .refine((p) => !p.apiKey || /^https:\/\//i.test(p.baseUrl) || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(p.baseUrl), m('mm5.sch.keyHttps')),
   'customProviders:remove': z.object({ id: z.string().regex(/^custom:[0-9a-f-]{36}$/) }),
+  'chat:sendQueued': z.object({ sessionId: id, messageId: id }),
   'chat:send': z.object({ sessionId: id, content: z.string().max(200_000), attachments: z.array(id).max(10).optional(), immediate: z.boolean().optional() }).refine((v) => v.content.trim().length > 0 || (v.attachments?.length ?? 0) > 0, m('mm5.sch.emptyMessage')),
   'attachments:pick': none,
   // 40 MB'lık PDF base64 ≈ 54M karakter

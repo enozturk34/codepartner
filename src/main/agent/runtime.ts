@@ -195,6 +195,9 @@ interface Run {
   modeAuto?: boolean
   /** Kullanıcının yeniden denemesi ('retry') — Free Mode denetim kaydında aşama olarak görünür */
   stageHint: GuardStage
+  /** Son yayınlanan durum (iptal gecikirse tanı için) */
+  lastState?: AgentRunState
+  cancelWatch?: ReturnType<typeof setTimeout>
   /** Orchestrator sağlayıcı yedeğinin seçtiği modeller (Free Mode denetiminde aşama 'fallback') */
   fallbackModels: Set<string>
   /** Bu görevde oluşturulan alt ajan sayısı (yeniden kullanılan ajan sayılmaz) */
@@ -796,6 +799,36 @@ export class AgentRuntime {
     this.assertRunnable(session)
 
     const userMessage = repos.messages.add(sessionId, 'user', content, attMeta)
+    return this.startRun(sessionId, session, userMessage, typed, atts, opts)
+  }
+
+  /**
+   * 2.1.1: "Şimdi gönder" — sıraya eklenmiş (görev sırasında yazılmış) mesaj, oturum boşta iken yeni görevin isteği olarak
+   * başlatılır. Mesaj yeniden eklenmez; yalnızca "sırada" işareti kaldırılır. Çağıran önce çalışan görevi durdurmalıdır.
+   */
+  sendQueued(sessionId: string, messageId: string): { requestId: string; interjected: boolean; done: Promise<void> } {
+    const { repos } = this.d
+    const session = repos.sessions.get(sessionId)
+    const msg = repos.messages.list(sessionId).find((m) => m.id === messageId)
+    if (!msg || msg.role !== 'user' || !msg.meta?.interjection) throw new AgentError(mt('mm3.err.queuedMissing'), 'QUEUED_MISSING')
+    if (this.runFor(sessionId)) throw new AgentError(mt('mm3.err.queuedBusy'), 'BUSY')
+    this.assertRunnable(session)
+    const { interjection: _i, ...rest } = msg.meta
+    repos.messages.setMeta(msg.id, Object.keys(rest).length ? rest : null)
+    const userMessage = { ...msg, meta: Object.keys(rest).length ? rest : null }
+    return this.startRun(sessionId, session, userMessage, msg.meta.displayText ?? msg.content, msg.meta.userAttachments ?? [], {})
+  }
+
+  private startRun(
+    sessionId: string,
+    session: ReturnType<AgentDeps['repos']['sessions']['get']>,
+    userMessage: Message,
+    typed: string,
+    atts: ChatAttachment[],
+    opts: { retryOf?: string }
+  ): { requestId: string; interjected: boolean; done: Promise<void> } {
+    const { repos } = this.d
+    const content = userMessage.content
     if (session.title === DEFAULT_TITLE) {
       const titleSrc = typed.trim() || atts.map((a) => a.name).join(', ')
       repos.sessions.rename(sessionId, titleSrc.replace(/\s+/g, ' ').trim().slice(0, 60) || DEFAULT_TITLE)
@@ -921,6 +954,13 @@ export class AgentRuntime {
     const run = this.runs.get(requestId)
     if (!run) return false
     run.controller.abort()
+    // Tanı: iptal 3 sn içinde sonuçlanmazsa görevin takıldığı aşama log'a yazılır
+    if (!run.cancelWatch) {
+      run.cancelWatch = setTimeout(() => {
+        if (this.runs.has(requestId)) log.warn(`iptal 3 sn içinde sonuçlanmadı: durum=${run.lastState ?? '?'} adım=${run.step} mod=${run.mode}`)
+      }, 3000)
+      run.cancelWatch.unref?.()
+    }
     for (const resolve of run.approvals.values()) resolve('cancelled')
     run.approvals.clear()
     run.paused = false
@@ -1232,6 +1272,7 @@ export class AgentRuntime {
   // ---------------- Döngü ----------------
 
   private state(run: Run, state: AgentRunState): void {
+    run.lastState = state
     this.d.emit({ type: 'state', sessionId: run.sessionId, requestId: run.requestId, state, step: run.step, maxSteps: run.maxSteps })
   }
 

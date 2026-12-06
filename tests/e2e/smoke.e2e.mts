@@ -320,7 +320,9 @@ try {
       if (tool.startsWith('Oluştur')) {
         await page.screenshot({ path: path.join(shots, '06-approval.png') })
         // Ajan çalışırken yazma kutusu boştaki düzeni korur: denetimler tek satırda, ek düğmeler satırı bölmez
-        await page.getByTestId('send-now').waitFor()
+        // ⚡ şimdi-gönder düğmesi kaldırıldı: çalışırken gönderilen mesaj sıraya eklenir
+        await page.getByPlaceholder(/Ajan çalışıyor/).waitFor()
+        assert.equal(await page.getByTestId('send-now').count(), 0, 'şimdi-gönder düğmesi olmamalı')
         const tops = await page.getByTestId('composer-controls').evaluate((el) => [...el.children].map((c) => Math.round(c.getBoundingClientRect().top)))
         // Düğme yükseklikleri (h-7/h-8) birkaç piksellik fark yaratır; ikinci satır ≥ 28 px aşağıda olurdu
         assert.ok(Math.max(...tops) - Math.min(...tops) < 12, `çalışırken denetimler tek satırda olmalı: ${tops.join(',')}`)

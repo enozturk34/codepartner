@@ -88,4 +88,6 @@ export const mm3En: Record<keyof typeof mm3Tr, string> = {
   "mm3.err.busyCompress": "Manual compression is not possible while the agent is running.",
   "mm3.chat.capCutCall": "Your reply was cut off at the output limit; this tool call's content was incomplete, so it was NOT executed. Rewrite the file in parts: first the opening part with create_file (or write_file), then the remaining parts in order with append_file. Keep each call's content under about {chunk} tokens.",
   "mm3.chat.capNudgeText": "[CodePartner note — not a user message] Your previous reply was cut off at the output limit. Do not write file contents into the chat reply; write the file in parts with create_file and append_file (each part under about {chunk} tokens). Continue where you left off.",
+  "mm3.err.queuedMissing": "The queued message was not found or was already sent.",
+  "mm3.err.queuedBusy": "The session is still running; the task could not be stopped.",
 }

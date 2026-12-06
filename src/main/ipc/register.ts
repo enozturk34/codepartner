@@ -274,6 +274,15 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     return { requestId, interjected }
   })
 
+  router.handle('chat:sendQueued', S['chat:sendQueued'], async ({ sessionId, messageId }) => {
+    // Sıradaki mesaj: çalışan görev durdurulur, bitmesi beklenir, mesaj yeni görevin isteği olarak başlar (yeniden eklenmez)
+    if (agent.isBusy(sessionId)) {
+      agent.cancelSession(sessionId)
+      await agent.whenIdle(sessionId)
+    }
+    return { requestId: agent.sendQueued(sessionId, messageId).requestId }
+  })
+
   // ---------- Sohbet ekleri (1.0.2) ----------
   const draftOf = (a: ChatAttachment): ChatAttachmentDraft => (a.kind === 'image' ? { ...a, previewUrl: ctx.chatAttachments?.dataUrl(a.id) ?? undefined } : a)
   router.handle('attachments:pick', S['attachments:pick'], async () => {

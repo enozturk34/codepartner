@@ -151,6 +151,8 @@ export interface InvokeMap {
 
   /** immediate: görev çalışıyorsa sıraya almak yerine mevcut adımı keser ve mesajla hemen yeniden başlar ("Şimdi gönder") */
   'chat:send': { in: { sessionId: string; content: string; attachments?: string[]; immediate?: boolean }; out: { requestId: string; interjected: boolean } }
+  /** 2.1.1: sıradaki mesajı hemen gönder — çalışan görev durdurulur, mesaj yeni görev olarak başlar */
+  'chat:sendQueued': { in: { sessionId: string; messageId: string }; out: { requestId: string } }
   /** 1.0.2: dosya seçme penceresiyle ek (birden çok dosya; reddedilenler gerekçesiyle) */
   'attachments:pick': { in: void; out: { items: ChatAttachmentDraft[]; errors: string[] } }
   /** Sürükle-bırak / yapıştırma: dosya içeriği base64 */
@@ -492,6 +494,7 @@ export const INVOKE_CHANNELS = [
   'customProviders:save',
   'customProviders:remove',
   'chat:send',
+  'chat:sendQueued',
   'attachments:pick',
   'attachments:add',
   'attachments:preview',

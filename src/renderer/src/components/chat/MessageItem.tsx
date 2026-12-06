@@ -13,6 +13,8 @@ import { useChat } from '../../stores/chat'
 import { useSpeech } from '../../stores/speech'
 import { AttachmentChip } from './AttachmentChip'
 import { t, useLang, useT } from '../../lib/i18n'
+import { toast } from '../../stores/toast'
+import { call, errorMessage } from '../../lib/api'
 
 /** Panoya yazar; Clipboard API reddedilirse (izin/odak) gizli textarea + execCommand ile yeniden dener. */
 export async function copyText(text: string): Promise<boolean> {
@@ -132,7 +134,7 @@ function Reasoning({ text, live }: { text: string; live?: boolean }) {
   )
 }
 
-export function UserMessage({ m }: { m: Message }) {
+export function UserMessage({ m, busy = false }: { m: Message; busy?: boolean }) {
   const t = useT()
   const atts = m.meta?.userAttachments ?? []
   // Ekli mesajda belge metinleri içerikte saklanır; sohbette yalnızca kullanıcının yazdığı metin gösterilir
@@ -146,7 +148,24 @@ export function UserMessage({ m }: { m: Message }) {
   }
   return (
     <div className="mt-4 flex flex-col items-end gap-1 first:mt-0">
-      {m.meta?.interjection && <span className="text-[11px] text-subtle">{t('chat1.MessageItem.interjection')}</span>}
+      {m.meta?.interjection && (
+        <span data-testid="queued-label" className="flex items-center gap-1.5 text-[11px] text-subtle">
+          {busy ? t('chat1.MessageItem.queued') : t('chat1.MessageItem.interjection')}
+          {busy && (
+            <>
+              <span>·</span>
+              <button
+                data-testid="send-queued-now"
+                className="text-accent hover:underline"
+                title={t('chat1.MessageItem.sendNowTitle')}
+                onClick={() => void call('chat:sendQueued', { sessionId: m.sessionId, messageId: m.id }).catch((e) => toast.error(errorMessage(e)))}
+              >
+                {t('chat1.MessageItem.sendNow')}
+              </button>
+            </>
+          )}
+        </span>
+      )}
       {atts.length > 0 && (
         <div data-testid="message-attachments" className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
           {atts.map((a) => (

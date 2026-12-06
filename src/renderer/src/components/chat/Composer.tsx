@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Square, Info, Pause, Play, Paperclip, Zap } from 'lucide-react'
+import { ArrowUp, Square, Info, Pause, Play, Paperclip } from 'lucide-react'
 import type { ModelRef, PermissionMode } from '@shared/types'
 import { Button } from '../ui/button'
 import { cn } from '../../lib/utils'
@@ -204,8 +204,8 @@ export function Composer(props: {
             }
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
-              // Ctrl/Cmd+Enter: görev çalışırken "şimdi gönder" (mevcut adımı keser)
-              void submit(undefined, (e.ctrlKey || e.metaKey) && props.streaming)
+              // Görev çalışırken mesaj sıraya eklenir; hemen göndermek için sohbetteki "Şimdi gönder" bağlantısı
+              void submit()
             } else if (e.key === 'Escape' && props.streaming) {
               props.onStop()
             }
@@ -279,19 +279,6 @@ export function Composer(props: {
           {props.atMaxSteps && !props.streaming && (
             <Button variant="primary" size="sm" onClick={() => void props.onSend('devam')} title={t('chat1.Composer.maxStepsTitle')}>
               {t('chat1.Composer.continue')}
-            </Button>
-          )}
-          {props.streaming && (
-            <Button
-              variant="secondary"
-              size="icon"
-              data-testid="send-now"
-              onClick={() => void submit(undefined, true)}
-              disabled={!canSend}
-              title={t('chat1.Composer.sendNowTitle')}
-              aria-label={t('chat1.Composer.sendNow')}
-            >
-              <Zap />
             </Button>
           )}
           <Button
