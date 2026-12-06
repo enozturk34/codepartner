@@ -824,6 +824,7 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
     return settings.update({ claudeAgent: { backends, dataAck: usesClaude ? true : settings.get().claudeAgent.dataAck } })
   })
   // Katalog açıklamaları: önbellekteki çeviriler hemen; eksikler yalnızca yerleşik yerel sağlayıcıyla (Ollama / LM Studio) çevrilir
+  router.handle('catalog:cacheInfo', S['catalog:cacheInfo'], ({ modelId, refresh }) => catalog.openRouterCacheInfo(modelId, !!refresh))
   router.handle('catalog:translateDescriptions', S['catalog:translateDescriptions'], async ({ model, items }) => {
     if (!ctx.translator) return { translations: {}, error: mt('mm5.reg.translatorUnavailable') }
     if (model && model.providerId !== 'ollama' && model.providerId !== 'lmstudio' && !isFreeCloudModel(model)) {

@@ -19,6 +19,30 @@ function clip(s: string): string {
   return `${s.slice(0, HEAD)}\n… (${s.length - MAX_OUTPUT} karakter atlandı) …\n${s.slice(-(MAX_OUTPUT - HEAD))}`
 }
 
+/**
+ * 2.1: modele giden komut çıktısını sadeleştirir (kullanıcının gördüğü canlı çıktı değişmez):
+ * - satır içi \r ile yenilenen ilerleme göstergelerinde (npm, pip, git) yalnızca satırın son hâli kalır,
+ * - art arda aynı satır 3'ten fazla tekrarlanırsa tek satır + tekrar sayısı yazılır.
+ * Hata ve test özetleri silinmez; yalnızca birebir tekrarlar ve üzerine yazılan ara durumlar atılır.
+ */
+export function squeezeOutput(s: string): string {
+  const lines = s.split('\n').map((l) => {
+    const t = l.replace(/\r+$/, '')
+    const i = t.lastIndexOf('\r')
+    return i >= 0 ? t.slice(i + 1) : t
+  })
+  const out: string[] = []
+  for (let i = 0; i < lines.length; ) {
+    let j = i + 1
+    while (j < lines.length && lines[j] === lines[i]) j++
+    const n = j - i
+    if (n > 3) out.push(lines[i]!, `… (bu satır ${n - 1} kez daha tekrarlandı)`)
+    else for (let k = i; k < j; k++) out.push(lines[k]!)
+    i = j
+  }
+  return out.join('\n')
+}
+
 function execRisk(root: string, command: string, cwd?: string): ToolRisk {
   const dir = cwd ? resolveWithinRoot(root, cwd) : root
   const c = classifyCommand(command)
@@ -128,7 +152,7 @@ function runShellCommandNow(opts: { command: string; cwd: string; shell: 'powers
     child.on('close', (code) => {
       clearTimeout(timer)
       opts.signal.removeEventListener('abort', onAbort)
-      resolve({ exitCode: code, output: clip(stripAnsi(out).replace(/\r\n/g, '\n')), timedOut, cancelled, durationMs: Date.now() - started })
+      resolve({ exitCode: code, output: clip(squeezeOutput(stripAnsi(out).replace(/\r\n/g, '\n'))), timedOut, cancelled, durationMs: Date.now() - started })
     })
   })
 }

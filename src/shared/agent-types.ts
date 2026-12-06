@@ -88,6 +88,15 @@ export interface TokenTotals {
   /** 1.0.7: abonelikle (ücretsiz, kotadan) yapılan çağrılar ve yerel model çağrıları */
   subscriptionCalls?: number
   localCalls?: number
+  /**
+   * 2.1: prompt önbelleğinin sağladığı tasarruf (USD) — YALNIZCA kayıttaki fiyat anlık görüntüsünde cache okuma/yazma
+   * fiyatı bilinen çağrılardan: okunan × (giriş − cache okuma) + yazılan × (giriş − cache yazma). Tahmin yok.
+   */
+  cacheSavingsUsd?: number
+  /** Önbellek kullanan ama cache fiyatı bilinmediği için tasarrufu hesaplanamayan çağrılar */
+  cacheSavingsUnknownCalls?: number
+  /** OpenRouter'ın yönlendirdiği gerçek sağlayıcılar (bildirilenler); birden fazlaysa sağlayıcı değişmiştir */
+  providers?: string[]
 }
 
 export const EMPTY_TOTALS: TokenTotals = {
@@ -118,8 +127,16 @@ export function addTotals(a: TokenTotals, b: TokenTotals): TokenTotals {
     unknownCostCalls: a.unknownCostCalls + b.unknownCostCalls,
     estimatedCostCalls: a.estimatedCostCalls + b.estimatedCostCalls,
     subscriptionCalls: (a.subscriptionCalls ?? 0) + (b.subscriptionCalls ?? 0),
-    localCalls: (a.localCalls ?? 0) + (b.localCalls ?? 0)
+    localCalls: (a.localCalls ?? 0) + (b.localCalls ?? 0),
+    cacheSavingsUsd: (a.cacheSavingsUsd ?? 0) + (b.cacheSavingsUsd ?? 0),
+    cacheSavingsUnknownCalls: (a.cacheSavingsUnknownCalls ?? 0) + (b.cacheSavingsUnknownCalls ?? 0),
+    providers: [...new Set([...(a.providers ?? []), ...(b.providers ?? [])])]
   }
+}
+
+/** 2.1: önbellek isabet oranı = önbellekten okunan / toplam giriş (giriş bildirilmediyse null) */
+export function cacheHitRate(t: Pick<TokenTotals, 'input' | 'cached'>): number | null {
+  return t.input > 0 ? Math.min(1, t.cached / t.input) : null
 }
 
 /** 1.0.7: giriş tokenı önbellek dahil kaydedilir; yeni (önbelleksiz) giriş = giriş − önbellek okuma − önbellek yazma */
@@ -234,6 +251,8 @@ export interface UsageRecordView {
   backend: AgentBackend
   /** Sağlayıcının yanıt/generation kimliği (varsa) */
   providerRequestId: string | null
+  /** 2.1: OpenRouter'ın isteği yönlendirdiği gerçek sağlayıcı; bilinmiyorsa null */
+  upstreamProvider: string | null
   runId: string | null
   purpose: UsagePurpose
   inputTokens: number | null

@@ -200,7 +200,6 @@ export async function buildAgentPrompt(opts: {
       : `- İşletim sistemi: Windows (${os.release()}), kabuk: PowerShell`,
     `- Proje: ${opts.projectName}`,
     `- Proje kökü: ${opts.files.root} (tüm dosya yolları bu köke göre GÖRELİ verilmelidir)`,
-    `- Tarih: ${new Date().toISOString().slice(0, 10)}`,
     '',
     '# Çalışma biçimi',
     '1. Talebi anla. Karar gerekiyorsa ask_user ile seçenekli sor; aksi halde işe koyul.',
@@ -230,7 +229,11 @@ export async function buildAgentPrompt(opts: {
     top || '(boş)',
     ...[memorySection(opts.memory ?? [])].filter((s): s is string => !!s).flatMap((s) => ['', s]),
     // Göreve özel proje bağlamı en sonda: önceki kısımlar görevden bağımsız kalır (önek önbelleği)
-    ...(relevantCtx ? ['', relevantCtx] : [])
+    ...(relevantCtx ? ['', relevantCtx] : []),
+    // 2.1: günlük değişen bilgi (tarih) sabit önekin başında değil en sonda: değişince yalnızca bu kısım önbellek dışı kalır
+    '',
+    '# Oturum',
+    `- Tarih: ${new Date().toISOString().slice(0, 10)}`
   ].join('\n')
 }
 

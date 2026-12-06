@@ -141,15 +141,15 @@ describe('Ajan entegrasyonu: yapışkan oturum, istem sırası, kayıt', () => {
     settings.update({ permissions: { defaultMode: 'auto' } })
     const secrets = new SecretStore(db, cipher)
     secrets.set(secretNameFor('openrouter'), 'sk-or-v1-123456789')
-    const seen: Array<{ who: string; messages: ChatMessageIn[]; cache: StreamChatOptions['cache'] }> = []
+    const seen: Array<{ who: string; messages: ChatMessageIn[]; cache: StreamChatOptions['cache']; tools?: unknown }> = []
     let step = 0
     const stream: StreamFn = async function* (o) {
       const sys = String(o.messages[0]!.content)
       const who = sys.startsWith("Sen CodePartner'ın araştırma") ? 'research' : 'main'
-      seen.push({ who, messages: structuredClone(o.messages), cache: o.cache })
+      seen.push({ who, messages: structuredClone(o.messages), cache: o.cache, tools: structuredClone(o.tools) })
       let evs: ProviderChatEvent[]
-      if (who === 'research') evs = [{ type: 'text', delta: 'rapor' }, { type: 'usage', promptTokens: 3000, completionTokens: 10, cachedTokens: 0, cacheWriteTokens: 2500 }, { type: 'done', finishReason: 'stop' }]
-      else if (step++ === 0) evs = [{ type: 'tool_call', id: 'a1', name: 'spawn_subagent', args: JSON.stringify({ role: 'research', task: 'charge fonksiyonunu incele' }) }, { type: 'usage', promptTokens: 4000, completionTokens: 20, cacheWriteTokens: 3500 }, { type: 'done', finishReason: 'tool_calls' }]
+      if (who === 'research') evs = [{ type: 'text', delta: 'rapor' }, { type: 'usage', promptTokens: 3000, completionTokens: 10, cachedTokens: 0, cacheWriteTokens: 2500, upstreamProvider: 'Google' }, { type: 'done', finishReason: 'stop' }]
+      else if (step++ === 0) evs = [{ type: 'tool_call', id: 'a1', name: 'spawn_subagent', args: JSON.stringify({ role: 'research', task: 'charge fonksiyonunu incele' }) }, { type: 'usage', promptTokens: 4000, completionTokens: 20, cacheWriteTokens: 3500, upstreamProvider: 'Anthropic' }, { type: 'done', finishReason: 'tool_calls' }]
       else evs = [{ type: 'text', delta: 'bitti' }, { type: 'usage', promptTokens: 4200, completionTokens: 5, cachedTokens: 3500 }, { type: 'done', finishReason: 'stop' }]
       for (const e of evs) yield e
     }
@@ -198,6 +198,13 @@ describe('Ajan entegrasyonu: yapışkan oturum, istem sırası, kayıt', () => {
     expect(a.savingsUsd).toBeCloseTo(11_200 * 3e-6 - (1700 * 3e-6 + 3500 * 3e-7 + 6000 * 3.75e-6), 10)
     expect(a.writeCost).toBeCloseTo(6000 * 3.75e-6, 10)
     expect(a.readCost).toBeCloseTo(3500 * 3e-7, 10)
+    // 2.1: oturum toplamında gerçek sağlayıcılar, isabet oranı ve fiyat anlık görüntüsünden net cache tasarrufu
+    expect(recs.map((r) => r.upstreamProvider).sort()).toEqual(['Anthropic', 'Google', null].sort())
+    const tot = e.repos.usage.totalsForSession(e.sessionId)
+    expect(tot.providers!.slice().sort()).toEqual(['Anthropic', 'Google'])
+    expect(tot.cacheSavingsUnknownCalls).toBe(0)
+    // okunan × (giriş − okuma) + yazılan × (giriş − yazma): yazma pahalı olduğu için negatif katkı
+    expect(tot.cacheSavingsUsd).toBeCloseTo(3500 * (3e-6 - 3e-7) + 6000 * (3e-6 - 3.75e-6), 10)
   })
 
   it('aynı projede farklı görevlerde sistem öneki sabit; isteğe özgü dosyalar yalnızca güncel istekte', async () => {
@@ -212,6 +219,20 @@ describe('Ajan entegrasyonu: yapışkan oturum, istem sırası, kayıt', () => {
     // Yerel sağlayıcı: önbellek parametresi ve session_id gönderilmez
     expect(e.seen.every((x) => x.cache === undefined)).toBe(true)
     expect(e.repos.usage.list({}).every((r) => r.cacheStrategy === 'none')).toBe(true)
+  })
+
+  it('aynı oturumda yeni tur, önceki turun son isteğini önek olarak korur (turlar arası cache isabeti)', async () => {
+    const e = setup('openrouter', 'anthropic/claude-sonnet-4.6')
+    await e.agent.send(e.sessionId, 'payment içindeki charge hatasını düzelt').done
+    const before = e.seen.filter((x) => x.who === 'main')
+    await e.agent.send(e.sessionId, 'charge fonksiyonu 0 tutarla çağrılırsa ne olur? Tek cümle.').done
+    const prev = before.at(-1)!.messages
+    const next = e.seen.filter((x) => x.who === 'main')[before.length]!.messages
+    expect(next[0]!.content).toBe(prev[0]!.content)
+    expect(JSON.stringify(e.seen.filter((x) => x.who === 'main')[before.length]!.tools)).toBe(JSON.stringify(before.at(-1)!.tools))
+    // Önceki turun yanıtı dahil tüm mesajlar aynı sırayla yeniden gönderilir
+    const full = [...prev]
+    for (let i = 0; i < full.length; i++) expect({ i, m: next[i] }).toEqual({ i, m: full[i] })
   })
 
   it('Disabled modda OpenRouter isteğine hiçbir önbellek alanı eklenmez', async () => {

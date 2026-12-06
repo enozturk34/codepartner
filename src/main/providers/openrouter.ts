@@ -100,6 +100,8 @@ export interface OpenRouterEndpoint {
   providerName: string
   pricing: Record<string, unknown> | null
   status: number | null
+  /** `supports_implicit_caching` (sağlayıcı önbelleği kendiliğinden kullanır); alan yoksa null */
+  implicit?: boolean | null
 }
 
 /**
@@ -110,14 +112,14 @@ export async function fetchOpenRouterEndpoints(baseUrl: string, modelId: string,
   const [author, ...rest] = modelId.split('/')
   if (!author || rest.length === 0) throw new Error(mt('mm5.prov.orBadModelId', { id: modelId }))
   const path = `${encodeURIComponent(author)}/${rest.map((p) => encodeURIComponent(p)).join('/')}`
-  const r = await fetchJson<{ data?: { endpoints?: Array<{ name?: string; provider_name?: string; pricing?: Record<string, unknown>; status?: number }> } }>(`${baseUrl}/models/${path}/endpoints`, {
+  const r = await fetchJson<{ data?: { endpoints?: Array<{ name?: string; provider_name?: string; pricing?: Record<string, unknown>; status?: number; supports_implicit_caching?: boolean }> } }>(`${baseUrl}/models/${path}/endpoints`, {
     signal,
     timeoutMs: 15_000,
     headers: OPENROUTER_HEADERS
   })
   const list = r.data?.endpoints
   if (!Array.isArray(list)) throw new Error(mt('mm5.prov.orBadEndpoints'))
-  return list.map((e) => ({ name: e.name ?? '', providerName: e.provider_name ?? '', pricing: e.pricing ?? null, status: typeof e.status === 'number' ? e.status : null }))
+  return list.map((e) => ({ name: e.name ?? '', providerName: e.provider_name ?? '', pricing: e.pricing ?? null, status: typeof e.status === 'number' ? e.status : null, implicit: typeof e.supports_implicit_caching === 'boolean' ? e.supports_implicit_caching : null }))
 }
 
 /** GET /key — anahtarın geçerliliğini ve kullanım/limit bilgisini döndürür. */

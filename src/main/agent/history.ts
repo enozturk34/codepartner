@@ -102,6 +102,8 @@ export const MAX_USER_IMAGE_MESSAGES = 3
 /** Kullanıcı mesajı: ekli resimler görsel modelde image_url olarak, değilse açıklayıcı notla */
 function userContent(m: Message, images: ImageOptions | undefined, sendImages: boolean): string | ContentPart[] {
   const imgs = (m.meta?.userAttachments ?? []).filter((a) => a.kind === 'image')
+  // 2.1: isteğe ait ilgili dosyalar notu her turda aynı yerde (önbellek öneki sabit kalır)
+  if (m.meta?.requestContext) m = { ...m, content: m.content + m.meta.requestContext }
   if (!imgs.length) return m.content
   if (!images?.vision || !images.loadUserImage) {
     // Yerel görsel modelin açıklaması varsa o eklenir; yoksa açıklayıcı not
@@ -266,6 +268,24 @@ export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBa
     conv = build()
     compacted = true
   }
-  const sys = compacted ? `${system}\n\n(Not: Önceki konuşmanın bir kısmı bağlam sınırı nedeniyle kısaltıldı veya çıkarıldı.)` : system
-  return { messages: [{ role: 'system', content: sys }, ...conv], estimatedTokens: estimateTokens(sys) + size(conv), compacted }
+  // 2.1: sistem istemi adımlar arasında bayt bayt aynı kalır (önek önbelleği). Sıkıştırma özeti ve kırpma notu sistem
+  // istemine eklenmez; konuşmanın başına (ilk kullanıcı mesajının önüne) konur. İkinci bir system mesajı kullanılmaz:
+  // bazı yerel model şablonları (ör. Gemma) system mesajının yalnızca başta olmasını şart koşar.
+  const notes = [
+    applied.summary ? `## Önceki konuşmanın özeti (bağlam sıkıştırması)\n${applied.summary}` : null,
+    compacted ? '(Not: Önceki konuşmanın bir kısmı bağlam sınırı nedeniyle kısaltıldı veya çıkarıldı.)' : null
+  ].filter((s): s is string => !!s)
+  const out = notes.length ? withLeadingNote(conv, notes.join('\n\n')) : conv
+  return { messages: [{ role: 'system', content: systemBase }, ...out], estimatedTokens: estimateTokens(systemBase) + size(out), compacted }
+}
+
+/** Notu konuşmanın ilk kullanıcı mesajının başına ekler (ilk mesaj kullanıcı değilse ayrı bir kullanıcı mesajı açar) */
+function withLeadingNote(conv: ChatMessageIn[], note: string): ChatMessageIn[] {
+  const text = `[Bağlam notu — kullanıcı isteği değildir]\n${note}`
+  const first = conv[0]
+  if (first?.role === 'user') {
+    const content: string | ContentPart[] = typeof first.content === 'string' ? `${text}\n\n---\n\n${first.content}` : [{ type: 'text', text }, ...first.content]
+    return [{ role: 'user', content }, ...conv.slice(1)]
+  }
+  return [{ role: 'user', content: text }, ...conv]
 }

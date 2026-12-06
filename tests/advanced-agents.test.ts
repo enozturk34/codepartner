@@ -279,9 +279,13 @@ describe('bağlam sıkıştırma', () => {
     expect(summaries[0]!.content).toBe('ÖZET: kullanıcı sorular sordu (döküm alındı).')
     expect(summaries[0]!.meta!.summary!.messageCount).toBeGreaterThanOrEqual(6)
     const lastMain = e.seen.filter((s) => s.who === 'main').at(-1)!.messages
-    expect(sys(lastMain)).toContain('Önceki konuşmanın özeti')
-    expect(lastMain.some((m) => m.role === 'user' && String(m.content).startsWith('soru 0'))).toBe(false)
-    expect(lastMain.some((m) => m.role === 'user' && String(m.content).startsWith('soru 5'))).toBe(true)
+    // 2.1: özet sistem istemine değil konuşmanın başına konur (sistem istemi önbellek öneki olarak sabit kalır)
+    expect(sys(lastMain)).not.toContain('Önceki konuşmanın özeti')
+    const firstUser = lastMain.find((m) => m.role === 'user')!
+    expect(String(firstUser.content)).toContain('Önceki konuşmanın özeti')
+    expect(String(firstUser.content)).toContain('ÖZET: kullanıcı sorular sordu')
+    expect(lastMain.some((m) => m.role === 'user' && String(m.content).includes('soru 0 '))).toBe(false)
+    expect(lastMain.some((m) => m.role === 'user' && String(m.content).includes('soru 5 '))).toBe(true)
     // Oturum özeti hafızada (yalnızca bu oturuma bağlı) saklandı
     expect(e.repos.memory.list(e.repos.projects.list()[0]!.id, ['summary'])[0]!.sessionId).toBe(e.sessionId)
     e.dispose()

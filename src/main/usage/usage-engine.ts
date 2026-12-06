@@ -19,6 +19,8 @@ export interface ProviderUsage {
   /** Claude aboneliğiyle çalıştı: token başına API ücreti yok, kullanım plan kotasından düşer (9.7) */
   subscription?: boolean
   generationId?: string
+  /** 2.1: OpenRouter'ın yönlendirdiği gerçek sağlayıcı; bildirilmezse yok (bilinmiyor) */
+  upstreamProvider?: string
 }
 
 export interface LlmCallRecord {
@@ -90,6 +92,7 @@ export class UsageEngine {
         locality: c.locality,
         backend: c.backend ?? 'native',
         providerRequestId: c.usage?.generationId ?? null,
+        upstreamProvider: c.usage?.upstreamProvider ?? null,
         runId: c.runId,
         purpose: c.purpose,
         inputTokens: numbers?.input ?? null,
@@ -132,6 +135,7 @@ export class UsageEngine {
       locality: c.locality,
       backend: c.backend ?? 'native',
       providerRequestId: c.usage?.generationId ?? null,
+      upstreamProvider: c.usage?.upstreamProvider ?? null,
       runId: c.runId,
       purpose: c.purpose,
       inputTokens: numbers?.input ?? null,

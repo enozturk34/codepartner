@@ -111,6 +111,23 @@ const checkPaths = (root: string, paths: string[], allowSensitive = true): strin
   paths.map((p) => (p === '.' ? root : resolveWithinRoot(root, p, { allowSensitive })))
 
 /** `diff --git a/X b/Y` bölümlerinden X veya Y gizlenmesi gerekenleri çıkarır; çıkarılanları bir notla belirtir */
+/** 2.1: `git diff --stat` çıktısından hassas/yasaklı dosya satırlarını çıkarır (yeniden adlandırmada `a => b` iki yol da denetlenir) */
+export function filterStat(out: string, hide: (rel: string) => boolean): string {
+  let dropped = 0
+  const kept = out.split('\n').filter((line) => {
+    const m = /^\s*(.+?)\s+\|\s+/.exec(line)
+    if (!m) return true
+    const raw = m[1]!.trim()
+    const paths = raw.includes(' => ') ? raw.replace(/[{}]/g, '').split(' => ') : [raw]
+    if (paths.some((p) => hide(p.trim()))) {
+      dropped++
+      return false
+    }
+    return true
+  })
+  return kept.join('\n') + (dropped ? `\n(${dropped} hassas/yasaklı dosya özetten çıkarıldı)` : '')
+}
+
 export function filterDiff(out: string, hide: (rel: string) => boolean): string {
   let dropped = 0
   const kept = out.split(/(?=^diff --git )/m).filter((sec) => {
@@ -141,17 +158,25 @@ export const GIT_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: 'git_diff',
-    description: 'Değişikliklerin diff çıktısını gösterir. staged=true ise index ile HEAD farkı.',
+    description:
+      'Değişikliklerin diff çıktısını gösterir. staged=true ise index ile HEAD farkı. Önce summary=true ile hangi dosyaların ne kadar değiştiğine bak (az token), sonra gerekirse path ile tek dosyanın diff çıktısını al. context: değişiklik çevresindeki satır sayısı (varsayılan 3).',
     category: 'git',
-    schema: z.object({ staged: z.boolean().default(false), path: z.string().max(1000).optional() }),
+    schema: z.object({
+      staged: z.boolean().default(false),
+      path: z.string().max(1000).optional(),
+      summary: z.boolean().default(false).describe('Yalnızca dosya başına değişiklik özeti (--stat)'),
+      context: z.number().int().min(0).max(10).optional().describe('Değişiklik çevresindeki satır sayısı')
+    }),
     // Denetim run-1: yol Permission Engine'e verilir (yasaklı dizin/yol kuralları uygulanır); hassas ve yasaklı dosyaların
     // diff bölümleri çıktıdan çıkarılır (read_file ile aynı politika)
     risk: (a, c) => ({ ...read, paths: a.path ? checkPaths(c.projectRoot, [a.path], false) : [c.projectRoot] }),
-    summarize: (a) => `git diff${a.staged ? ' --staged' : ''}${a.path ? ` ${a.path}` : ''}`,
+    summarize: (a) => `git diff${a.staged ? ' --staged' : ''}${a.summary ? ' --stat' : ''}${a.path ? ` ${a.path}` : ''}`,
     execute: async (a, ctx) => {
-      const args = ['diff', '--no-ext-diff', '--no-textconv', ...(a.staged ? ['--staged'] : []), '--', ...(a.path ? [a.path] : [])]
+      // 2.1: --stat ile token tasarrufu; -U<n> ile bağlam satırı ayarı
+      const args = ['diff', '--no-ext-diff', '--no-textconv', ...(a.staged ? ['--staged'] : []), ...(a.summary ? ['--stat=200'] : []), ...(a.context !== undefined && !a.summary ? [`-U${a.context}`] : []), '--', ...(a.path ? [a.path] : [])]
       const r = await git(ctx.projectRoot, args, ctx.signal)
-      const out = filterDiff(r.out, (rel) => isSensitivePath(rel) || !!ctx.isDenied?.(path.join(ctx.projectRoot, rel)))
+      const hidden = (rel: string): boolean => isSensitivePath(rel) || !!ctx.isDenied?.(path.join(ctx.projectRoot, rel))
+      const out = a.summary ? filterStat(r.out, hidden) : filterDiff(r.out, hidden)
       return { output: `$ git ${args.join(' ')}\n${out.trimEnd() || '(çıktı yok)'}${r.code ? `\n[çıkış kodu ${r.code}]` : ''}`, isError: r.code !== 0 }
     }
   }),

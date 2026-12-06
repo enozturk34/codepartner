@@ -85,6 +85,7 @@ import type { ResourceEvent, ResourceSettings, ResourceStatus, VramAdvice, VramE
 import type { CreativeHealth, CreativeRouteDecision, CreativeStatus, CreativeTask } from './creative-types'
 import type { PMActionResult, PMChange, PMChangesPreview, PMFileContent, PMFileDiff, PMFilePreview, PMHistoryDetail, PMOverview } from './project-memory-types'
 import type { ReleaseNote } from './release-notes'
+import type { ModelCacheInfo } from './cache-info'
 
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: string; code?: string }
 
@@ -342,6 +343,10 @@ export interface InvokeMap {
   /** Claude'a (Anthropic) proje verisi gönderme onayı — açmak için kullanıcının açık onayı (ack) gerekir */
   'claudeAgent:setDataAck': { in: { enabled: boolean; ack?: boolean }; out: AppSettings }
   /** OpenRouter katalog açıklamalarının Türkçesi: model null → yalnızca önbellek; yerel model verilirse eksikler çevrilir */
+  'catalog:cacheInfo': {
+    in: { modelId: string; refresh?: boolean }
+    out: ModelCacheInfo
+  }
   'catalog:translateDescriptions': {
     in: { model: ModelRef | null; items: Array<{ id: string; text: string }> }
     out: { translations: Record<string, string>; error: string | null }
@@ -606,6 +611,7 @@ export const INVOKE_CHANNELS = [
   'claudeAgent:setAttest',
   'claudeAgent:setDataAck',
   'catalog:translateDescriptions',
+  'catalog:cacheInfo',
   'cache:analytics',
   'localCache:stats',
   'localCache:clear',

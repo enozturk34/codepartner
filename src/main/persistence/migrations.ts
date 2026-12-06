@@ -424,5 +424,9 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX idx_guard_request ON cost_guard_events(request_id);
   ALTER TABLE sessions ADD COLUMN operating_mode TEXT CHECK (operating_mode IN ('manual','intelligent','free'));
   ALTER TABLE projects ADD COLUMN operating_mode TEXT CHECK (operating_mode IN ('manual','intelligent','free'));
+  `,
+  // 14 (2.1): OpenRouter'ın isteği yönlendirdiği gerçek sağlayıcı (yanıtın `provider` alanı); bilinmiyorsa NULL
+  `
+  ALTER TABLE usage_records ADD COLUMN upstream_provider TEXT;
   `
 ]

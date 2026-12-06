@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { Bot, ChevronDown, ChevronRight, Pause, Play, RefreshCw, RotateCcw, Square, Eye, Trash2, Wallet, AlertTriangle } from 'lucide-react'
 import type { AgentEventRecord, AgentRoleId, AgentStatus, AgentView, BudgetScope, TokenTotals, UsageRecordView } from '@shared/types'
-import { ACTIVE_AGENT_STATUSES, EMPTY_TOTALS, addTotals } from '@shared/types'
+import { ACTIVE_AGENT_STATUSES, EMPTY_TOTALS, addTotals, cacheHitRate } from '@shared/types'
 import { useAgents, type AgentGroupBy, type AgentsTab, type DateRange } from '../../stores/agents'
 import { CreativeCapabilitiesTable } from '../creative/CreativeStudioView'
 import { useApp } from '../../stores/app'
@@ -116,6 +116,28 @@ export function costText(totals: TokenTotals): string {
   if (totals.calls === 0) return '—'
   if (totals.unknownCostCalls === totals.calls) return t('agents.AgentsView.unknown')
   return `${formatCost(totals.costUsd)}${totals.unknownCostCalls ? ' +?' : ''}${totals.estimatedCostCalls ? ` (${t('agents.AgentsView.estimatedShort')})` : ''}`
+}
+/** 2.1: önbellek isabet oranı (önbellekten okunan / toplam giriş); token bildirilmediyse "—" */
+export function cacheText(totals: TokenTotals): string {
+  if (totals.calls === 0 || totals.unknownUsageCalls === totals.calls) return '—'
+  const hit = cacheHitRate(totals)
+  return hit === null ? '—' : `%${Math.round(hit * 100)}`
+}
+/** Önbellek ayrıntısı: okunan / normal giriş / yazılan token, istek sayısı, gerçek sağlayıcılar, tasarruf ve gerçekleşen maliyet */
+export function cacheDetail(totals: TokenTotals): string {
+  const providers = totals.providers ?? []
+  const savings = totals.cacheSavingsUsd ?? 0
+  const unknown = totals.cacheSavingsUnknownCalls ?? 0
+  return t('agents.AgentsView.cacheTip', {
+    cached: formatTokens(totals.cached),
+    normal: formatTokens(Math.max(0, totals.input - totals.cached - totals.cacheWrite)),
+    write: formatTokens(totals.cacheWrite),
+    calls: totals.calls,
+    providers: providers.length ? `${providers.join(', ')}${providers.length > 1 ? ` (${t('agents.AgentsView.providerChanged')})` : ''}` : t('agents.AgentsView.notReported'),
+    savings: savings || !unknown ? formatCost(savings) : t('agents.AgentsView.unknown'),
+    savingsUnknown: unknown ? ` ${t('agents.AgentsView.cacheSavingsUnknown', { n: unknown })}` : '',
+    cost: costText(totals)
+  })
 }
 export function tokenText(totals: TokenTotals): string {
   if (totals.calls === 0) return '—'
@@ -401,6 +423,9 @@ function AgentsTabView() {
                     {tr('agents.AgentsView.thStepsTool')}
                   </th>
                   <th className="pr-2 font-medium">Token</th>
+                  <th className="pr-2 font-medium" title={tr('agents.AgentsView.cacheColTitle')}>
+                    {tr('agents.AgentsView.cacheCol')}
+                  </th>
                   <th className="pr-2 font-medium">{tr('agents.AgentsView.cost')}</th>
                   <th className="font-medium" />
                 </tr>
@@ -410,7 +435,7 @@ function AgentsTabView() {
                   <Fragment key={sec.key}>
                     {sec.header && (
                       <tr data-testid="agent-group-header" data-group-key={sec.key} data-open={isCollapsed(sec) ? undefined : 'true'} onClick={() => toggle(sec)} className="cursor-pointer bg-panel-2 hover:bg-hover">
-                        <td colSpan={8} className="border-b border-border px-1 py-1.5">
+                        <td colSpan={9} className="border-b border-border px-1 py-1.5">
                           <div className="flex items-center gap-2">
                             {isCollapsed(sec) ? <ChevronRight className="size-3.5 shrink-0 text-muted" /> : <ChevronDown className="size-3.5 shrink-0 text-muted" />}
                             <span className="min-w-0 truncate text-[12px] font-medium" title={sec.title + (sec.subtitle ? `\n${sec.subtitle}` : '')}>
@@ -466,6 +491,9 @@ function AgentsTabView() {
                     </td>
                     <td className="whitespace-nowrap border-b border-border pr-2" data-testid="agent-tokens" title={a.parentAgentId ? undefined : tr('agents.AgentsView.subtreeIncluded', { tokens: tokenText(a.subtreeUsage) })}>
                       {tokenText(a.usage)}
+                    </td>
+                    <td className="whitespace-nowrap border-b border-border pr-2 text-muted" data-testid="agent-cache" title={cacheDetail(a.usage)}>
+                      {cacheText(a.usage)}
                     </td>
                     <td className="whitespace-nowrap border-b border-border pr-2" data-testid="agent-cost">
                       {costText(a.usage)}
@@ -683,6 +711,13 @@ function AgentDetailPanel({ now }: { now: number }) {
           {a.subtreeUsage.calls !== a.usage.calls && (
             <Field label={tr('agents.AgentsView.withSubagents')}>
               {tr('agents.AgentsView.subValue', { calls: a.subtreeUsage.calls, tokens: tokenText(a.subtreeUsage), cost: costText(a.subtreeUsage) })}
+            </Field>
+          )}
+          {a.usage.calls > 0 && (
+            <Field label={`${tr('agents.AgentsView.cacheCol')} ${cacheText(a.subtreeUsage)}`}>
+              <span data-testid="agent-cache-detail" className="whitespace-pre-line">
+                {cacheDetail(a.subtreeUsage)}
+              </span>
             </Field>
           )}
           {a.usage.unknownUsageCalls > 0 && <p className="text-[11px] text-warning">{tr('agents.AgentsView.unknownUsage', { n: a.usage.unknownUsageCalls })}</p>}

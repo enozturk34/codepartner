@@ -69,9 +69,6 @@ export function pickFallback(d: RoutingDecision, failed: ModelRef, opts: Fallbac
   const prevCost = prev?.estimatedCostUsd ?? null
   const prevFree = prevCost === 0
   const options: string[] = []
-  // Hesap engelinde bütçe içi ücretli yedek: bütçe tanımlı ve maliyet bilinmeli
-  const budget = opts.accountBlocked && d.budget.limitUsd !== null ? d.budget.limitUsd : null
-  const withinBudget = (c: CandidateScore): boolean => budget !== null && c.estimatedCostUsd !== null && c.estimatedCostUsd <= budget
   for (const c of d.candidates) {
     if (sameRef(c.ref, failed) || opts.tried.some((t) => sameRef(t, c.ref))) continue
     if (c.excluded) continue
@@ -85,13 +82,7 @@ export function pickFallback(d: RoutingDecision, failed: ModelRef, opts: Fallbac
       options.push(mt('mm1.fb.optLocalToCloud', { label }))
       continue
     }
-    if (prevFree && c.estimatedCostUsd !== 0 && withinBudget(c)) {
-      return {
-        action: 'switch',
-        to: c,
-        reason: mt('mm1.fb.accountBlockedSwitch', { failed: `${failed.providerId}/${failed.modelId}`, label: c.label, cost: `$${c.estimatedCostUsd!.toFixed(4)}`, budget: `$${budget!.toFixed(4)}` })
-      }
-    }
+    // 2.1: ücretsizden ücretli modele hiçbir durumda (hesap engeli + bütçe dahil) otomatik geçilmez; seçenek olarak sunulur
     if (prevFree && c.estimatedCostUsd !== 0) {
       options.push(mt('mm1.fb.optPaid', { label }))
       continue

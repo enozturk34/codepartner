@@ -52,10 +52,17 @@ export function estimateTaskCost(c: RouteCandidate, inputTokens: number, outputT
   return inputTokens * c.info.pricing.prompt + outputTokens * c.info.pricing.completion
 }
 
-/** Önerinin oturuma otomatik uygulanabilmesi: buluta yeni geçiş (veya başka bulut sağlayıcısı) onay gerektirir */
-export function switchNeedsConsent(current: ModelRef | null, currentLocality: 'local' | 'cloud' | null, next: RouteCandidate): boolean {
+/**
+ * Önerinin oturuma otomatik uygulanabilmesi: buluta yeni geçiş (veya başka bulut sağlayıcısı) onay gerektirir.
+ * 2.1: ücretli bir modele otomatik geçiş yalnızca mevcut model de ücretliyse ve yeni modelin maliyeti bilinen ve
+ * daha düşük/eşitse olur; ücretsiz ya da maliyeti bilinmeyen modelden ücretliye, ya da daha pahalı modele geçiş onaysız yapılmaz.
+ * Maliyetler verilmezse (eski çağıranlar) yalnızca gizlilik kuralı uygulanır.
+ */
+export function switchNeedsConsent(current: ModelRef | null, currentLocality: 'local' | 'cloud' | null, next: RouteCandidate, cost?: { current: number | null; next: number | null }): boolean {
   if (next.locality === 'local') return false
-  return !(currentLocality === 'cloud' && current?.providerId === next.ref.providerId)
+  if (!(currentLocality === 'cloud' && current?.providerId === next.ref.providerId)) return true
+  if (!cost || cost.next === 0) return false
+  return !(cost.current !== null && cost.current > 0 && cost.next !== null && cost.next <= cost.current)
 }
 
 export function routeModel(i: RouteInput): RouteDecision {
@@ -157,7 +164,8 @@ export function routeModel(i: RouteInput): RouteDecision {
     }
   }
   const cand = i.candidates.find((c) => same(pick, c.ref))!
-  const needsConsent = switchNeedsConsent(i.current, i.currentLocality, cand)
+  const costOf = (r: ModelRef | null): number | null => (r ? (viable.find((v) => same(r, v.c.ref))?.cost ?? null) : null)
+  const needsConsent = switchNeedsConsent(i.current, i.currentLocality, cand, i.current ? { current: costOf(i.current), next: costOf(pick) } : undefined)
   const isCurrent = same(i.current, pick)
   let reason = isCurrent ? 'Mevcut model en uygun.' : needsConsent ? 'Önerilen model bulutta: geçiş için veri paylaşımı onayınız gerekir (otomatik geçilmez).' : 'Önerilen model aynı gizlilik sınıfında; otomatik geçilebilir.'
   if (savingsUsd !== undefined) {

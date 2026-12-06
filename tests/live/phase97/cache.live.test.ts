@@ -128,6 +128,119 @@ describe.skipIf(!ready)('Gerçek prompt önbelleği (OpenRouter)', () => {
   }, 180_000)
 })
 
+// 2.1 — Uçtan uca: gerçek AgentRuntime (sistem istemi, araçlar, ReadDedupe, oturum kimliği, kullanım kaydı, toplamlar).
+// Geçici bir proje ve bellek içi veritabanı kullanılır; kullanıcının verisine dokunulmaz.
+describe.skipIf(!ready)('Gerçek ajan döngüsünde önbellek (OpenRouter)', () => {
+  it('çok adımlı görev: sabit session_id, cache read, gerçek sağlayıcı ve net tasarruf kaydı', async () => {
+    const fs = await import('node:fs')
+    const os = await import('node:os')
+    const path = await import('node:path')
+    const { openDatabase } = await import('../../../src/main/persistence/db')
+    const { createRepos } = await import('../../../src/main/persistence/repositories')
+    const { SettingsService } = await import('../../../src/main/settings')
+    const { SecretStore } = await import('../../../src/main/security/secrets')
+    const { ProviderRegistry, secretNameFor } = await import('../../../src/main/providers/registry')
+    const { AgentRuntime } = await import('../../../src/main/agent/runtime')
+    const { createDefaultRegistry } = await import('../../../src/main/tools/registry')
+    const { PermissionEngine } = await import('../../../src/main/permissions/permission-engine')
+    const { PtyManager } = await import('../../../src/main/terminal/pty-manager')
+    const { BackupStore } = await import('../../../src/main/changes/revert')
+    const { fetchOpenRouterEndpoints } = await import('../../../src/main/providers/openrouter')
+    const { summarizeCache, endpointCacheInfo } = await import('../../../src/shared/cache-info')
+
+    const list = await fetchOpenRouterCatalog(BASE)
+    const model = list.find((m) => m.id === MODEL)
+    if (!model?.pricing) {
+      report.add({ id: 'agent', title: 'Ajan döngüsü', verdict: 'FAIL', detail: `${MODEL} katalogda yok veya fiyatı yok` })
+      return
+    }
+    // Sağlayıcı bazlı önbellek bilgisi (katalog ekranının kullandığı yol)
+    const eps = await fetchOpenRouterEndpoints(BASE, MODEL!)
+    const info = summarizeCache(MODEL!, eps.map((e) => endpointCacheInfo({ providerName: e.providerName, implicit: e.implicit ?? null, pricing: e.pricing })), ['anthropic', 'explicit-block'].includes(cacheFamily('openrouter', MODEL!)))
+    report.add({ id: 'endpoints', title: 'Sağlayıcı bazlı önbellek bilgisi (endpoints API)', verdict: info.method === 'unknown' ? 'FAIL' : 'PASS', detail: `yöntem ${info.method}, en iyi okuma indirimi ${info.bestReadDiscount === null ? 'yok' : `%${Math.round(info.bestReadDiscount * 100)}`}, ${info.endpoints.map((e) => `${e.provider}: okuma ${e.cacheRead ?? '—'} yazma ${e.cacheWrite ?? '—'}${e.implicit ? ' (otomatik)' : ''}`).join('; ')}` })
+
+    const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cp-live-agent-')))
+    const ptys = new PtyManager({ onData: () => {}, onExit: () => {} })
+    try {
+      const root = path.join(dir, 'proj')
+      fs.mkdirSync(path.join(root, 'src'), { recursive: true })
+      fs.writeFileSync(path.join(root, 'src', 'payment.ts'), 'export function charge(amount: number): number {\n  if (amount <= 0) throw new Error("geçersiz tutar")\n  return Math.round(amount * 100) / 100\n}\n')
+      fs.writeFileSync(path.join(root, 'src', 'login.ts'), 'export function login(user: string, pass: string): boolean {\n  return user.length > 0 && pass.length >= 8\n}\n')
+      fs.writeFileSync(path.join(root, 'package.json'), '{ "name": "demo", "version": "1.0.0" }\n')
+      const { db } = openDatabase(':memory:')
+      const repos = createRepos(db)
+      const settings = new SettingsService(repos.kv)
+      settings.update({ permissions: { defaultMode: 'auto' } })
+      const cipher = { isEncryptionAvailable: () => true, encryptString: (x: string) => Buffer.from(x), decryptString: (b: Buffer) => b.toString() }
+      const secrets = new SecretStore(db, cipher)
+      secrets.set(secretNameFor('openrouter'), KEY!)
+      const calls: Array<{ sessionId: string | undefined; usage: ProviderUsage | null }> = []
+      const sent: Array<{ tools: string; messages: string[]; opts: string }> = []
+      const p = model.pricing
+      const stream: typeof streamChat = async function* (o) {
+        const chars = JSON.stringify(o.messages).length + JSON.stringify(o.tools ?? []).length
+        const worst = (chars / 3) * Math.max(p.prompt, p.cacheWrite ?? p.prompt * 2) + 4000 * p.completion
+        guard.reserve(worst, `ajan isteği ${calls.length + 1}`)
+        const rec = { sessionId: o.cache?.sessionId, usage: null as ProviderUsage | null }
+        calls.push(rec)
+        sent.push({ tools: JSON.stringify(o.tools ?? []), messages: o.messages.map((m) => JSON.stringify(m)), opts: JSON.stringify({ ...o, messages: undefined, tools: undefined, apiKey: undefined, signal: undefined, headers: undefined }) })
+        try {
+          for await (const e of streamChat(o)) {
+            if (e.type === 'usage') {
+              const { type: _t, ...u } = e
+              rec.usage = u
+            }
+            yield e
+          }
+        } finally {
+          guard.add(rec.usage?.costUsd, worst)
+        }
+      }
+      const agent = new AgentRuntime({
+        repos,
+        settings,
+        catalog: { find: async () => model, status: async () => [] } as never,
+        registry: createDefaultRegistry(),
+        permissions: new PermissionEngine(),
+        ptys,
+        backups: new BackupStore(path.join(dir, 'b')),
+        providers: new ProviderRegistry(settings, secrets, repos.customProviders),
+        stream,
+        emit: () => {}
+      })
+      const proj = repos.projects.upsert('proj', root)
+      const sess = repos.sessions.create(proj.id, 'canlı', 'openrouter', MODEL!)
+      await agent.send(sess.id, 'src/payment.ts ve src/login.ts dosyalarını read_file ile tek tek oku, sonra her fonksiyonun ne yaptığını birer cümleyle yaz. Dosya değiştirme.').done
+      await agent.send(sess.id, 'charge fonksiyonu 0 tutarla çağrılırsa ne olur? Tek cümle.').done
+
+      const recs = repos.usage.list({ sessionId: sess.id })
+      const tot = repos.usage.totalsForSession(sess.id)
+      const sids = [...new Set(calls.map((c) => c.sessionId))]
+      // Teşhis: her istek bir öncekinin önekini koruyor mu? (ilk farklı mesajın sırası ve kısa farkı)
+      report.meta.prefixDiff = sent.slice(1).map((cur, i) => {
+        const prev = sent[i]!
+        const k = prev.messages.findIndex((m, j) => cur.messages[j] !== m)
+        return { call: i + 2, toolsSame: cur.tools === prev.tools, optsPrev: prev.opts, optsCur: cur.opts, curLen: cur.messages.length, lastCur: cur.messages.slice(prev.messages.length).map((x) => x.slice(0, 300)), firstDiff: k, prevLen: prev.messages.length, prev: k >= 0 ? prev.messages[k]!.slice(0, 600) : null, cur: k >= 0 ? (cur.messages[k] ?? '').slice(0, 600) : null }
+      })
+      report.meta.agent = {
+        calls: calls.length,
+        sessionIds: sids,
+        perCall: recs.map((r) => ({ input: r.inputTokens, cached: r.cachedTokens, write: r.cacheWriteTokens, output: r.outputTokens, cost: r.costUsd, costSource: r.costSource, provider: r.upstreamProvider })),
+        totals: tot
+      }
+      report.add({ id: 'agent-session', title: 'Ajan adımlarında sabit session_id', verdict: calls.length > 1 && sids.length === 1 && sids[0] === `cp-${sess.id}` ? 'PASS' : 'FAIL', detail: `${calls.length} istek, kimlikler: ${sids.join(', ')}` })
+      report.add({ id: 'agent-provider', title: 'Gerçek sağlayıcı kaydı (upstream_provider)', verdict: recs.length && recs.every((r) => r.upstreamProvider) ? 'PASS' : 'FAIL', detail: `sağlayıcılar: ${recs.map((r) => r.upstreamProvider ?? 'bildirilmedi').join(' → ')}` })
+      const hit = tot.cached > 0
+      report.add({ id: 'agent-hit', title: 'Ajan döngüsünde gerçek cache read', verdict: hit ? 'PASS' : 'FAIL', detail: `toplam giriş ${tot.input}, önbellekten ${tot.cached}, yazılan ${tot.cacheWrite}, isabet %${tot.input ? Math.round((tot.cached / tot.input) * 100) : 0}` })
+      report.add({ id: 'agent-savings', title: 'Ölçülen net cache tasarrufu (kayıttaki fiyatla)', verdict: hit && (tot.cacheSavingsUnknownCalls ?? 0) === 0 ? 'PASS' : 'NOT TESTED', detail: `net tasarruf $${(tot.cacheSavingsUsd ?? 0).toFixed(6)}, fiyatı bilinmeyen çağrı ${tot.cacheSavingsUnknownCalls ?? 0}, gerçekleşen maliyet $${(tot.costUsd ?? 0).toFixed(6)}` })
+      expect(calls.length).toBeGreaterThan(1)
+    } finally {
+      ptys.disposeAll()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }, 300_000)
+})
+
 afterAll(() => {
   if (!ready) report.add({ id: 'all', title: 'Gerçek prompt önbelleği testi', verdict: 'NOT TESTED', detail: !KEY ? 'OPENROUTER_API_KEY ortamda yok (kullanıcı anahtarı bekleniyor)' : 'CP_OR_MODEL seçilmedi' })
   report.meta.spentUsd = guard.spent

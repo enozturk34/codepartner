@@ -107,7 +107,6 @@ export const mm1En: Record<keyof typeof mm1Tr, string> = {
   'mm1.fb.optRetry': 'Check the provider and retry the task',
   'mm1.fb.optUnpin': 'Remove the pin in Settings → Expert model selection, or choose another model',
   'mm1.fb.optLocalToCloud': '{label} — cloud model; switching from local to cloud only happens with your approval',
-  'mm1.fb.accountBlockedSwitch': 'Your account settings blocked {failed}; the in-budget {label} was used (estimated ~{cost} ≤ {budget}).',
   'mm1.fb.optPaid': '{label} — paid; switching from a free model to a paid one only happens with your approval',
   'mm1.fb.optCostUnknown': '{label} — cost unknown; your approval is required',
   'mm1.fb.optPricier': '{label} — more expensive (~{cost} > {prev}); your approval is required',

@@ -523,18 +523,14 @@ describe('Hesap politikası engeli (Aşama 10.7)', () => {
     expect(after.map((x) => x.available)).toEqual(before.map((x) => x.available))
   })
 
-  it('pickFallback: ücretsiz model hesap engeline takılırsa YALNIZCA tanımlı bütçe içindeki bilinen maliyetli modele geçilir', () => {
+  it('pickFallback: ücretsiz model hesap engeline takılsa ve bütçe tanımlı olsa da ücretli modele otomatik geçilmez (2.1); ücretli seçenek onaya sunulur', () => {
     const registry = reg({ cloud: [freeA, OR('acme/nano', 0.1, 0.4), OR('acme/mid', 1, 5)] })
     const d = select(analysis('fonksiyon ekle'), { registry, budget: { limitUsd: 0.01, label: 'Görev bütçesi' } })
     const failed = ref('acme/lfm:free')
     expect(d.candidates.find((c) => c.ref.modelId === failed.modelId)).toMatchObject({ excluded: null, estimatedCostUsd: 0 })
     const sw = pickFallback(d, failed, { tried: [], accountBlocked: true })
-    expect(sw.action).toBe('switch')
-    if (sw.action === 'switch') {
-      expect(sw.to.ref.modelId).not.toMatch(/:free$/)
-      expect(sw.to.estimatedCostUsd!).toBeLessThanOrEqual(0.01)
-      expect(sw.reason).toMatch(/Hesap ayarı .* engelledi; bütçe içindeki/)
-    }
+    expect(sw.action).toBe('stop')
+    if (sw.action === 'stop') expect(sw.options.some((o) => /ücretli; ücretsiz modelden ücretliye yalnızca onayınızla geçilir/.test(o))).toBe(true)
     // Engel değilse (genel sağlayıcı hatası) ücretsizden ücretliye onaysız geçilmez
     expect(pickFallback(d, failed, { tried: [] }).action).toBe('stop')
     // Bütçe tanımlı değilse geçilmez
@@ -549,7 +545,7 @@ describe('Hesap politikası engeli (Aşama 10.7)', () => {
     expect(st.action).toBe('stop')
   })
 
-  it('pickFallback: maliyeti bilinmeyen aday hesap engelinde de seçilmez; isAvailable ile engelli adaylar elenir', () => {
+  it('pickFallback: hesap engelinde maliyeti bilinen ya da bilinmeyen ücretli adaya geçilmez; isAvailable ile engelli adaylar elenir', () => {
     const registry = reg({ cloud: [freeA, freeB, OR('acme/nano', 0.1, 0.4)] })
     const d = select(analysis('fonksiyon ekle'), { registry, budget: { limitUsd: 0.01, label: 'x' } })
     const unknown = { ...d, candidates: d.candidates.map((c) => (c.ref.modelId === 'acme/nano' ? { ...c, estimatedCostUsd: null } : c)) }
@@ -557,6 +553,6 @@ describe('Hesap politikası engeli (Aşama 10.7)', () => {
     const r1 = pickFallback(unknown, failed, { tried: [], accountBlocked: true, isAvailable: (r) => !/:free$/.test(r.modelId) })
     expect(r1.action).toBe('stop')
     const r2 = pickFallback(d, failed, { tried: [], accountBlocked: true, isAvailable: (r) => !/:free$/.test(r.modelId) })
-    expect(r2.action === 'switch' && r2.to.ref.modelId).toBe('acme/nano')
+    expect(r2.action).toBe('stop') // 2.1: bilinen maliyetli ücretli adaya da onaysız geçilmez
   })
 })

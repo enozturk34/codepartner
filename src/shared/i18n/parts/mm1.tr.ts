@@ -107,7 +107,6 @@ export const mm1Tr = {
   'mm1.fb.optRetry': 'Sağlayıcıyı kontrol edip görevi yeniden deneyin',
   'mm1.fb.optUnpin': "Ayarlar → Uzman model seçimi'nden sabitlemeyi kaldırın veya başka model seçin",
   'mm1.fb.optLocalToCloud': '{label} — bulutta; yerelden buluta yalnızca onayınızla geçilir',
-  'mm1.fb.accountBlockedSwitch': 'Hesap ayarı {failed} modelini engelledi; bütçe içindeki {label} kullanıldı (tahmini ~{cost} ≤ {budget}).',
   'mm1.fb.optPaid': '{label} — ücretli; ücretsiz modelden ücretliye yalnızca onayınızla geçilir',
   'mm1.fb.optCostUnknown': '{label} — maliyeti bilinmiyor; onayınız gerekir',
   'mm1.fb.optPricier': '{label} — daha pahalı (~{cost} > {prev}); onayınız gerekir',

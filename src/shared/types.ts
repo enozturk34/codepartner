@@ -205,6 +205,11 @@ export interface MessageMeta {
   userAttachments?: ChatAttachment[]
   /** user: kullanıcının yazdığı metin (belge metinleri eklenmeden önce; sohbette bu gösterilir) */
   displayText?: string
+  /**
+   * user (2.1): bu istek için otomatik seçilen "ilgili dosyalar" notu. Mesajla birlikte saklanır ve sonraki turlarda da
+   * aynen gönderilir; böylece konuşma öneki değişmez ve sağlayıcı önbelleği turlar arasında isabet eder.
+   */
+  requestContext?: string
   /** user: Ajan Yönetim Merkezi'nden "yeniden dene" ile oluşturuldu (önceki ajan kaydı) */
   retryOfAgent?: string
   /** system: bağlam sıkıştırma özeti — `upTo` dahil önceki mesajların yerini tutar */

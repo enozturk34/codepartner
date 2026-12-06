@@ -5,7 +5,8 @@ import { claudeChoices, claudeLabel } from '@shared/claude-models'
 import { call, errorMessage } from '../../lib/api'
 import { useLang, useT } from '../../lib/i18n'
 import { toast } from '../../stores/toast'
-import { useModels, findModel, formatPrice } from '../../stores/models'
+import { useModels, findModel, formatCost, formatPrice } from '../../stores/models'
+import { historyOf, useModelHistory } from '../../lib/model-history'
 import { useApp } from '../../stores/app'
 import { cn, formatBytes, formatTokens } from '../../lib/utils'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../ui/primitives'
@@ -33,9 +34,14 @@ function meta(m: ModelInfo): string {
 function Meta({ m }: { m: ModelInfo }) {
   const t = useT()
   const priced = m.providerId === 'openrouter' && !m.free && !!m.pricing
+  // 2.1: bu modelle yapılmış görevler varsa gerçekleşen maliyet (katalog fiyatı yalnızca tahmindir)
+  const h = historyOf(useModelHistory(), m.providerId, m.id)
+  const real = h && m.providerId !== 'ollama' && m.providerId !== 'lmstudio' ? (h.costPerCompletedTask ?? h.avgCostUsd) : null
+  const title = [priced ? t('chat2.ModelPicker.priceTitle') : null, h ? t('chat2.ModelPicker.historyTitle', { n: h.tasks, cache: h.cacheHitRate !== null ? `%${Math.round(h.cacheHitRate * 100)}` : '—' }) : null].filter(Boolean).join('\n')
   return (
-    <span className="shrink-0 text-[11px] text-subtle" title={priced ? t('chat2.ModelPicker.priceTitle') : undefined}>
+    <span className="shrink-0 text-[11px] text-subtle" title={title || undefined}>
       {meta(m)}
+      {real !== null && <span className="text-accent"> · {t('chat2.ModelPicker.historyCost', { cost: formatCost(real) })}</span>}
     </span>
   )
 }

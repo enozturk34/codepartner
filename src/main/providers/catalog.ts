@@ -4,7 +4,9 @@ import type { SettingsService } from '../settings'
 import type { CustomProviderRepo, KeyValueRepo } from '../persistence/repositories'
 import type { ProviderRegistry } from './registry'
 import { probeProvider } from './local-providers'
-import { fetchOpenRouterCatalog } from './openrouter'
+import { fetchOpenRouterCatalog, fetchOpenRouterEndpoints } from './openrouter'
+import { cacheFamily } from './prompt-cache'
+import { endpointCacheInfo, summarizeCache, type ModelCacheInfo } from '@shared/cache-info'
 import { fetchJson } from './openai-compatible'
 import { createLogger } from '../logger'
 import { mt } from '../agent/orchestrator/i18n'
@@ -12,6 +14,7 @@ import { mt } from '../agent/orchestrator/i18n'
 const log = createLogger('catalog')
 const OR_CACHE_KEY = 'cache:openrouter-models'
 const OR_TTL_MS = 6 * 60 * 60 * 1000
+const CACHE_INFO_TTL_MS = 60 * 60 * 1000
 
 export function customModels(c: CustomProvider | Omit<CustomProvider, 'hasKey'>): ModelInfo[] {
   return c.models.map((m) => ({
@@ -35,6 +38,7 @@ export class ModelCatalog {
   private orModels: ModelInfo[] | null = null
   private orFetchedAt = 0
   private orError: string | null = null
+  private cacheInfos = new Map<string, ModelCacheInfo>()
 
   constructor(
     private readonly settings: SettingsService,
@@ -47,6 +51,21 @@ export class ModelCatalog {
       this.orModels = cached.models
       this.orFetchedAt = cached.fetchedAt
     }
+  }
+
+  /**
+   * 2.1: modelin sağlayıcı bazlı önbellek desteği ve fiyatları (uç nokta API'si, anahtar gerekmez; 1 saat bellekte).
+   * Ağ hatasında hata fırlatılır; çağıran "bilinmiyor" gösterir.
+   */
+  async openRouterCacheInfo(modelId: string, refresh = false): Promise<ModelCacheInfo> {
+    const hit = this.cacheInfos.get(modelId)
+    if (hit && !refresh && Date.now() - hit.fetchedAt < CACHE_INFO_TTL_MS) return hit
+    const base = this.settings.get().providers.openrouter.baseUrl
+    const eps = await fetchOpenRouterEndpoints(base, modelId)
+    const info = summarizeCache(modelId, eps.map((e) => endpointCacheInfo({ providerName: e.providerName, implicit: e.implicit ?? null, pricing: e.pricing })), ['anthropic', 'explicit-block'].includes(cacheFamily('openrouter', modelId)))
+    if (this.cacheInfos.size > 300) this.cacheInfos.clear()
+    this.cacheInfos.set(modelId, info)
+    return info
   }
 
   /** OpenRouter kataloğu (dinamik). Önbellek 6 saatte bir veya istek üzerine yenilenir; ağ yoksa önbellek kullanılır. */

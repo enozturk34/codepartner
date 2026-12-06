@@ -6,7 +6,10 @@ import { inPriceBand, inSizeBand, paramBillions, PRICE_BANDS, SIZE_BANDS, type P
 import { call } from '../../lib/api'
 import { useLang, useT } from '../../lib/i18n'
 import { selectActiveSession, useApp } from '../../stores/app'
-import { formatPrice, useModels } from '../../stores/models'
+import { formatCost, formatPrice, useModels } from '../../stores/models'
+import { cacheReadDiscount, cacheWriteMultiplier, type ModelCacheInfo } from '@shared/cache-info'
+import type { ModelPerfRow } from '@shared/types'
+import { historyOf, useModelHistory } from '../../lib/model-history'
 import { cn, formatTokens } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { Dialog, Input } from '../ui/primitives'
@@ -62,6 +65,7 @@ export function ModelBrowser() {
   const [tr, setTr] = useState<Record<string, string>>({})
   const [trBusy, setTrBusy] = useState<Set<string>>(new Set())
   const [hover, setHover] = useState<ModelInfo | null>(null)
+  const history = useModelHistory()
   const trModel = useMemo(() => pickTranslationModel(statuses, orCatalog), [statuses, orCatalog])
   const queue = useRef<{ running: boolean; next: ModelInfo[] | null }>({ running: false, next: null })
 
@@ -274,13 +278,15 @@ export function ModelBrowser() {
               </div>
               <span className="w-12 shrink-0 text-right text-[11px] text-muted" title={t('chat2.ModelBrowser.size')}>{fmtParams(paramBillions(m))}</span>
               <span className="w-16 shrink-0 text-right text-[11px] text-muted">{m.capabilities.contextLength ? formatTokens(m.capabilities.contextLength) : '—'}</span>
-              <span className={cn('w-36 shrink-0 text-right font-mono text-[11px]', m.free ? 'text-ok' : 'text-muted')}>
-                {m.free ? t('chat2.ModelBrowser.priceFree') : m.pricing ? `${formatPrice(m.pricing.prompt)} / ${formatPrice(m.pricing.completion)}` : t('chat2.ModelBrowser.priceVariable')}
+              <span className={cn('flex w-36 shrink-0 flex-col items-end font-mono text-[11px]', m.free ? 'text-ok' : 'text-muted')}>
+                <span>{m.free ? t('chat2.ModelBrowser.priceFree') : m.pricing ? `${formatPrice(m.pricing.prompt)} / ${formatPrice(m.pricing.completion)}` : t('chat2.ModelBrowser.priceVariable')}</span>
+                <CacheBadge m={m} />
               </span>
             </button>
           ))}
         </div>
         <ModelDescription
+          history={hover ? historyOf(history, hover.providerId, hover.id) : null}
           m={hover}
           turkish={turkish}
           text={hover ? tr[hover.id] : undefined}
@@ -297,7 +303,77 @@ export function ModelBrowser() {
 const fmtParams = (b: number | null): string => (b === null ? '—' : b >= 1000 ? `${+(b / 1000).toFixed(1)}T` : b < 1 ? `${Math.round(b * 1000)}M` : `${+b.toFixed(1)}B`)
 
 /** Katalog altındaki açıklama alanı: üzerine gelinen modelin açıklaması (Türkçe çeviri hazırsa Türkçe) */
-function ModelDescription({ m, turkish, text, busy, cloud, noModel }: { m: ModelInfo | null; turkish: boolean; text?: string; busy: boolean; cloud: boolean; noModel: boolean }) {
+/** 2.1: katalog satırında önbellek indirimi (katalogun toplu fiyatından; sağlayıcı ayrıntısı açıklama alanında) */
+function CacheBadge({ m }: { m: ModelInfo }) {
+  const t = useT()
+  if (m.free || !m.pricing || m.pricing.cacheRead === undefined) return null
+  const d = cacheReadDiscount(m.pricing.prompt, m.pricing.cacheRead)
+  if (d === null) return null
+  return (
+    <span data-testid="catalog-cache-badge" className={cn('text-[10px]', d >= 0.25 ? 'text-ok' : 'text-subtle')} title={t('chat2.ModelBrowser.cacheBadgeTitle', { read: formatPrice(m.pricing.cacheRead), prompt: formatPrice(m.pricing.prompt) })}>
+      {d > 0.005 ? t('chat2.ModelBrowser.cacheBadge', { pct: Math.round(d * 100) }) : t('chat2.ModelBrowser.cacheNoDiscount')}
+    </span>
+  )
+}
+
+/** 2.1: sağlayıcı bazlı önbellek bilgisi (uç nokta API'si; üzerine gelince yüklenir). Alınamazsa "bilinmiyor". */
+function CacheInfoLine({ m }: { m: ModelInfo }) {
+  const t = useT()
+  const [info, setInfo] = useState<ModelCacheInfo | null | 'error'>(null)
+  useEffect(() => {
+    setInfo(null)
+    if (m.providerId !== 'openrouter' || m.free) return
+    let live = true
+    const timer = setTimeout(() => {
+      call('catalog:cacheInfo', { modelId: m.id })
+        .then((r) => live && setInfo(r))
+        .catch(() => live && setInfo('error'))
+    }, 250)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [m.providerId, m.id, m.free])
+  if (m.providerId !== 'openrouter' || m.free) return null
+  if (info === null) return <div className="text-[11px] text-subtle">{t('chat2.ModelBrowser.cacheLoading')}</div>
+  if (info === 'error' || info.method === 'unknown') return <div data-testid="catalog-cache-info" className="text-[11px] text-subtle">{t('chat2.ModelBrowser.cacheUnknown')}</div>
+  if (info.method === 'none') return <div data-testid="catalog-cache-info" className="text-[11px] text-subtle">{t('chat2.ModelBrowser.cacheNone', { n: info.endpoints.length })}</div>
+  // En ucuz okuma fiyatlı uç nokta özetlenir; kaç sağlayıcının önbellek fiyatı bildirdiği ayrıca yazılır
+  const priced = info.endpoints.filter((e) => e.cacheRead !== null)
+  const best = priced.slice().sort((a, b) => (cacheReadDiscount(b.prompt, b.cacheRead) ?? -1) - (cacheReadDiscount(a.prompt, a.cacheRead) ?? -1))[0]
+  const parts: string[] = [t(info.method === 'explicit' ? 'chat2.ModelBrowser.cacheExplicit' : 'chat2.ModelBrowser.cacheImplicit')]
+  if (best) {
+    const d = cacheReadDiscount(best.prompt, best.cacheRead)
+    parts.push(t('chat2.ModelBrowser.cacheRead', { price: formatPrice(best.cacheRead!), pct: d !== null ? Math.round(d * 100) : '?' }))
+    const w = cacheWriteMultiplier(best.prompt, best.cacheWrite)
+    if (best.cacheWrite !== null) parts.push(t('chat2.ModelBrowser.cacheWrite', { price: formatPrice(best.cacheWrite), x: w !== null ? w.toFixed(2) : '?' }))
+    else parts.push(t('chat2.ModelBrowser.cacheWriteFree'))
+    if (best.cacheWrite1h !== null) parts.push(t('chat2.ModelBrowser.cacheWrite1h', { price: formatPrice(best.cacheWrite1h) }))
+  }
+  parts.push(t('chat2.ModelBrowser.cacheProviders', { n: priced.length, total: info.endpoints.length }))
+  return (
+    <div data-testid="catalog-cache-info" className="text-[11px] text-muted" title={info.endpoints.map((e) => `${e.provider}: ${e.cacheRead !== null ? formatPrice(e.cacheRead) : '—'}${e.implicit ? ' (auto)' : ''}`).join('\n')}>
+      {parts.join(' · ')}
+    </div>
+  )
+}
+
+/** 2.1: bu bilgisayarda bu modelle yapılan görevlerin gerçekleşen maliyeti ve önbellek verimliliği */
+function HistoryLine({ h }: { h: ModelPerfRow }) {
+  const t = useT()
+  const parts = [t('chat2.ModelBrowser.histTasks', { n: h.tasks, done: h.completed })]
+  if (h.costPerCompletedTask !== null) parts.push(t('chat2.ModelBrowser.histCost', { cost: formatCost(h.costPerCompletedTask) }))
+  else if (h.avgCostUsd !== null) parts.push(t('chat2.ModelBrowser.histAvgCost', { cost: formatCost(h.avgCostUsd) }))
+  if (h.cacheHitRate !== null) parts.push(t('chat2.ModelBrowser.histCache', { pct: Math.round(h.cacheHitRate * 100) }))
+  if (h.costUnknownTasks) parts.push(t('chat2.ModelBrowser.histUnknown', { n: h.costUnknownTasks }))
+  return (
+    <div data-testid="catalog-history" className="text-[11px] text-accent">
+      {parts.join(' · ')}
+    </div>
+  )
+}
+
+function ModelDescription({ m, turkish, text, busy, cloud, noModel, history }: { m: ModelInfo | null; turkish: boolean; text?: string; busy: boolean; cloud: boolean; noModel: boolean; history: ModelPerfRow | null }) {
   const t = useT()
   // Markdown bağlantıları [metin](adres) yalnızca metin olarak gösterilir
   const plain = (s: string): string => s.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -316,8 +392,10 @@ function ModelDescription({ m, turkish, text, busy, cloud, noModel }: { m: Model
         : null
   }
   return (
-    <div data-testid="catalog-description" className="h-[92px] shrink-0 overflow-y-auto border-t border-border bg-panel-2 px-5 py-2 text-[12px] leading-relaxed">
+    <div data-testid="catalog-description" className="h-[116px] shrink-0 overflow-y-auto border-t border-border bg-panel-2 px-5 py-2 text-[12px] leading-relaxed">
       {m && <div className="mb-0.5 text-[12px] font-medium text-fg">{m.displayName}</div>}
+      {m && <CacheInfoLine m={m} />}
+      {history && <HistoryLine h={history} />}
       {note && (
         <div data-testid="catalog-description-note" className={cn('mb-0.5 text-[11px]', busy ? 'text-accent' : 'text-subtle')}>
           {busy && <Loader2 className="mr-1 inline size-3 animate-spin" />}

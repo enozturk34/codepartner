@@ -342,6 +342,7 @@ const toUsage = (r: Row): UsageRecordView => ({
   locality: r.locality as 'local' | 'cloud',
   backend: ((r.backend as string) ?? 'native') as AgentBackend,
   providerRequestId: (r.provider_request_id as string | null) ?? null,
+  upstreamProvider: (r.upstream_provider as string | null) ?? null,
   runId: (r.run_id as string | null) ?? null,
   purpose: r.purpose as UsagePurpose,
   inputTokens: (r.input_tokens as number | null) ?? null,
@@ -370,7 +371,10 @@ const TOTALS_SQL = `COUNT(*) AS calls, COALESCE(SUM(u.input_tokens),0) AS input,
   SUM(CASE WHEN u.cost_usd IS NULL THEN 1 ELSE 0 END) AS unknown_cost,
   SUM(CASE WHEN u.cost_source = 'estimated' THEN 1 ELSE 0 END) AS estimated_cost,
   SUM(CASE WHEN u.cost_source = 'subscription' THEN 1 ELSE 0 END) AS subscription_calls,
-  SUM(CASE WHEN u.locality = 'local' THEN 1 ELSE 0 END) AS local_calls`
+  SUM(CASE WHEN u.locality = 'local' THEN 1 ELSE 0 END) AS local_calls,
+  COALESCE(SUM(CASE WHEN (COALESCE(u.cached_tokens,0) > 0 OR COALESCE(u.cache_write_tokens,0) > 0) AND u.cost_source IN ('provider','pricing','estimated') THEN (SELECT CASE WHEN p.prompt IS NULL THEN NULL WHEN COALESCE(u.cached_tokens,0) > 0 AND p.cache_read IS NULL THEN NULL WHEN COALESCE(u.cache_write_tokens,0) > 0 AND p.cache_write IS NULL THEN NULL ELSE COALESCE(u.cached_tokens,0) * (p.prompt - COALESCE(p.cache_read,0)) + COALESCE(u.cache_write_tokens,0) * (p.prompt - COALESCE(p.cache_write,0)) END FROM model_pricing p WHERE p.id = u.pricing_id) END),0) AS cache_savings,
+  SUM(CASE WHEN (COALESCE(u.cached_tokens,0) > 0 OR COALESCE(u.cache_write_tokens,0) > 0) AND u.cost_source IN ('provider','pricing','estimated') AND (SELECT CASE WHEN p.prompt IS NULL THEN NULL WHEN COALESCE(u.cached_tokens,0) > 0 AND p.cache_read IS NULL THEN NULL WHEN COALESCE(u.cache_write_tokens,0) > 0 AND p.cache_write IS NULL THEN NULL ELSE COALESCE(u.cached_tokens,0) * (p.prompt - COALESCE(p.cache_read,0)) + COALESCE(u.cache_write_tokens,0) * (p.prompt - COALESCE(p.cache_write,0)) END FROM model_pricing p WHERE p.id = u.pricing_id) IS NULL THEN 1 ELSE 0 END) AS cache_savings_unknown,
+  GROUP_CONCAT(DISTINCT u.upstream_provider) AS upstream_providers`
 
 export const rowTotals = (r: Row | undefined): TokenTotals =>
   r
@@ -387,11 +391,14 @@ export const rowTotals = (r: Row | undefined): TokenTotals =>
         unknownCostCalls: Number(r.unknown_cost ?? 0),
         estimatedCostCalls: Number(r.estimated_cost ?? 0),
         subscriptionCalls: Number(r.subscription_calls ?? 0),
-        localCalls: Number(r.local_calls ?? 0)
+        localCalls: Number(r.local_calls ?? 0),
+        cacheSavingsUsd: Number(r.cache_savings ?? 0),
+        cacheSavingsUnknownCalls: Number(r.cache_savings_unknown ?? 0),
+        providers: typeof r.upstream_providers === 'string' && r.upstream_providers ? r.upstream_providers.split(',') : []
       }
     : { ...EMPTY_TOTALS }
 
-export type NewUsageRecord = Omit<UsageRecordView, 'id' | 'cacheStrategy' | 'cacheTtl'> & { cacheStrategy?: string | null; cacheTtl?: string | null }
+export type NewUsageRecord = Omit<UsageRecordView, 'id' | 'cacheStrategy' | 'cacheTtl' | 'upstreamProvider'> & { cacheStrategy?: string | null; cacheTtl?: string | null; upstreamProvider?: string | null }
 
 export class UsageRepo {
   constructor(private readonly db: Db) {}
@@ -402,8 +409,8 @@ export class UsageRepo {
       .prepare(
         `INSERT INTO usage_records (id, agent_id, parent_agent_id, session_id, agent_session_id, project_id, provider_id, model_id, locality, backend,
          provider_request_id, run_id, purpose, input_tokens, output_tokens, cached_tokens, cache_write_tokens, reasoning_tokens, total_tokens,
-         usage_source, cost_usd, cost_source, pricing_id, requested_at, responded_at, status, finish_reason, cache_strategy, cache_ttl)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         usage_source, cost_usd, cost_source, pricing_id, requested_at, responded_at, status, finish_reason, cache_strategy, cache_ttl, upstream_provider)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -434,7 +441,8 @@ export class UsageRepo {
         u.status,
         u.finishReason,
         u.cacheStrategy ?? null,
-        u.cacheTtl ?? null
+        u.cacheTtl ?? null,
+        u.upstreamProvider ?? null
       )
     return toUsage(this.db.prepare('SELECT * FROM usage_records WHERE id = ?').get(id) as Row)
   }

@@ -303,6 +303,11 @@ export class MessageRepo {
     })
     return toMessage(this.db.prepare('SELECT * FROM messages WHERE id = ?').get(id) as Row)
   }
+
+  /** Mesajın meta alanını değiştirir (içerik değişmez) */
+  setMeta(id: string, meta: MessageMeta | null): void {
+    this.db.prepare('UPDATE messages SET meta = ? WHERE id = ?').run(meta ? JSON.stringify(meta) : null, id)
+  }
 }
 
 export class KeyValueRepo {

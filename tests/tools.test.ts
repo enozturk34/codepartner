@@ -294,7 +294,10 @@ describe('geçmiş oluşturma', () => {
     const h = buildHistory(all, 'native', 'sys', 6000)
     expect(h.compacted).toBe(true)
     expect(h.estimatedTokens).toBeLessThan(9000)
-    expect(h.messages.some((m) => m.role === 'user' && m.content === 'soru 5')).toBe(true)
-    expect(h.messages[0]!.content).toContain('kısaltıldı')
+    // 2.1: sistem öneki önbellek için sabit kalır; kırpma notu ilk kullanıcı mesajının başına eklenir
+    expect(h.messages[0]!.content).toBe('sys')
+    const users = h.messages.filter((m) => m.role === 'user').map((m) => String(m.content))
+    expect(users[0]).toMatch(/^\[Bağlam notu — kullanıcı isteği değildir\]\n[\s\S]*kısaltıldı/)
+    expect(users.some((c) => c === 'soru 5' || c.endsWith('\n\n---\n\nsoru 5'))).toBe(true)
   })
 })

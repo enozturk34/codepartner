@@ -35,6 +35,8 @@ export type ProviderChatEvent =
       totalTokens?: number
       /** Yanıt/generation kimliği (OpenRouter `/generation` ile sorgulanabilir) */
       generationId?: string
+      /** 2.1: OpenRouter'ın isteği gerçekte yönlendirdiği sağlayıcı (yanıt parçasının `provider` alanı); bildirilmezse yok */
+      upstreamProvider?: string
     }
   | { type: 'done'; finishReason: string }
 
@@ -120,6 +122,8 @@ interface WireUsage {
 }
 interface Chunk {
   id?: string
+  /** OpenRouter: yanıtı üreten sağlayıcı (ör. "Anthropic", "DeepInfra") */
+  provider?: string
   choices?: ChunkChoice[]
   usage?: WireUsage | null
   error?: { message?: string } | string
@@ -127,6 +131,7 @@ interface Chunk {
 
 interface FullResponse {
   id?: string
+  provider?: string
   choices?: Array<{
     message?: {
       content?: string | null
@@ -143,7 +148,7 @@ interface FullResponse {
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined)
 
 /** Sağlayıcı kullanım nesnesini normalleştirir. Token bildirilmediyse null (tahmin üretilmez). */
-export function usageEvent(u: Chunk['usage'], id?: string): ProviderChatEvent | null {
+export function usageEvent(u: Chunk['usage'], id?: string, upstream?: string): ProviderChatEvent | null {
   if (!u || !(u.prompt_tokens || u.completion_tokens)) return null
   const cached = num(u.prompt_tokens_details?.cached_tokens) ?? num(u.cache_read_input_tokens)
   const write = num(u.prompt_tokens_details?.cache_write_tokens) ?? num(u.cache_creation_input_tokens)
@@ -159,7 +164,8 @@ export function usageEvent(u: Chunk['usage'], id?: string): ProviderChatEvent | 
     ...(write !== undefined ? { cacheWriteTokens: write } : {}),
     ...(reasoning !== undefined ? { reasoningTokens: reasoning } : {}),
     ...(total !== undefined ? { totalTokens: total } : {}),
-    ...(id ? { generationId: id } : {})
+    ...(id ? { generationId: id } : {}),
+    ...(upstream ? { upstreamProvider: upstream.slice(0, 100) } : {})
   }
 }
 
@@ -273,7 +279,7 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
       for (const [i, tc] of (choice?.message?.tool_calls ?? []).entries()) {
         if (tc.function?.name) yield { type: 'tool_call', id: tc.id || `call_${i}_${Date.now().toString(36)}`, name: tc.function.name, args: tc.function.arguments || '{}' }
       }
-      const u = usageEvent(full.usage, full.id)
+      const u = usageEvent(full.usage, full.id, typeof full.provider === 'string' ? full.provider : undefined)
       if (u) yield u
       yield { type: 'done', finishReason: choice?.finish_reason ?? 'stop' }
       return
@@ -282,6 +288,7 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
     let finishReason = 'stop'
     // Parça parça gelen araç çağrıları index'e göre birleştirilir
     const calls = new Map<number, { id: string; name: string; args: string }>()
+    let upstream: string | undefined
     sse = readSse(res.body)
     for (;;) {
       let next: IteratorResult<string>
@@ -319,7 +326,8 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
         calls.set(idx, cur)
       }
       if (choice?.finish_reason) finishReason = choice.finish_reason
-      const u = usageEvent(chunk.usage, chunk.id)
+      if (typeof chunk.provider === 'string' && chunk.provider) upstream = chunk.provider
+      const u = usageEvent(chunk.usage, chunk.id, upstream)
       if (u) yield u
     }
     if (!opts.signal.aborted) {
