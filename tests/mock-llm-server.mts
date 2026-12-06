@@ -37,7 +37,7 @@ export const OR_MODELS = [
     id: 'google/gemma-4-31b-it',
     name: 'Google: Gemma 4 31B',
     context_length: 262144,
-    pricing: { prompt: '0.0000002', completion: '0.0000004' },
+    pricing: { prompt: '0.0000002', completion: '0.0000004', input_cache_read: '0.00000002' },
     architecture: { input_modalities: ['text', 'image'] },
     supported_parameters: ['tools', 'tool_choice', 'temperature'],
     top_provider: { max_completion_tokens: 8192 }

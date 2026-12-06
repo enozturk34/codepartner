@@ -621,6 +621,9 @@ try {
     await page.getByTestId('catalog-row').first().hover()
     await page.getByTestId('catalog-description').getByText('Bu model için açıklama yok.').waitFor()
     assert.equal(await page.getByTestId('catalog-turkish').count(), 0)
+    // 2.1: liste önbellek indirimi rozeti (cache okuma 0.02 / giriş 0.20 → %90); ölçülen veri yoksa ikinci rozet yok
+    assert.equal((await page.getByTestId('catalog-cache-badge').first().innerText()).trim(), '−%90')
+    assert.equal(await page.getByTestId('catalog-cache-measured').count(), 0)
     await page.screenshot({ path: path.join(shots, '11-catalog.png') })
     await page.getByTestId('catalog-row').filter({ hasText: 'google/gemma-4-31b-it' }).filter({ hasNotText: 'free' }).click()
     await page.getByText('Bulut modeline geçilsin mi?').waitFor()

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Brain, Cloud, Eye, Loader2, RefreshCw, Search, Wrench } from 'lucide-react'
+import { BadgeCheck, Brain, Cloud, Database, Eye, Loader2, RefreshCw, Search, Wrench } from 'lucide-react'
 import type { ModelInfo, ModelRef, ProviderStatus } from '@shared/types'
 import { classifyModel, USE_CASES, type UseCase } from '@shared/model-use-cases'
 import { inPriceBand, inSizeBand, paramBillions, PRICE_BANDS, SIZE_BANDS, type PriceBand, type SizeBand } from '@shared/model-filters'
@@ -280,7 +280,7 @@ export function ModelBrowser() {
               <span className="w-16 shrink-0 text-right text-[11px] text-muted">{m.capabilities.contextLength ? formatTokens(m.capabilities.contextLength) : '—'}</span>
               <span className={cn('flex w-36 shrink-0 flex-col items-end font-mono text-[11px]', m.free ? 'text-ok' : 'text-muted')}>
                 <span>{m.free ? t('chat2.ModelBrowser.priceFree') : m.pricing ? `${formatPrice(m.pricing.prompt)} / ${formatPrice(m.pricing.completion)}` : t('chat2.ModelBrowser.priceVariable')}</span>
-                <CacheBadge m={m} />
+                <CacheBadge m={m} h={historyOf(history, m.providerId, m.id)} />
               </span>
             </button>
           ))}
@@ -303,15 +303,39 @@ export function ModelBrowser() {
 const fmtParams = (b: number | null): string => (b === null ? '—' : b >= 1000 ? `${+(b / 1000).toFixed(1)}T` : b < 1 ? `${Math.round(b * 1000)}M` : `${+b.toFixed(1)}B`)
 
 /** Katalog altındaki açıklama alanı: üzerine gelinen modelin açıklaması (Türkçe çeviri hazırsa Türkçe) */
-/** 2.1: katalog satırında önbellek indirimi (katalogun toplu fiyatından; sağlayıcı ayrıntısı açıklama alanında) */
-function CacheBadge({ m }: { m: ModelInfo }) {
+/**
+ * 2.1: katalog satırında iki aşamalı önbellek rozeti.
+ * - Liste: sağlayıcının bildirdiği cache okuma fiyatının giriş fiyatına göre indirimi (test gerektirmez).
+ * - Ölçülen: bu bilgisayarda bu modelle yapılan görevlerde gerçekleşen önbellek isabet oranı (yalnızca veri varsa).
+ */
+function CacheBadge({ m, h }: { m: ModelInfo; h: ModelPerfRow | null }) {
   const t = useT()
-  if (m.free || !m.pricing || m.pricing.cacheRead === undefined) return null
-  const d = cacheReadDiscount(m.pricing.prompt, m.pricing.cacheRead)
-  if (d === null) return null
+  if (m.free) return null
+  const d = m.pricing && m.pricing.cacheRead !== undefined ? cacheReadDiscount(m.pricing.prompt, m.pricing.cacheRead) : null
+  const hit = h?.cacheHitRate ?? null
+  if (d === null && hit === null) return null
   return (
-    <span data-testid="catalog-cache-badge" className={cn('text-[10px]', d >= 0.25 ? 'text-ok' : 'text-subtle')} title={t('chat2.ModelBrowser.cacheBadgeTitle', { read: formatPrice(m.pricing.cacheRead), prompt: formatPrice(m.pricing.prompt) })}>
-      {d > 0.005 ? t('chat2.ModelBrowser.cacheBadge', { pct: Math.round(d * 100) }) : t('chat2.ModelBrowser.cacheNoDiscount')}
+    <span className="flex items-center gap-1.5 text-[10px]">
+      {d !== null && m.pricing && (
+        <span
+          data-testid="catalog-cache-badge"
+          className={cn('inline-flex items-center gap-0.5', d >= 0.25 ? 'text-ok' : 'text-subtle')}
+          title={t('chat2.ModelBrowser.cacheBadgeTitle', { read: formatPrice(m.pricing.cacheRead!), prompt: formatPrice(m.pricing.prompt) })}
+        >
+          <Database className="h-2.5 w-2.5" />
+          {d > 0.005 ? t('chat2.ModelBrowser.cacheBadge', { pct: Math.round(d * 100) }) : t('chat2.ModelBrowser.cacheNoDiscount')}
+        </span>
+      )}
+      {hit !== null && h && (
+        <span
+          data-testid="catalog-cache-measured"
+          className={cn('inline-flex items-center gap-0.5', hit >= 0.25 ? 'text-accent' : 'text-subtle')}
+          title={t('chat2.ModelBrowser.cacheMeasuredTitle', { pct: Math.round(hit * 100), n: h.tasks })}
+        >
+          <BadgeCheck className="h-2.5 w-2.5" />
+          {t('chat2.ModelBrowser.cacheMeasured', { pct: Math.round(hit * 100) })}
+        </span>
+      )}
     </span>
   )
 }
