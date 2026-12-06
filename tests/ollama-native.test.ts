@@ -46,6 +46,11 @@ describe('Ollama yerel /api/chat', () => {
     vi.stubGlobal('fetch', vi.fn(async () => slowStream(() => JSON.stringify({ message: { thinking: 'hmm ' } }) + '\n')))
     const b = await run({ baseUrl: 'http://localhost:11434/v1', model: 'm', messages: [{ role: 'user', content: 's' }], signal: new AbortController().signal, ollamaNumCtx: 8192, thinkLimitMs: 80 })
     expect(b).toMatch(/yalnızca düşündü|only reasoned/)
+    // Aynı düşünceyi tekrar eden model süre sınırını beklemeden kesilir
+    const para = 'Backend endpointlerini kontrol etmeliyim; önce main.ts dosyasını okuyup rotalara bakacağım. '
+    vi.stubGlobal('fetch', vi.fn(async () => slowStream(() => JSON.stringify({ message: { thinking: para } }) + '\n')))
+    const c = await run({ baseUrl: 'http://localhost:11434/v1', model: 'm', messages: [{ role: 'user', content: 's' }], signal: new AbortController().signal, ollamaNumCtx: 8192 })
+    expect(c).toMatch(/düşünme döngüsü|reasoning loop/)
   })
 
   it('ollamaNumCtx verilince istek /api/chat uç noktasına num_ctx ile gider; akış olaylara çevrilir', async () => {

@@ -129,8 +129,9 @@ function setup(
     let k = who
     if (o.byTask && who !== 'main' && who !== 'planner' && who !== 'synth') {
       // Yeniden kullanılan ajan oturumunda birden çok görev olabilir: en son görev mesajı esas alınır
-      const first = [...opts.messages].reverse().find((m) => m.role === 'user')
-      const firstText = typeof first?.content === 'string' ? first.content : ''
+      // (CodePartner notları — ör. doğrulama kapısı — görev mesajı değildir; görev başlığını içeren son mesaj aranır)
+      const texts = [...opts.messages].reverse().filter((m) => m.role === 'user').map((m) => (typeof m.content === 'string' ? m.content : ''))
+      const firstText = texts.find((t) => Object.keys(o.byTask!).some((key) => t.includes(key))) ?? ''
       const hit = Object.keys(o.byTask).find((key) => firstText.includes(key))
       if (hit) {
         list = o.byTask[hit]!
@@ -323,8 +324,8 @@ describe('Orchestrator — 12 senaryo (gerçek çalışma zamanı, betiklenmiş 
         byTask: {
           'T1 görevini': [() => say('T1 RAPORU: hedef kitle geliştiriciler.', [100, 20])],
           'T2 görevini': [() => say('T2 RAPORU: 3 bölüm.', [100, 20])],
-          'T3 görevini': [() => call('create_file', { path: 'site/index.html', content: '<h1>Ürün</h1>\n' }), () => say('T3 RAPORU: site/index.html yazıldı.', [120, 30])],
-          'T5 görevini': [() => call('create_file', { path: 'site/anim.css', content: '@keyframes x {}\n' }), () => say('T5 RAPORU: animasyonlar eklendi.', [120, 30])],
+          'T3 görevini': [() => call('create_file', { path: 'site/index.html', content: '<h1>Ürün</h1>\n' }), () => say('Bitti.', [100, 10]), () => say('T3 RAPORU: site/index.html yazıldı (statik dosya; çalıştırılacak test yok).', [120, 30])],
+          'T5 görevini': [() => call('create_file', { path: 'site/anim.css', content: '@keyframes x {}\n' }), () => say('Bitti.', [100, 10]), () => say('T5 RAPORU: animasyonlar eklendi (doğrulanacak test yok).', [120, 30])],
           'T8 görevini': [() => say('T8 RAPORU: testler geçti.', [80, 10])],
           'T9 görevini': [() => say('T9 RAPORU: sorun yok.', [80, 10])]
         }

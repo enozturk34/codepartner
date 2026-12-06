@@ -33,6 +33,15 @@ async function step(name: string, fn: () => Promise<void>): Promise<void> {
 }
 
 /** Çalışma modu (yazma kutusundaki açılır menü): seç ve uygulandığını doğrula */
+/** 2.1.1: araç çağrıları katlanmış özet satırlarında (tool-run); kartları görmek için hepsi açılır */
+async function expandRuns(page: Page): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    const closed = page.locator('[data-testid="tool-run-toggle"][aria-expanded="false"]')
+    if (!(await closed.count())) return
+    await closed.first().click()
+  }
+}
+
 async function pickOpMode(page: Page, m: 'manual' | 'intelligent' | 'free'): Promise<void> {
   await page.getByTestId('opmode-switcher').click()
   await page.getByTestId(`opmode-${m}`).click()
@@ -371,6 +380,12 @@ try {
     await page.getByText('Görev tamamlandı: notlar/hello.txt oluşturuldu ve düzenlendi.').waitFor({ timeout: 20000 })
     const last = mock.requests.filter((r) => r.url === '/v1/chat/completions' || r.url === '/api/chat').at(-1)!.body as { messages: Array<{ role: string; content: string }> }
     assert.ok(last.messages.some((m) => m.role === 'tool' && m.content.includes('cp-agent-ok') && m.content.includes('çıkış kodu 0')), 'komut çıktısı modele iletilmedi')
+    // Araç kartları Claude'daki gibi tek özet satırında: "… komut çalıştırdı, … dosyayı değiştirdi"
+    const runText = (await page.getByTestId('tool-run').allInnerTexts()).join(' | ')
+    assert.match(runText, /komut çalıştırdı/, `özet satırı: ${runText}`)
+    assert.match(runText, /dosyayı değiştirdi/, `özet satırı: ${runText}`)
+    assert.equal(await page.locator('[data-testid="tool-card"][data-status="done"]').count(), 0, 'tamamlanan kartlar katlanmış olmalı')
+    await expandRuns(page)
     const done = await page.locator('[data-testid="tool-card"][data-status="done"]').count()
     assert.equal(done, 4)
   })
@@ -714,6 +729,7 @@ try {
       await card.getByRole('button', { name: 'Onayla', exact: true }).click()
       await page.getByText('Test uygulamasında ad kaydedildi.').waitFor({ timeout: 30000 })
       assert.ok(testApp.saved.includes('E2E ajanı'), `test uygulaması kaydı: ${JSON.stringify(testApp.saved)}`)
+      await expandRuns(page)
       await page.getByTestId('tool-screenshot').last().waitFor({ timeout: 10000 })
       // Tarayıcı (Playwright): sayfa metni modele güvenilmeyen veri olarak döndü
       const sawWeb = mock.requests.some((r) =>
@@ -753,6 +769,7 @@ try {
     await spawn.waitFor()
     assert.equal(await spawn.getAttribute('data-status'), 'done')
     await spawn.getByTestId('subagent-body').getByText(/1 araç çağrısı/).waitFor()
+    await expandRuns(page)
     await page.locator('[data-testid="tool-card"][data-status="done"]').filter({ hasText: 'MCP E2E MCP › echo' }).waitFor()
     const chats = mock.requests.filter((r) => r.url === '/api/v1/chat/completions')
     const mainReq = chats.at(-1)!.body as { messages: Array<{ role: string; content: string }> }
@@ -2201,6 +2218,8 @@ try {
     })
     assert.equal(sessions, 1)
     // Araç kartları denetim kaydından geri kurulur
+    await page.getByTestId('tool-run').first().waitFor({ timeout: 10000 })
+    await expandRuns(page)
     await page.locator('[data-testid="tool-card"][data-status="done"]').nth(3).waitFor({ timeout: 10000 })
     await page.screenshot({ path: path.join(shots, '05-restart.png') })
   })

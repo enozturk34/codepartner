@@ -70,6 +70,7 @@ import { NESTING_ROLES, PARALLEL_SAFE, ROLE_LABEL, ROLE_TOOLS, subagentPrompt } 
 import { buildAgentPrompt, CHAT_ONLY_PROMPT, computerSection, contextForRequest, memorySection, projectContextSection, skillsSection, withReplyLanguage } from './prompt'
 import { extractTestRuns, type ProjectMemoryService, type TaskBaseline } from './project-memory'
 import { planCache, type CachePlan } from '../providers/prompt-cache'
+import { VerifyGate } from './verify-gate'
 import { ReadDedupe } from './read-dedupe'
 import { freshReplay, projectSnapshot, responseCacheEligible, responseCacheKey } from './response-cache'
 import { routeModel, type RouteCandidate } from './router'
@@ -1595,6 +1596,7 @@ export class AgentRuntime {
     // 2.1: değişmemiş dosyanın kısa süre içinde tekrar okunması modele yeniden gönderilmez (read-dedupe.ts)
     const dedupe = new ReadDedupe()
     let capNudges = 0
+    const gate = new VerifyGate()
     for (step = 1; ; step++) {
       if (signal.aborted) break
       if (main) run.step = step
@@ -1841,6 +1843,13 @@ export class AgentRuntime {
         continue
       }
       if (!calls.length && !parseErrors.length) {
+        // Doğrulama kapısı: kod değişti ama hiç test/derleme çalıştırılmadıysa bir kez doğrulaması istenir
+        if (!signal.aborted && gate.shouldNudge()) {
+          if (main) this.d.emit({ type: 'message', sessionId: run.sessionId, requestId, message: assistant })
+          const note = repos.messages.add(sid, 'user', mt('mm3.chat.verifyNudge'), { interjection: true, autoNote: true })
+          if (main) this.d.emit({ type: 'message', sessionId: run.sessionId, requestId, message: note })
+          continue
+        }
         final = assistant
         break
       }
@@ -1855,6 +1864,7 @@ export class AgentRuntime {
       }
 
       const persist = (call: ToolCallRef, result: { output: string; isError: boolean; attachments?: string[] }): void => {
+        gate.onTool(call.name, call.args, result.isError)
         const m = repos.messages.add(sid, 'tool', clipForModel(dedupe.process(call.name, call.args, result.output, result.isError)), {
           toolCallId: call.id,
           toolName: call.name,

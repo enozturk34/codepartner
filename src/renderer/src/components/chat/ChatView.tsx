@@ -8,6 +8,8 @@ import { useModels } from '../../stores/models'
 import { AssistantMessage, OrphanToolMessage, StreamingMessage, SummaryDivider, UserMessage } from './MessageItem'
 import { Composer } from './Composer'
 import { ToolCallCard } from './ToolCallCard'
+import { ToolRun, standalone } from './ToolRun'
+import type { Message, ToolCallRef } from '@shared/types'
 import { ActivityLine, PlanCard, QuestionCard } from './AgentProgress'
 import { McpDialog, useMcpDialog } from './McpDialog'
 import { call } from '../../lib/api'
@@ -88,6 +90,40 @@ export function ChatView() {
   // Asistan mesajlarındaki çağrılara bağlı araç sonuçları kart içinde gösterilir.
   const lastUserIdx = useMemo(() => list.map((m) => m.role === 'user').lastIndexOf(true), [list])
   const linked = useMemo(() => new Set(list.flatMap((m) => m.meta?.toolCalls?.map((c) => c.id) ?? [])), [list])
+  // 2.1.1: art arda gelen araç çağrıları (aradaki araç sonucu mesajları dahil) tek özet satırında toplanır; metin, hata,
+  // kullanıcı mesajı ya da dikkat isteyen kart (onay, soru, alt ajan) grubu böler.
+  type Block = { kind: 'msg'; m: Message; i: number } | { kind: 'run'; key: string; calls: ToolCallRef[] } | { kind: 'card'; c: ToolCallRef }
+  const blocks = useMemo(() => {
+    const out: Block[] = []
+    let run: ToolCallRef[] = []
+    const flush = (): void => {
+      if (run.length) out.push({ kind: 'run', key: run[0]!.id, calls: run })
+      run = []
+    }
+    list.forEach((m, i) => {
+      if (m.role === 'tool' && m.meta?.toolCallId && linked.has(m.meta.toolCallId)) return
+      if (m.role !== 'assistant') {
+        flush()
+        out.push({ kind: 'msg', m, i })
+        return
+      }
+      const calls = m.meta?.toolCalls ?? []
+      if (m.content || m.meta?.error || m.meta?.cancelled || !calls.length) {
+        flush()
+        out.push({ kind: 'msg', m, i })
+      }
+      for (const c of calls) {
+        // Plan güncellemesi sohbetteki canlı plan kartında gösterilir
+        if (c.name === 'update_plan' && tools?.[c.id]?.status !== 'error') continue
+        if (standalone(c, tools?.[c.id])) {
+          flush()
+          out.push({ kind: 'card', c })
+        } else run.push(c)
+      }
+    })
+    flush()
+    return out
+  }, [list, linked, tools])
   // Bir yanıt mesajına bağlanmamış, kullanıcı bekleyen çağrılar (Claude Code yolunda araçlar CLI akışından gelir ve yanıt
   // mesajı tur sonunda kaydedilir): onay kartı/soru kartı yine de gösterilmeli, yoksa ajan görünmeyen bir onayı bekler.
   const waitingUnlinked = useMemo(
@@ -145,7 +181,11 @@ export function ChatView() {
           <EmptyState projectName={project?.name ?? ''} noModels={noModels} hasModel={!!model} />
         ) : (
           <div className="mx-auto flex max-w-3xl flex-col gap-2.5 px-6 py-6">
-            {list.map((m, i) => {
+            {blocks.map((b) => {
+              if (b.kind === 'run') return <ToolRun key={`run-${b.key}`} calls={b.calls} tools={tools} />
+              if (b.kind === 'card')
+                return b.c.name === 'ask_user' ? <QuestionCard key={b.c.id} callRef={b.c} view={tools?.[b.c.id]} /> : <ToolCallCard key={b.c.id} callRef={b.c} view={tools?.[b.c.id]} />
+              const { m, i } = b
               // Plan kartı görevi başlatan (son) kullanıcı mesajının hemen altında; sonraki adımlar onun altında akar
               if (m.role === 'user')
                 return (
@@ -157,7 +197,7 @@ export function ChatView() {
                     ))}
                   </Fragment>
                 )
-              if (m.role === 'assistant') return <AssistantMessage key={m.id} m={m} tools={tools} />
+              if (m.role === 'assistant') return <AssistantMessage key={m.id} m={m} tools={tools} hideCalls />
               if (m.role === 'tool' && !(m.meta?.toolCallId && linked.has(m.meta.toolCallId))) return <OrphanToolMessage key={m.id} m={m} />
               if (m.role === 'system' && m.meta?.summary) return <SummaryDivider key={m.id} m={m} />
               return null

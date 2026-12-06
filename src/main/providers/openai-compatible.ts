@@ -1,5 +1,6 @@
 // OpenAI uyumlu /chat/completions SSE istemcisi. Tüm sağlayıcılar bunun üzerine kurulur.
 import { withSystemBreakpoint } from './prompt-cache'
+import { ReasoningLoopGuard } from './reasoning-loop'
 import { mt } from '../agent/orchestrator/i18n'
 import { streamOllamaNative } from './ollama-native'
 
@@ -216,6 +217,7 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
   const thinkLimitMs = opts.thinkLimitMs ?? 600_000
   const startedAt = Date.now()
   let produced = false
+  const loopGuard = new ReasoningLoopGuard()
   const timer = new AbortController()
   let timeoutMsg: string | null = null
   let handle: ReturnType<typeof setTimeout> | null = null
@@ -331,6 +333,7 @@ export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<Provi
         // Yalnızca düşünme metni akarken (yanıt/araç çağrısı yok) boşta kalma sayacı hiç dolmaz; düşünme döngüsüne
         // giren model görevi dakikalarca kilitliyordu. Üst sınır aşılınca akış zaman aşımı olarak kesilir.
         if (!produced && Date.now() - startedAt > thinkLimitMs) throw new StreamTimeoutError(mt('mm5.prov.thinkTimeout', { min: Math.round(thinkLimitMs / 60_000) }))
+        if (!produced && loopGuard.push(reasoning)) throw new StreamTimeoutError(mt('mm5.prov.thinkLoop'))
         yield { type: 'reasoning', delta: reasoning }
       }
       if (choice?.delta?.content) {

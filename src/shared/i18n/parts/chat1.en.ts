@@ -173,4 +173,11 @@ export const chat1En: Record<keyof typeof chat1Tr, string> = {
   "chat1.MessageItem.queued": "queued",
   "chat1.MessageItem.sendNow": "Send now",
   "chat1.MessageItem.sendNowTitle": "Stops the running task and starts this message as a new task right away",
+  "chat1.ToolRun.cmd": "ran {n} commands",
+  "chat1.ToolRun.read": "read {n} files",
+  "chat1.ToolRun.search": "ran {n} searches",
+  "chat1.ToolRun.edit": "changed {n} files",
+  "chat1.ToolRun.web": "{n} web actions",
+  "chat1.ToolRun.other": "{n} actions",
+  "chat1.ToolRun.errors": "{n} errors",
 }

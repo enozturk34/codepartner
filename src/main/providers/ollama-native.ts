@@ -2,6 +2,7 @@
 // varsayılan (çoğu ekran kartında 4096 token) penceresiyle çalıştırır; uzun sohbet o zaman SESSİZCE baştan kesilir ve model
 // görevi, talimatları ve önceki konuşmayı göremez. Burada pencere (`options.num_ctx`) açıkça istenir.
 // Olay biçimi streamChat ile aynıdır (ProviderChatEvent), ajan döngüsü farkı görmez.
+import { ReasoningLoopGuard } from './reasoning-loop'
 import { mt } from '../agent/orchestrator/i18n'
 import type { ChatMessageIn, ProviderChatEvent, StreamChatOptions } from './openai-compatible'
 import { ProviderHttpError, StreamTimeoutError } from './openai-compatible'
@@ -145,6 +146,7 @@ export async function* streamOllamaNative(opts: StreamChatOptions & { numCtx: nu
     const thinkLimitMs = opts.thinkLimitMs ?? 600_000
     const startedAt = Date.now()
     let produced = false
+    const loopGuard = new ReasoningLoopGuard()
     let n = 0
     const handle1 = function* (line: string): Generator<ProviderChatEvent> {
       if (!line.trim()) return
@@ -157,6 +159,7 @@ export async function* streamOllamaNative(opts: StreamChatOptions & { numCtx: nu
       if (c.error) throw new Error(`Ollama: ${c.error}`)
       if (c.message?.thinking) {
         if (!produced && Date.now() - startedAt > thinkLimitMs) throw new StreamTimeoutError(mt('mm5.prov.thinkTimeout', { min: Math.round(thinkLimitMs / 60_000) }))
+        if (!produced && loopGuard.push(c.message.thinking)) throw new StreamTimeoutError(mt('mm5.prov.thinkLoop'))
         yield { type: 'reasoning', delta: c.message.thinking }
       }
       if (c.message?.content) {

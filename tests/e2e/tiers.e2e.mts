@@ -107,7 +107,7 @@ async function send(page: Page, msg: string): Promise<void> {
   await box.fill(msg)
   await box.press('Enter')
 }
-const invoke = (page: Page, ch: string, a?: unknown) => page.evaluate(([c, x]) => window.codepartner.invoke(c as never, x as never), [ch, a] as const)
+const invoke = (page: Page, ch: string, a?: unknown) => page.evaluate(([c, x]) => (window.codepartner.invoke as (c: string, x?: unknown) => Promise<unknown>)(c, x), [ch, a] as const)
 
 const app = await electron.launch({
   args: [path.join(root, 'out/main/index.js')],

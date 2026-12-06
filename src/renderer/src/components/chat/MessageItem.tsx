@@ -282,14 +282,16 @@ function ForkHere({ m }: { m: Message }) {
   )
 }
 
-export function AssistantMessage({ m, tools }: { m: Message; tools?: Record<string, ToolCallView> }) {
+export function AssistantMessage({ m, tools, hideCalls = false }: { m: Message; tools?: Record<string, ToolCallView>; hideCalls?: boolean }) {
   const t = useT()
   const meta = m.meta
   const speaking = useSpeech((s) => s.messageId === m.id)
-  const calls = meta?.toolCalls ?? []
+  const allCalls = meta?.toolCalls ?? []
+  // Sohbet görünümünde araç çağrıları ToolRun özet satırında gösterilir (hideCalls)
+  const calls = hideCalls ? [] : allCalls
   return (
     <div className="group">
-      {m.content ? <Markdown text={m.content} /> : !meta?.error && !meta?.cancelled && !calls.length && <p className="text-subtle">{t('chat1.MessageItem.emptyReply')}</p>}
+      {m.content ? <Markdown text={m.content} /> : !meta?.error && !meta?.cancelled && !allCalls.length && <p className="text-subtle">{t('chat1.MessageItem.emptyReply')}</p>}
       {calls.length > 0 && (
         <div className={cn('flex flex-col gap-1.5', m.content && 'mt-3')}>
           {calls.map((c) =>

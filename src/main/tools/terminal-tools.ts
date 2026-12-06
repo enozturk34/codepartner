@@ -1,6 +1,7 @@
 // Terminal araçları: tek seferlik komut (run_command) ve etkileşimli oturumlar (node-pty).
 import { spawn, execFile } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
+import net from 'node:net'
 import { z } from 'zod'
 import type { TerminalInfo, ToolRisk } from '@shared/types'
 import { resolveWithinRoot } from '../security/paths'
@@ -9,6 +10,7 @@ import os from 'node:os'
 import { getShell } from '../terminal/shells'
 import { buildWslCommandArgs, getWslConfig, isWslUncPath, prepareWslCwd } from '../wsl'
 import { childEnv, stripAnsi } from '../terminal/pty-manager'
+import { autoTimeoutSec, commandKind } from './command-timeout'
 import { defineTool, ToolError, type ToolContext, type ToolDefinition } from './types'
 
 const MAX_OUTPUT = 30_000
@@ -68,6 +70,18 @@ export function killTree(pid: number): Promise<void> {
   })
 }
 
+/**
+ * Tek seferlik komutların ortamı: renk kapalı, CI kipi. CI kipinde test araçları etkileşim beklemez; özellikle Playwright
+ * başarısız testten sonra HTML rapor sunucusu açıp "Ctrl+C ile kapatın" diyerek sonsuza dek beklemez (zaman aşımı sebebi).
+ */
+export const NONINTERACTIVE_ENV: Array<[string, string]> = [
+  ['CI', '1'],
+  ['NO_COLOR', '1'],
+  ['FORCE_COLOR', '0'],
+  ['PLAYWRIGHT_HTML_OPEN', 'never'],
+  ['PW_TEST_HTML_REPORT_OPEN', 'never']
+]
+
 export interface CommandResult {
   exitCode: number | null
   output: string
@@ -97,7 +111,8 @@ function runShellCommandNow(opts: { command: string; cwd: string; shell: 'powers
     if (wsl.enabled) {
       // WSL ortamı: komut bash -lc ile Linux tarafında çalışır; cwd --cd ile çevrilir
       file = getShell('wsl').file
-      args = buildWslCommandArgs(opts.command, opts.cwd, wsl.distro || null)
+      // Windows ortam değişkenleri wsl.exe ile Linux tarafına geçmez: etkileşimsiz/CI ortamı burada açıkça kurulur
+      args = buildWslCommandArgs(`export ${NONINTERACTIVE_ENV.map(([k, v]) => `${k}=${v}`).join(' ')}; ${opts.command}`, opts.cwd, wsl.distro || null)
     } else if (opts.shell === 'cmd') {
       file = getShell('cmd').file
       // cmd /s /c "…" : dış tırnaklar cmd tarafından kaldırılır (Node'un shell:true davranışıyla aynı)
@@ -117,7 +132,7 @@ function runShellCommandNow(opts: { command: string; cwd: string; shell: 'powers
     }
     const child = spawn(file, args, {
       cwd: wsl.enabled && isWslUncPath(opts.cwd) ? os.homedir() : opts.cwd,
-      env: childEnv({ NO_COLOR: '1', FORCE_COLOR: '0', CI: '1' }),
+      env: childEnv(Object.fromEntries(NONINTERACTIVE_ENV)),
       windowsHide: true,
       windowsVerbatimArguments: verbatim,
       stdio: ['ignore', 'pipe', 'pipe']
@@ -167,7 +182,7 @@ function resolveCwd(root: string, cwd?: string): string {
 const runCommand = defineTool({
   name: 'run_command',
   description:
-    'Proje klasöründe tek seferlik bir kabuk komutu çalıştırır, bitmesini bekler ve çıktı + çıkış kodunu döndürür (varsayılan PowerShell; ayarlarda WSL ortamı seçiliyse bash ile Linux tarafında çalışır ve "shell" yok sayılır). Sunucu gibi sürekli çalışan işlemler için start_terminal_session kullanın. Etkileşimli girdi bekleyen komutlar çalıştırmayın.',
+    'Proje klasöründe tek seferlik bir kabuk komutu çalıştırır, bitmesini bekler ve çıktı + çıkış kodunu döndürür (varsayılan PowerShell; ayarlarda WSL ortamı seçiliyse bash ile Linux tarafında çalışır ve "shell" yok sayılır). Sunucu gibi sürekli çalışan işlemler (npm run dev, vite, serve…) run_command ile ÇALIŞTIRILMAZ; start_terminal_session + wait_for kullanın. Uzun sürecek komutlarda (test, build, kurulum) timeout_sec verin. Etkileşimli girdi bekleyen komutlar çalıştırmayın.',
   category: 'terminal',
   schema: z.object({
     command: z.string().min(1).max(20_000),
@@ -179,12 +194,21 @@ const runCommand = defineTool({
   summarize: (a) => `Komut: ${a.command.length > 120 ? a.command.slice(0, 120) + '…' : a.command}`,
   async execute(a, ctx) {
     const cwd = resolveCwd(ctx.projectRoot, a.cwd)
+    // Bitmeyen sunucu/izleme komutu run_command ile çalıştırılmaz (zaman aşımına kadar kilitlenirdi)
+    if (!a.timeout_sec && commandKind(a.command) === 'server') {
+      throw new ToolError(
+        'Bu komut sürekli çalışan bir sunucu/izleme süreci gibi görünüyor; run_command bitmesini bekler ve zaman aşımına uğrar. ' +
+          'Bunun yerine start_terminal_session kullanın (command + wait_for, ör. wait_for: "Local:|ready|listening" veya wait_for_port), ' +
+          'testleri ardından run_command ile çalıştırın ve en sonda stop_process ile kapatın. Gerçekten tek seferlik ise timeout_sec vererek tekrar deneyin.'
+      )
+    }
+    const timeoutSec = a.timeout_sec ?? autoTimeoutSec(a.command, ctx.settings.commandTimeoutSec)
     const startedAt = Date.now()
     const r = await runShellCommand({
       command: a.command,
       cwd,
       shell: a.shell,
-      timeoutMs: (a.timeout_sec ?? ctx.settings.commandTimeoutSec) * 1000,
+      timeoutMs: timeoutSec * 1000,
       signal: ctx.signal,
       onData: ctx.progress
     })
@@ -192,7 +216,7 @@ const runCommand = defineTool({
     const status = r.cancelled
       ? 'iptal edildi'
       : r.timedOut
-        ? `zaman aşımı (${a.timeout_sec ?? ctx.settings.commandTimeoutSec} sn) — süreç sonlandırıldı`
+        ? `zaman aşımı (${timeoutSec} sn) — süreç sonlandırıldı. Uzun sürmesi normalse timeout_sec ile daha uzun süre verin; bir sunucuyu bekliyorsa start_terminal_session + wait_for kullanın`
         : `çıkış kodu ${r.exitCode}`
     return {
       output: `$ ${a.command}\n${r.output.trimEnd() || '(çıktı yok)'}\n[${status}, ${(r.durationMs / 1000).toFixed(1)} sn]`,
@@ -213,15 +237,63 @@ function ownedTerminal(ctx: ToolContext, id: string): TerminalInfo {
   return info
 }
 
+/** Yerel port bağlantı kabul ediyor mu (WSL2 sunucuları localhost üzerinden de görünür) */
+function portOpen(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const sock = net.connect({ host: '127.0.0.1', port })
+    const done = (ok: boolean): void => {
+      sock.destroy()
+      resolve(ok)
+    }
+    sock.setTimeout(800, () => done(false))
+    sock.once('connect', () => done(true))
+    sock.once('error', () => done(false))
+  })
+}
+
+const escapeRe = (t: string): string => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Terminal çıktısında metin görülene ya da port açılana kadar bekler; süreç kapanırsa veya süre dolarsa döner */
+export async function waitReady(
+  ctx: Pick<ToolContext, 'ptys' | 'signal'>,
+  id: string,
+  o: { pattern?: string; port?: number; timeoutMs: number; pollMs?: number; echo?: string }
+): Promise<{ ready: boolean; reason: string; ms: number; exited: boolean; exitCode: number | null }> {
+  let re: RegExp | null = null
+  if (o.pattern) {
+    try {
+      re = new RegExp(o.pattern, 'i')
+    } catch {
+      re = new RegExp(escapeRe(o.pattern), 'i')
+    }
+  }
+  // Terminal yazılan komutu ekrana geri yansıtır; komut beklenen metni içeriyorsa (ör. console.log('READY')) yansıma
+  // "hazır" sayılmamalı. Yansıma satır kaydırmasıyla bölünebileceği için boşluk duyarsız eşleşmeyle bir kez çıkarılır.
+  const echoRe = o.echo?.trim() ? new RegExp(o.echo.trim().split(/\s+/).map((w) => [...w].map(escapeRe).join('\\s*')).join('\\s+')) : null
+  const start = Date.now()
+  for (;;) {
+    const r = ctx.ptys.read(id, 0)
+    const text = echoRe ? stripAnsi(r.text).replace(echoRe, '') : stripAnsi(r.text)
+    if (re && re.test(text)) return { ready: true, reason: `çıktıda "${o.pattern}" görüldü`, ms: Date.now() - start, exited: false, exitCode: null }
+    if (o.port && (await portOpen(o.port))) return { ready: true, reason: `port ${o.port} açık`, ms: Date.now() - start, exited: false, exitCode: null }
+    if (r.exitCode !== null) return { ready: false, reason: '', ms: Date.now() - start, exited: true, exitCode: r.exitCode }
+    if (ctx.signal.aborted || Date.now() - start > o.timeoutMs) return { ready: false, reason: '', ms: Date.now() - start, exited: false, exitCode: null }
+    await new Promise((res) => setTimeout(res, o.pollMs ?? 500))
+  }
+}
+
 const startTerminal = defineTool({
   name: 'start_terminal_session',
   description:
-    'Uzun süre çalışacak işlemler (geliştirme sunucusu, izleme modu) için kalıcı bir etkileşimli terminal açar. Kullanıcı bu terminali alt panelde görür. Komut göndermek için send_terminal_input, çıktı için read_terminal_output kullanın.',
+    'Uzun süre çalışacak işlemler (geliştirme sunucusu, izleme modu) için arka planda kalıcı bir terminal açar. Sunucuya karşı test/istek çalıştıracaksanız wait_for (çıktı metni) veya wait_for_port ile hazır olmasını bekleyin, sonra run_command ile testi çalıştırın, en sonda stop_process ile kapatın. Kullanıcı bu terminali alt panelde görür. Komut göndermek için send_terminal_input, çıktı için read_terminal_output kullanın.',
   category: 'terminal',
   schema: z.object({
     shell: z.enum(['powershell', 'pwsh', 'cmd']).default('powershell'),
     cwd: z.string().max(1000).optional(),
-    command: z.string().max(20_000).optional().describe('Açılışta çalıştırılacak komut')
+    command: z.string().max(20_000).optional().describe('Açılışta çalıştırılacak komut'),
+    wait_for: z.string().max(500).optional().describe('Hazır sayılmak için çıktıda beklenecek metin/regex (ör. "Local:|ready in|listening")'),
+    wait_for_port: z.number().int().min(1).max(65535).optional().describe('Hazır sayılmak için açılması beklenecek yerel port (ör. 5173)'),
+    wait_timeout_sec: z.number().int().min(1).max(600).default(120).describe('Hazır olmayı en fazla bu kadar bekle')
   }),
   risk: (a, c) => execRisk(c.projectRoot, a.command ?? '', a.cwd),
   summarize: (a) => `Terminal aç${a.command ? `: ${a.command}` : ''}`,
@@ -230,9 +302,21 @@ const startTerminal = defineTool({
     const info = ctx.ptys.create(a.shell, cwd, 120, 30, 'agent', ctx.projectRoot)
     if (a.command) ctx.ptys.write(info.id, `${a.command}\r`)
     ctx.recordCommand?.({ tool: 'start_terminal_session', command: a.command ?? `(${a.shell} oturumu)`, cwd, exitCode: null, timedOut: false, cancelled: false, output: null, startedAt: Date.now(), finishedAt: null })
-    await new Promise((r) => setTimeout(r, 1500))
+    if (!a.wait_for && !a.wait_for_port) {
+      await new Promise((r) => setTimeout(r, 1500))
+      const out = ctx.ptys.read(info.id, 0)
+      return { output: `Terminal açıldı: id=${info.id} (pid ${info.pid})\n--- çıktı ---\n${clip(out.text).trimEnd()}\n[sonraki okuma konumu: ${out.next}]` }
+    }
+    // 2.1.1: sunucunun hazır olması beklenir (çıktıda metin ya da port açılması); testler ancak bundan sonra çalıştırılmalı
+    const w = await waitReady(ctx, info.id, { pattern: a.wait_for, port: a.wait_for_port, timeoutMs: a.wait_timeout_sec * 1000, echo: a.command })
     const out = ctx.ptys.read(info.id, 0)
-    return { output: `Terminal açıldı: id=${info.id} (pid ${info.pid})\n--- çıktı ---\n${clip(out.text).trimEnd()}\n[sonraki okuma konumu: ${out.next}]` }
+    const missing = [a.wait_for ? `"${a.wait_for}" görülmedi` : '', a.wait_for_port ? `port ${a.wait_for_port} açılmadı` : ''].filter(Boolean).join(', ')
+    const head = w.ready
+      ? `Hazır (${w.reason}, ${(w.ms / 1000).toFixed(1)} sn). Süreç arka planda çalışmaya devam ediyor; işiniz bitince stop_process ile kapatın.`
+      : w.exited
+        ? `Süreç hazır olmadan kapandı (çıkış kodu ${w.exitCode}).`
+        : `${a.wait_timeout_sec} sn içinde hazır olmadı (${missing}). Süreç hâlâ çalışıyor; çıktıyı inceleyin.`
+    return { output: `Terminal açıldı: id=${info.id} (pid ${info.pid})\n${head}\n--- çıktı ---\n${clip(out.text).trimEnd()}\n[sonraki okuma konumu: ${out.next}]`, isError: !w.ready }
   }
 })
 

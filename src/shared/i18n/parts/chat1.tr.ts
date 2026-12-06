@@ -172,4 +172,11 @@ export const chat1Tr = {
   "chat1.MessageItem.queued": "sıraya eklendi",
   "chat1.MessageItem.sendNow": "Şimdi gönder",
   "chat1.MessageItem.sendNowTitle": "Çalışan görevi durdurur ve bu mesajı hemen yeni görev olarak başlatır",
+  "chat1.ToolRun.cmd": "{n} komut çalıştırdı",
+  "chat1.ToolRun.read": "{n} dosya okudu",
+  "chat1.ToolRun.search": "{n} arama yaptı",
+  "chat1.ToolRun.edit": "{n} dosyayı değiştirdi",
+  "chat1.ToolRun.web": "{n} web işlemi",
+  "chat1.ToolRun.other": "{n} işlem",
+  "chat1.ToolRun.errors": "{n} hata",
 }

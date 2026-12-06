@@ -202,6 +202,30 @@ describe.runIf(process.platform === 'win32')('terminal araçları', () => {
     const stop = await run('stop_process', { id })
     expect(stop.output).toMatch(/Durduruldu|sinyali/)
   }, 30000)
+
+  it('2.1.1: arka plan sunucusu — gerçek HTTP sunucusu başlar, çıktı ve port ile hazır beklenir, sonra test komutu çalışır ve kapatılır', async () => {
+    const port = 40000 + Math.floor(Math.random() * 20000)
+    const server = `node -e "setTimeout(()=>{require('http').createServer((q,r)=>r.end('cp-ok')).listen(${port},()=>console.log('CP-READY ${port}'))},700)"`
+    const start = await run('start_terminal_session', { shell: 'cmd', command: server, wait_for: 'CP-READY', wait_for_port: port, wait_timeout_sec: 30 })
+    expect(start.isError).toBeFalsy()
+    expect(start.output).toMatch(/Hazır \((çıktıda "CP-READY" görüldü|port \d+ açık)/)
+    const id = /id=([0-9a-f-]{36})/.exec(start.output)![1]!
+    // Sunucu hazırken "test" komutu gerçekten yanıt alır
+    const probe = await run('run_command', { command: `node -e "fetch('http://127.0.0.1:${port}').then(r=>r.text()).then(t=>console.log('yanit:'+t))"` })
+    expect(probe.output).toContain('yanit:cp-ok')
+    await run('stop_process', { id })
+    // Hazır olmayan sunucu: süre dolunca hata ve açıklama döner
+    const never = await run('start_terminal_session', { shell: 'cmd', command: 'echo bekliyor', wait_for: 'ASLA-GELMEZ', wait_timeout_sec: 2 })
+    expect(never.isError).toBe(true)
+    expect(never.output).toMatch(/2 sn içinde hazır olmadı/)
+    await run('stop_process', { id: /id=([0-9a-f-]{36})/.exec(never.output)![1]! })
+  }, 60000)
+
+  it('2.1.1: run_command bitmeyen sunucu komutunu çalıştırmaz, doğru araca yönlendirir; ortam CI kipinde', async () => {
+    await expect(run('run_command', { command: 'npm run dev' })).rejects.toThrow(/start_terminal_session/)
+    const env = await run('run_command', { command: 'echo CI=$env:CI PW=$env:PLAYWRIGHT_HTML_OPEN' })
+    expect(env.output).toMatch(/CI=1\s+PW=never/)
+  }, 30000)
 })
 
 describe('git araçları', () => {
