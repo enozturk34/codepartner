@@ -221,9 +221,9 @@ export function Composer(props: {
           title={t('chat1.Composer.textareaTitle')}
           className="block max-h-[260px] w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-fg placeholder:text-subtle focus:outline-none"
         />
-        <div className="flex items-end gap-2 px-2.5 pb-2.5">
-          {/* Dar pencerede seçiciler alt satıra kayar; gönder/durdur düğmeleri her zaman sağ altta kalır */}
-          <div data-testid="composer-controls" className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+        <div className="@container flex items-end gap-2 px-2.5 pb-2.5">
+          {/* Geniş kutuda tek satır: ajan çalışırken eklenen düğmelerde model adı kısalır, satır bölünmez. Dar kutuda seçiciler alt satıra kayar; gönder/durdur her zaman sağ altta */}
+          <div data-testid="composer-controls" className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 @2xl:flex-nowrap">
             <ModelPicker compact current={props.model} />
             <EffortPicker compact current={props.model} />
             {/* Çalışma modu ve izin modu bir sonraki mesajın nasıl çalışacağını belirler: gönder düğmesinin yanında */}
@@ -284,14 +284,14 @@ export function Composer(props: {
           {props.streaming && (
             <Button
               variant="secondary"
-              size="sm"
+              size="icon"
               data-testid="send-now"
               onClick={() => void submit(undefined, true)}
               disabled={!canSend}
               title={t('chat1.Composer.sendNowTitle')}
               aria-label={t('chat1.Composer.sendNow')}
             >
-              <Zap className="size-3.5" /> {t('chat1.Composer.sendNow')}
+              <Zap />
             </Button>
           )}
           <Button

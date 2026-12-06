@@ -29,7 +29,9 @@ const FILES = {
   router: 'router.live.test.ts',
   // Aşama 10.6 Free Mode (yalnızca $0 modeller) ve 10.4 Orchestrator gerçek testleri
   free: '../free-mode.live.test.ts',
-  orchestrator: '../orchestrator.live.test.ts'
+  orchestrator: '../orchestrator.live.test.ts',
+  // Fiyat/performans: aynı web sitesi görevi sırayla birden çok modelde (CP_SITE_MODELS)
+  site: '../site-fp.live.test.ts'
 }
 const list = suite === 'all' ? ['openrouter', 'cache', 'anthropic', 'claude', 'router'].map((k) => FILES[k]) : [FILES[suite]]
 if (list.some((f) => !f)) {
@@ -101,7 +103,7 @@ function checkKey(name, prefix) {
 checkKey('OPENROUTER_API_KEY', 'sk-or-')
 checkKey('ANTHROPIC_API_KEY', 'sk-ant-')
 
-const needsOr = ['openrouter', 'cache', 'router', 'free', 'orchestrator', 'all'].includes(suite)
+const needsOr = ['openrouter', 'cache', 'router', 'free', 'orchestrator', 'site', 'all'].includes(suite)
 
 /** Uygulamanın şifreli deposundan anahtar (Electron safeStorage gerekir); yoksa null. Değer yalnızca bellekte kalır. */
 function appSecret(name, prefix) {

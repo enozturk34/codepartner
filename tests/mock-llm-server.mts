@@ -11,6 +11,8 @@ export interface MockServer {
 export interface ScriptedTurn {
   text?: string
   toolCalls?: Array<{ name: string; args: unknown }>
+  /** Akış yerine HTTP hatası döndür (ör. 429 kota senaryosu) */
+  httpError?: { status: number; body: unknown }
 }
 
 export interface MockOptions {
@@ -154,9 +156,10 @@ export async function startMockServer(opts: MockOptions = {}): Promise<MockServe
           })
         case '/v1/chat/completions': {
           if (opts.failChat) return json(500, { error: { message: 'model yüklenemedi' } })
+          const routed = opts.route?.(b as { messages?: Array<{ role: string; content: unknown }> }) ?? null
+          if (routed?.httpError) return json(routed.httpError.status, routed.httpError.body)
           res.writeHead(200, { 'Content-Type': 'text/event-stream' })
           const send = (o: unknown): boolean => res.write(`data: ${JSON.stringify(o)}\n\n`)
-          const routed = opts.route?.(b as { messages?: Array<{ role: string; content: unknown }> }) ?? null
           if (routed || opts.script) {
             const idx = routed ? 10_000 + routedCount++ : Math.min(chatCount++, opts.script!.length - 1)
             const entry = routed ?? opts.script![idx]!

@@ -159,5 +159,13 @@ export const chat1En: Record<keyof typeof chat1Tr, string> = {
   'chat1.store.questionExpired': 'This question is no longer awaiting an answer.',
   'chat1.store.routerApplied': 'Model router: {model} selected — {reason}',
   'chat1.store.routerSuggestion': 'Model suggestion: {model}. {reason}',
-  'chat1.store.modelError': 'Model error: {error}'
+  'chat1.store.modelError': 'Model error: {error}',
+  "chat1.limit.daily": "Daily quota for free models reached",
+  "chat1.limit.weekly": "Weekly usage quota reached",
+  "chat1.limit.rate": "Hit a short-term request limit",
+  "chat1.limit.resetAt": "The quota resets at {time}.",
+  "chat1.limit.resetSoon": "The limit resets shortly (usually within a minute).",
+  "chat1.limit.hint": "You can wait, or switch to a local or paid model and continue.",
+  "chat1.limit.details": "Details",
+  "chat1.MessageItem.autoNote": "The reply hit the output limit; the model was told to write the file in parts.",
 }

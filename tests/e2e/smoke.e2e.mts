@@ -170,6 +170,10 @@ const orchRoute = (b: Body): ScriptedTurn | null => {
   // Yalnızca son kullanıcı isteği ASK-E2E ise (sonraki adımların sohbetleri betikten yürür)
   const lastUser = [...(b.messages ?? [])].reverse().find((m) => m.role === 'user')
   if (lastUser && JSON.stringify(lastUser.content).includes('ASK-E2E') && !sys.startsWith('Sen bir konuşma özetleyicisisin')) return askE2E(b)
+  // Ücretsiz model günlük kotası (OpenRouter 429 gövdesi): sohbette hata yerine sıfırlanma saatli uyarı
+  if (lastUser && JSON.stringify(lastUser.content).includes('KOTA-E2E') && !sys.startsWith('Sen bir konuşma özetleyicisisin')) {
+    return { httpError: { status: 429, body: { error: { message: 'Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day', code: 429, metadata: { headers: { 'X-RateLimit-Limit': '50', 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': String(Date.now() + 3 * 3600_000) } } } } } }
+  }
   if (lastUser && JSON.stringify(lastUser.content).includes('OZET-E2E') && !sys.startsWith('Sen bir konuşma özetleyicisisin')) return { text: 'OZET-E2E tamam.' }
   if (lastUser && JSON.stringify(lastUser.content).includes('EK-E2E') && !sys.startsWith('Sen bir konuşma özetleyicisisin')) return { text: 'EK-E2E: belge ve görsel alındı.' }
   if (JSON.stringify(b.messages ?? []).includes('ROUTE-E2E')) return routeE2E(b, sys)
@@ -287,6 +291,15 @@ try {
     await page.getByText('Merhaba, ben Gemma (sahte sunucu).').waitFor({ timeout: 10000 })
     await page.getByText('Merhaba! Kendini tanıt.').first().waitFor()
     await page.screenshot({ path: path.join(shots, '03-chat.png') })
+    // Ücretsiz model kotası dolarsa kırmızı hata yerine sıfırlanma saatli uyarı görünür; ham yanıt katlanmış ayrıntıda
+    await box.fill('KOTA-E2E dene')
+    await box.press('Enter')
+    const notice = page.getByTestId('limit-notice').last()
+    await notice.waitFor({ timeout: 30000 })
+    const txt = await notice.innerText()
+    assert.match(txt, /günlük kullanım kotası doldu/)
+    assert.match(txt, /Kota .+ sıfırlanacak\./)
+    await page.screenshot({ path: path.join(shots, '03b-limit-notice.png') })
   })
 
   await step('Ajan: dosya okur (onaysız), oluşturur ve düzenler (onaylı) — kabul testleri 3, 4, 5', async () => {
@@ -297,7 +310,15 @@ try {
     for (const tool of ['Oluştur: notlar/hello.txt', 'Düzenle: notlar/hello.txt']) {
       const card = page.locator('[data-testid="tool-card"][data-status="pending_approval"]')
       await card.getByText(tool).waitFor({ timeout: 10000 })
-      if (tool.startsWith('Oluştur')) await page.screenshot({ path: path.join(shots, '06-approval.png') })
+      if (tool.startsWith('Oluştur')) {
+        await page.screenshot({ path: path.join(shots, '06-approval.png') })
+        // Ajan çalışırken yazma kutusu boştaki düzeni korur: denetimler tek satırda, ek düğmeler satırı bölmez
+        await page.getByTestId('send-now').waitFor()
+        const tops = await page.getByTestId('composer-controls').evaluate((el) => [...el.children].map((c) => Math.round(c.getBoundingClientRect().top)))
+        // Düğme yükseklikleri (h-7/h-8) birkaç piksellik fark yaratır; ikinci satır ≥ 28 px aşağıda olurdu
+        assert.ok(Math.max(...tops) - Math.min(...tops) < 12, `çalışırken denetimler tek satırda olmalı: ${tops.join(',')}`)
+        await page.getByTestId('composer-controls').locator('xpath=../..').screenshot({ path: path.join(shots, '06b-composer-running.png') })
+      }
       await card.getByRole('button', { name: 'Onayla', exact: true }).click()
     }
     const content = await import('node:fs').then((fs) => {
@@ -1252,6 +1273,13 @@ try {
     await page.getByTestId('pull-progress').waitFor({ timeout: 5000 })
     const pulledRow = mgr.getByTestId('local-model-row').filter({ hasText: 'gemma4:e4b' })
     await pulledRow.waitFor({ timeout: 15000 })
+    // Önerilen modeller: kurulu olan "Kurulu" görünür; diğeri tek tıkla indirilir ve kurulu listeye düşer
+    const catalog = mgr.getByTestId('model-catalog')
+    await catalog.getByTestId('catalog-model-row').filter({ hasText: 'gemma4:e4b' }).getByText('Kurulu').waitFor({ timeout: 5000 })
+    await catalog.getByTestId('catalog-model-row').filter({ hasText: 'qwen3:8b' }).getByTestId('catalog-pull').click()
+    await mgr.getByTestId('local-model-row').filter({ hasText: 'qwen3:8b' }).waitFor({ timeout: 15000 })
+    assert.ok(mock.requests.some((r) => r.url === '/api/pull' && (r.body as { model?: string }).model === 'qwen3:8b'), 'katalogdan indirme isteği gitmeli')
+    await catalog.getByTestId('catalog-model-row').filter({ hasText: 'qwen3:8b' }).getByText('Kurulu').waitFor({ timeout: 5000 })
     await page.screenshot({ path: path.join(shots, '30-local-models.png') })
 
     // Silme: geçersiz ad IPC'de reddedilir; arayüzde ad birebir yazılmadan düğme pasif

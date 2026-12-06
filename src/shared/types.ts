@@ -188,6 +188,8 @@ export interface MessageMeta {
   costUsd?: number
   finishReason?: string
   error?: string
+  /** Hata bir kullanım sınırıysa (ücretsiz kota/hız sınırı): sohbette kırmızı hata yerine sıfırlanma zamanlı uyarı */
+  limit?: { kind: 'daily' | 'weekly' | 'rate'; resetAt: number | null }
   cancelled?: boolean
   /** Merkezi Orchestrator kaydı (Aşama 10.4) */
   orchestrationId?: string
@@ -201,6 +203,8 @@ export interface MessageMeta {
   attachments?: string[]
   /** user: ajan çalışırken araya giren mesaj */
   interjection?: boolean
+  /** user: kullanıcının değil CodePartner'ın eklediği otomatik yönlendirme (sohbette not olarak gösterilir) */
+  autoNote?: boolean
   /** user: kullanıcının eklediği dosyalar (resim, PDF, Word, metin) — belge metinleri `content` içine eklenir */
   userAttachments?: ChatAttachment[]
   /** user: kullanıcının yazdığı metin (belge metinleri eklenmeden önce; sohbette bu gösterilir) */

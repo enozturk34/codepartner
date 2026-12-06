@@ -36,7 +36,7 @@ function Meta({ m }: { m: ModelInfo }) {
   const priced = m.providerId === 'openrouter' && !m.free && !!m.pricing
   // 2.1: bu modelle yapılmış görevler varsa gerçekleşen maliyet (katalog fiyatı yalnızca tahmindir)
   const h = historyOf(useModelHistory(), m.providerId, m.id)
-  const real = h && m.providerId !== 'ollama' && m.providerId !== 'lmstudio' ? (h.costPerCompletedTask ?? h.avgCostUsd) : null
+  const real = h && !m.free && m.providerId !== 'ollama' && m.providerId !== 'lmstudio' ? (h.costPerCompletedTask ?? h.avgCostUsd) : null
   const title = [priced ? t('chat2.ModelPicker.priceTitle') : null, h ? t('chat2.ModelPicker.historyTitle', { n: h.tasks, cache: h.cacheHitRate !== null ? `%${Math.round(h.cacheHitRate * 100)}` : '—' }) : null].filter(Boolean).join('\n')
   return (
     <span className="shrink-0 text-[11px] text-subtle" title={title || undefined}>
@@ -166,7 +166,7 @@ function OpenRouterEffortPicker({ current, compact }: { current: ModelRef; compa
       <MenuTrigger asChild>
         <button
           data-testid="effort-picker"
-          className={cn('flex items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7' : 'h-8')}
+          className={cn('flex items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7' : 'h-8')}
           title={t('chat2.ModelPicker.orEffortTitle')}
         >
           <Brain className="size-3.5 shrink-0 text-accent" />
@@ -196,7 +196,7 @@ function LocalEffortPicker({ current, compact }: { current: ModelRef; compact?: 
         type="button"
         disabled
         data-testid="effort-picker"
-        className={cn('flex items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] opacity-50 cursor-not-allowed', compact ? 'h-7' : 'h-8')}
+        className={cn('flex items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-panel-2 px-2 text-[12px] opacity-50 cursor-not-allowed', compact ? 'h-7' : 'h-8')}
         title={t('chat2.ModelPicker.noEffortTitle')}
       >
         <Brain className="size-3.5 shrink-0 text-subtle" />
@@ -209,7 +209,7 @@ function LocalEffortPicker({ current, compact }: { current: ModelRef; compact?: 
       <MenuTrigger asChild>
         <button
           data-testid="effort-picker"
-          className={cn('flex items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7' : 'h-8')}
+          className={cn('flex items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7' : 'h-8')}
           title={t('chat2.ModelPicker.localEffortTitle')}
         >
           <Brain className="size-3.5 shrink-0 text-accent" />
@@ -248,7 +248,7 @@ function ClaudeEffortPicker({ current, compact }: { current: ModelRef | null; co
       <MenuTrigger asChild>
         <button
           data-testid="effort-picker"
-          className={cn('flex items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7' : 'h-8')}
+          className={cn('flex items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7' : 'h-8')}
           title={supported ? t('chat2.ModelPicker.claudeEffortTitle') : t('chat2.ModelPicker.claudeEffortUnsupportedTitle')}
         >
           <Brain className="size-3.5 shrink-0 text-accent" />
@@ -292,7 +292,7 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
   const or = statuses.find((s) => s.kind === 'openrouter') ?? null
   const otherCloud = statuses.filter((s) => s.locality === 'cloud' && s.kind !== 'openrouter')
 
-  // OpenRouter: son kullanılan 5 model (seçili model her zaman listede)
+  // OpenRouter: son kullanılan 10 model (seçili model her zaman listede)
   const orRecent = useMemo(() => {
     const refs = [
       ...(current?.providerId === 'openrouter' ? [current] : []),
@@ -302,7 +302,7 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
     const seen = new Set<string>()
     const out: ModelInfo[] = []
     for (const r of refs) {
-      if (seen.has(r.modelId) || out.length >= 5) continue
+      if (seen.has(r.modelId) || out.length >= 10) continue
       seen.add(r.modelId)
       const info = orCatalog?.find((m) => m.id === r.modelId) ?? or?.models.find((m) => m.id === r.modelId)
       if (info) out.push(info)
@@ -324,8 +324,9 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
       <MenuTrigger asChild>
         <button
           data-testid="model-picker"
-          className={cn('flex max-w-[280px] items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7' : 'h-8')}
-          title={missing ? t('chat2.ModelPicker.missingTitle') : cloud ? t('chat2.ModelPicker.cloudTitle') : t('chat2.ModelPicker.changeTitle')}
+          className={cn('flex items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-panel-2 px-2 text-[12px] hover:border-border-strong', compact ? 'h-7 min-w-[88px] max-w-[200px] shrink' : 'h-8 max-w-[280px]')}
+          title={(current ? `${label}
+` : '') + (missing ? t('chat2.ModelPicker.missingTitle') : cloud ? t('chat2.ModelPicker.cloudTitle') : t('chat2.ModelPicker.changeTitle'))}
         >
           {missing ? <AlertCircle className="size-3.5 shrink-0 text-warning" /> : cloud ? <Cloud className="size-3.5 shrink-0 text-warning" /> : <Cpu className="size-3.5 shrink-0 text-accent" />}
           <span className={cn('truncate', !current && 'text-muted')}>{label}</span>

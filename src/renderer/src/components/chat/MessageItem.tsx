@@ -1,7 +1,8 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { AlertTriangle, ArrowUpCircle, Check, ChevronRight, Copy, GitBranch, Loader2, Square, Volume2 } from 'lucide-react'
+import { AlertTriangle, ArrowUpCircle, Check, ChevronRight, Clock, Copy, GitBranch, Loader2, Square, Volume2 } from 'lucide-react'
+import { parseLimitNotice, type LimitNotice } from '@shared/limit-notice'
 import type { Message, ToolCallView } from '@shared/types'
 import { cn } from '../../lib/utils'
 import { ToolCallCard } from './ToolCallCard'
@@ -11,7 +12,7 @@ import { useApp } from '../../stores/app'
 import { useChat } from '../../stores/chat'
 import { useSpeech } from '../../stores/speech'
 import { AttachmentChip } from './AttachmentChip'
-import { t, useT } from '../../lib/i18n'
+import { t, useLang, useT } from '../../lib/i18n'
 
 /** Panoya yazar; Clipboard API reddedilirse (izin/odak) gizli textarea + execCommand ile yeniden dener. */
 export async function copyText(text: string): Promise<boolean> {
@@ -136,6 +137,13 @@ export function UserMessage({ m }: { m: Message }) {
   const atts = m.meta?.userAttachments ?? []
   // Ekli mesajda belge metinleri içerikte saklanır; sohbette yalnızca kullanıcının yazdığı metin gösterilir
   const text = atts.length ? (m.meta?.displayText ?? '') : m.content
+  if (m.meta?.autoNote) {
+    return (
+      <div data-testid="auto-note" className="mt-3 flex items-center gap-1.5 text-[12px] text-subtle" title={m.content}>
+        <ArrowUpCircle className="size-3.5 shrink-0" /> {t('chat1.MessageItem.autoNote')}
+      </div>
+    )
+  }
   return (
     <div className="mt-4 flex flex-col items-end gap-1 first:mt-0">
       {m.meta?.interjection && <span className="text-[11px] text-subtle">{t('chat1.MessageItem.interjection')}</span>}
@@ -280,7 +288,9 @@ export function AssistantMessage({ m, tools }: { m: Message; tools?: Record<stri
           <Square className="size-3" /> {t('chat1.MessageItem.cancelled')}
         </div>
       )}
-      {meta?.error && (
+      {meta?.error && (meta.limit ?? parseLimitNotice(meta.error, m.createdAt || Date.now())) ? (
+        <LimitNoticeBox notice={(meta.limit ?? parseLimitNotice(meta.error, m.createdAt || Date.now()))!} detail={meta.error} />
+      ) : meta?.error && (
         <div className="selectable mt-2 flex gap-2 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-[12.5px] text-danger">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <span className="whitespace-pre-wrap break-all font-mono">{meta.error}</span>
@@ -322,6 +332,32 @@ export function StreamingMessage({ text: raw, reasoning }: { text: string; reaso
           </div>
         )
       )}
+    </div>
+  )
+}
+
+/** Sağlayıcı kullanım sınırı (429): hata yerine ne zaman sıfırlanacağını söyleyen uyarı; ham yanıt katlanmış ayrıntıda */
+function LimitNoticeBox({ notice, detail }: { notice: LimitNotice; detail: string }) {
+  const t = useT()
+  const when = notice.resetAt
+    ? new Date(notice.resetAt).toLocaleString(useLang.getState().lang === 'en' ? 'en-GB' : 'tr-TR', { dateStyle: 'short', timeStyle: 'short' })
+    : null
+  const title = notice.kind === 'daily' ? t('chat1.limit.daily') : notice.kind === 'weekly' ? t('chat1.limit.weekly') : t('chat1.limit.rate')
+  return (
+    <div data-testid="limit-notice" className="mt-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12.5px] text-warning">
+      <div className="flex gap-2">
+        <Clock className="mt-0.5 size-4 shrink-0" />
+        <div className="min-w-0">
+          <div className="font-medium">{title}</div>
+          <div className="text-fg/80">
+            {when ? t('chat1.limit.resetAt', { time: when }) : t('chat1.limit.resetSoon')} {t('chat1.limit.hint')}
+          </div>
+          <details className="mt-1 text-[11.5px] text-subtle">
+            <summary className="cursor-pointer select-none">{t('chat1.limit.details')}</summary>
+            <span className="selectable whitespace-pre-wrap break-all font-mono">{detail}</span>
+          </details>
+        </div>
+      </div>
     </div>
   )
 }

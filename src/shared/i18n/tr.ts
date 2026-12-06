@@ -148,7 +148,7 @@ export const trBase = {
   'settings.agent.compact': 'Otomatik bağlam sıkıştırma',
   'settings.agent.compactDesc': 'Konuşma modelin bağlam bütçesinin bu oranını aşınca eski turlar LLM ile özetlenir. Kapalıyken eski araç çıktıları kısaltılır ve en eski turlar çıkarılır.',
   'settings.agent.cloudMax': 'Bulut modeli çıktı sınırı',
-  'settings.agent.cloudMaxDesc': 'Bulut (ücretli olabilen) modellerin tek yanıtta üretebileceği en fazla token. Takılıp çok uzun yanıt üreten bir modelin beklenmedik ücret çıkarmasını önler; modelin kendi sınırı daha küçükse o geçerlidir. Yanıt sınırda kesilirse sohbette uyarı görünür. Yerel modellere uygulanmaz.',
+  'settings.agent.cloudMaxDesc': 'Bulut (ücretli olabilen) modellerin tek yanıtta üretebileceği en fazla token. Takılıp çok uzun yanıt üreten bir modelin beklenmedik ücret çıkarmasını önler; modelin kendi sınırı daha küçükse o geçerlidir. Yanıt sınırda kesilirse sohbette uyarı görünür. Yerel ve ücretsiz bulut modellerine uygulanmaz; onlarda modelin kendi üst sınırı kullanılır.',
   'settings.agent.temperature': 'Sıcaklık (temperature)',
   'settings.agent.temperatureDesc': 'Düşük değerler daha tutarlı kod üretir.',
 

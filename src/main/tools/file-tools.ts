@@ -261,6 +261,24 @@ const writeFileTool = defineTool({
   }
 })
 
+// 2.1: büyük dosyalar parça parça yazılır (tek çağrıda yazılan içerik modelin çıktı sınırında kesilmesin)
+const appendFile = defineTool({
+  name: 'append_file',
+  description:
+    'Dosyanın sonuna içerik ekler (dosya yoksa oluşturur). Büyük dosyaları parçalar halinde yazmak için: önce create_file ile ilk bölümü, sonra append_file ile kalan bölümleri sırayla ekleyin. Satır sonlarını içerikte kendiniz verin.',
+  category: 'file',
+  schema: z.object({ path: relPath, content: z.string().min(1).max(5_000_000) }),
+  risk: (a, c) => writeRisk(c, a.path),
+  summarize: (a) => `Ekle: ${a.path}`,
+  async execute(a, ctx) {
+    const { abs, rel } = resolve(ctx, a.path)
+    const before = existsSync(abs) ? await readText(abs) : null
+    const after = (before ?? '') + a.content
+    await atomicWrite(abs, after)
+    return changeResult(ctx, `${rel} ${before === null ? 'oluşturuldu' : 'sonuna eklendi'} (toplam ${after.split(/\r?\n/).length} satır).`, rel, before === null ? 'create' : 'modify', before, after)
+  }
+})
+
 const editFile = defineTool({
   name: 'edit_file',
   description:
@@ -438,6 +456,7 @@ export const FILE_TOOLS: ToolDefinition[] = [
   searchInFiles,
   createFile,
   writeFileTool,
+  appendFile,
   editFile,
   applyPatchTool,
   deleteFile,

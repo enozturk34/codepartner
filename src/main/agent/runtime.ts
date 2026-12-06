@@ -2,6 +2,7 @@
 // Döngü: bağlam hazırla → LLM (stream) → araç çağrıları → doğrula (Zod) → izin (PermissionEngine)
 // → gerekirse kullanıcı onayı → çalıştır → sonucu modele geri ver → … → nihai rapor.
 // Araç çağrısı ÜRETİMİ (model) ile ÇALIŞTIRMA kararı (bu sınıf + PermissionEngine) ayrıdır.
+import { parseLimitNotice, type LimitNotice } from '@shared/limit-notice'
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
@@ -137,16 +138,26 @@ const log = createLogger('agent')
 export const DEFAULT_TITLE = 'Yeni sohbet'
 const MAX_TOOL_OUTPUT_FOR_MODEL = 40_000
 const DEFAULT_CONTEXT = 32_768
+/** Çıktı sınırında kesilen metin yanıtından sonra en fazla kaç kez otomatik "parçalı yaz" yönlendirmesi yapılır */
+const CAP_NUDGES = 2
 
 export type StreamFn = (opts: Parameters<typeof streamChat>[0]) => AsyncIterable<ProviderChatEvent>
 
 export class AgentError extends Error {
   constructor(
     message: string,
-    readonly code: string
+    readonly code: string,
+    /** Kullanım sınırı hatası: sohbette sıfırlanma zamanlı uyarı olarak gösterilir */
+    readonly limit?: LimitNotice
   ) {
     super(message)
   }
+}
+
+/** Hata mesajına eklenecek kullanım sınırı bilgisi (yapısal; yoksa sağlayıcı yanıtından ayrıştırılır) */
+const limitOf = (err: unknown, message: string): { limit?: LimitNotice } => {
+  const limit = (err instanceof AgentError && err.limit) || parseLimitNotice(message)
+  return limit ? { limit } : {}
 }
 
 interface Run {
@@ -468,8 +479,15 @@ export class AgentRuntime {
    * küçükse o. Yerel modeller (ücret yok) ve 0 ayarı → sınır yok (null).
    */
   private async outputCap(ref: ModelRef): Promise<number | null> {
+    return (await this.outputCapInfo(ref))?.cap ?? null
+  }
+
+  /**
+   * Çıktı sınırı ve kaynağı. Ücretsiz bulut modellerinde ($0 / :free) sınırın amacı olan beklenmedik ücret oluşmaz:
+   * ayardaki tavan uygulanmaz, modelin katalogdaki üst sınırı kullanılır (yoksa sınır yok).
+   */
+  private async outputCapInfo(ref: ModelRef): Promise<{ cap: number; source: 'setting' | 'model' } | null> {
     const limit = this.d.settings.get().agent.cloudMaxOutputTokens
-    if (!limit) return null
     let cloud = false
     try {
       cloud = this.d.providers.resolve(ref.providerId).locality === 'cloud'
@@ -478,8 +496,10 @@ export class AgentRuntime {
     }
     if (!cloud) return null
     const m = await this.d.catalog.find(ref).catch(() => null)
-    const modelMax = m?.capabilities.maxOutputTokens
-    return modelMax && modelMax > 0 ? Math.min(limit, modelMax) : limit
+    const modelMax = m?.capabilities.maxOutputTokens && m.capabilities.maxOutputTokens > 0 ? m.capabilities.maxOutputTokens : null
+    if (m?.free || /:free$/i.test(ref.modelId)) return modelMax ? { cap: modelMax, source: 'model' } : null
+    if (!limit) return null
+    return modelMax && modelMax < limit ? { cap: modelMax, source: 'model' } : { cap: limit, source: 'setting' }
   }
 
   /**
@@ -1039,7 +1059,7 @@ export class AgentRuntime {
         this.d.emit({ type: 'done', sessionId, requestId: run.requestId, message })
       } catch (err) {
         const error = err instanceof Error ? err.message : String(err)
-        const message = repos.messages.add(sessionId, 'assistant', '', run.controller.signal.aborted ? { cancelled: true } : { error })
+        const message = repos.messages.add(sessionId, 'assistant', '', run.controller.signal.aborted ? { cancelled: true } : { error, ...limitOf(err, error) })
         if (run.controller.signal.aborted) this.d.emit({ type: 'done', sessionId, requestId: run.requestId, message })
         else this.d.emit({ type: 'error', sessionId, requestId: run.requestId, error, message })
       } finally {
@@ -1282,7 +1302,7 @@ export class AgentRuntime {
       log.error('ajan hatası', error)
       let message: Message | null = null
       try {
-        message = repos.messages.add(sessionId, 'assistant', run.partial, { ...run.lastMeta, error })
+        message = repos.messages.add(sessionId, 'assistant', run.partial, { ...run.lastMeta, error, ...limitOf(err, error) })
       } catch (dbErr) {
         log.error('hata mesajı kaydedilemedi', dbErr)
       }
@@ -1503,6 +1523,7 @@ export class AgentRuntime {
     let step = 0
     // 2.1: değişmemiş dosyanın kısa süre içinde tekrar okunması modele yeniden gönderilmez (read-dedupe.ts)
     const dedupe = new ReadDedupe()
+    let capNudges = 0
     for (step = 1; ; step++) {
       if (signal.aborted) break
       if (main) run.step = step
@@ -1698,7 +1719,8 @@ export class AgentRuntime {
             }
             throw new AgentError(
               mt('mm3.err.freeQuota', { provider: providerId, reset: formatResetTime(quota.resetAt) }),
-              'FREE_QUOTA_EXHAUSTED'
+              'FREE_QUOTA_EXHAUSTED',
+              { kind: 'daily', resetAt: quota.resetAt }
             )
           }
         }
@@ -1725,14 +1747,28 @@ export class AgentRuntime {
       }
       // 1.0.1: bulut modelinin yanıtı çıktı sınırında kesildiyse kullanıcı sessizce yarım yanıtla bırakılmaz
       if (finishReason === 'length' && provider.locality === 'cloud') {
-        const cap = await this.outputCap({ providerId, modelId })
-        content += `${content ? '\n\n' : ''}> ⚠️ ${cap ? mt('mm3.chat.outputCapped', { cap: cap.toLocaleString(currentLang() === 'en' ? 'en-US' : 'tr-TR') }) : mt('mm3.chat.outputCappedNoLimit')}`
+        const info = await this.outputCapInfo({ providerId, modelId })
+        const n = info?.cap.toLocaleString(currentLang() === 'en' ? 'en-US' : 'tr-TR')
+        content += `${content ? '\n\n' : ''}> ⚠️ ${!info ? mt('mm3.chat.outputCappedNoLimit') : info.source === 'model' ? mt('mm3.chat.outputCappedModel', { cap: n! }) : mt('mm3.chat.outputCapped', { cap: n! })}`
       }
+      // 2.1: yanıt çıktı sınırında kesildiyse son araç çağrısının argümanları yarım kalmıştır: çalıştırılmaz, modele
+      // parçalı yazması söylenir. Araç çağrısı yoksa (içerik metne yazıldı) en fazla CAP_NUDGES kez yönlendirilip devam edilir.
+      const cut = finishReason === 'length'
+      const cutCall = cut && calls.length ? calls[calls.length - 1]! : null
+      const capTokens = cut ? ((await this.outputCapInfo({ providerId, modelId }))?.cap ?? null) : null
+      const chunk = Math.max(1000, Math.floor((capTokens ?? 8000) * 0.5)).toLocaleString(currentLang() === 'en' ? 'en-US' : 'tr-TR')
       if (calls.length) meta.toolCalls = calls
       this.setStatus(h, 'running', { currentAction: null })
 
       const assistant = repos.messages.add(sid, 'assistant', content, meta)
       if (main) run.partial = ''
+      if (cut && !calls.length && !parseErrors.length && capNudges < CAP_NUDGES && !signal.aborted) {
+        capNudges++
+        if (main) this.d.emit({ type: 'message', sessionId: run.sessionId, requestId, message: assistant })
+        const note = repos.messages.add(sid, 'user', mt('mm3.chat.capNudgeText', { chunk }), { interjection: true, autoNote: true })
+        if (main) this.d.emit({ type: 'message', sessionId: run.sessionId, requestId, message: note })
+        continue
+      }
       if (!calls.length && !parseErrors.length) {
         final = assistant
         break
@@ -1764,6 +1800,10 @@ export class AgentRuntime {
       } else {
         for (const call of calls) {
           if (signal.aborted) break
+          if (call === cutCall) {
+            persist(call, { output: mt('mm3.chat.capCutCall', { chunk }), isError: true })
+            continue
+          }
           persist(call, await this.runTool(run, call, assistant.id, toolCtx, scope))
         }
       }

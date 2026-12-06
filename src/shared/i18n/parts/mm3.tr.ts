@@ -35,6 +35,7 @@ export const mm3Tr = {
   "mm3.err.freeQuota": "{provider} günlük ücretsiz model kotası doldu (tüm :free modeller için ortak) ve geçilebilecek uygun bir yedek model bulunamadı. Kota yaklaşık {reset} tarihinde sıfırlanır. Seçenekler: OpenRouter hesabına kredi ekleyip ücretli bir model seçin, Ollama'ya yerel bir model (ör. gemma4:12b) kurup seçin ya da sıfırlanmayı bekleyin.",
   "mm3.err.contextLimit": "Model bağlam sınırına ulaştı ({model}): {msg}. Sohbeti sıkıştırın (Bağlamı sıkıştır) veya daha geniş bağlamlı bir model seçin.",
   "mm3.chat.outputCapped": "Yanıt, bulut modeli çıktı sınırında ({cap} token) kesildi. \"Devam et\" yazabilir ya da Ayarlar → Agent ayarları → \"Bulut modeli çıktı sınırı\"nı artırabilirsiniz.",
+  "mm3.chat.outputCappedModel": "Yanıt, modelin kendi çıktı üst sınırında ({cap} token) kesildi. \"Devam et\" yazarak sürdürebilirsiniz.",
   "mm3.chat.outputCappedNoLimit": "Yanıt, bulut modeli çıktı sınırında kesildi. \"Devam et\" yazabilir ya da Ayarlar → Agent ayarları → \"Bulut modeli çıktı sınırı\"nı artırabilirsiniz.",
   "mm3.err.manualPin": "Manual mod: bu görev için seçili yetenek \"{pin}\"; \"{cap}\" kullanılamaz (seçim kendiliğinden değiştirilmez).",
   "mm3.err.claudeBackendUnavailable": "Claude Agent arka ucu bu kurulumda kullanılamıyor.",
@@ -83,5 +84,7 @@ export const mm3Tr = {
   "mm3.err.centralUnavailable": "Merkezi model bulunamadı veya şu an kullanılamıyor: {model}. Ayarlar → Merkezi Orchestrator'dan başka bir model seçin.",
   "mm3.err.budgetCentral": "Bütçe sınırı aşıldığı için merkezi model çağrısı yapılmadı.",
   "mm3.err.claudeCentral": "Claude merkezi model hatası ({subtype}): {content}",
-  "mm3.err.busyCompress": "Ajan çalışırken elle sıkıştırma yapılamaz."
+  "mm3.err.busyCompress": "Ajan çalışırken elle sıkıştırma yapılamaz.",
+  "mm3.chat.capCutCall": "Yanıtın çıktı sınırında kesildi; bu araç çağrısının içeriği yarım kaldığı için ÇALIŞTIRILMADI. Dosyayı parçalara bölerek yeniden yaz: önce create_file (veya write_file) ile ilk bölümü, ardından append_file ile kalan bölümleri sırayla ekle. Her çağrının içeriği yaklaşık {chunk} token'ı geçmesin.",
+  "mm3.chat.capNudgeText": "[CodePartner notu — kullanıcı mesajı değildir] Önceki yanıtın çıktı sınırında kesildi. Dosya içeriğini sohbet yanıtına yazma; create_file ve append_file araçlarıyla dosyaya parçalar halinde yaz (her parça yaklaşık {chunk} token'ı geçmesin). Kaldığın yerden devam et.",
 }

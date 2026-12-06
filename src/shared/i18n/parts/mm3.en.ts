@@ -36,6 +36,7 @@ export const mm3En: Record<keyof typeof mm3Tr, string> = {
   "mm3.err.freeQuota": "The daily free model quota for {provider} is used up (shared by all :free models) and no suitable fallback model was found. The quota resets around {reset}. Options: add credit to your OpenRouter account and pick a paid model, install and select a local model in Ollama (e.g. gemma4:12b), or wait for the reset.",
   "mm3.err.contextLimit": "The model reached its context limit ({model}): {msg}. Compress the chat (Compress context) or choose a model with a larger context window.",
   "mm3.chat.outputCapped": "The reply was cut off at the cloud model output limit ({cap} tokens). You can type \"Continue\" or raise Settings → Agent settings → \"Cloud model output limit\".",
+  "mm3.chat.outputCappedModel": "The reply was cut off at the model's own output limit ({cap} tokens). Type \"continue\" to resume.",
   "mm3.chat.outputCappedNoLimit": "The reply was cut off at the cloud model output limit. You can type \"Continue\" or raise Settings → Agent settings → \"Cloud model output limit\".",
   "mm3.err.manualPin": "Manual mode: the capability selected for this task is \"{pin}\"; \"{cap}\" cannot be used (the selection is never changed automatically).",
   "mm3.err.claudeBackendUnavailable": "The Claude Agent backend is not available in this installation.",
@@ -84,5 +85,7 @@ export const mm3En: Record<keyof typeof mm3Tr, string> = {
   "mm3.err.centralUnavailable": "The central model was not found or is currently unavailable: {model}. Choose another model under Settings → Central Orchestrator.",
   "mm3.err.budgetCentral": "The budget limit was exceeded, so the central model call was not made.",
   "mm3.err.claudeCentral": "Claude central model error ({subtype}): {content}",
-  "mm3.err.busyCompress": "Manual compression is not possible while the agent is running."
+  "mm3.err.busyCompress": "Manual compression is not possible while the agent is running.",
+  "mm3.chat.capCutCall": "Your reply was cut off at the output limit; this tool call's content was incomplete, so it was NOT executed. Rewrite the file in parts: first the opening part with create_file (or write_file), then the remaining parts in order with append_file. Keep each call's content under about {chunk} tokens.",
+  "mm3.chat.capNudgeText": "[CodePartner note — not a user message] Your previous reply was cut off at the output limit. Do not write file contents into the chat reply; write the file in parts with create_file and append_file (each part under about {chunk} tokens). Continue where you left off.",
 }

@@ -104,7 +104,7 @@ export function Dialog({
             </RDialog.Close>
           </div>
           {children}
-          {footer && <div className="mt-5 flex justify-end gap-2">{footer}</div>}
+          {footer && <div className="mt-5 flex flex-wrap justify-end gap-2">{footer}</div>}
         </RDialog.Content>
       </RDialog.Portal>
     </RDialog.Root>

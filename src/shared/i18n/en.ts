@@ -149,7 +149,7 @@ const base: Record<keyof typeof trBase, string> = {
   'settings.agent.compact': 'Automatic context compaction',
   'settings.agent.compactDesc': "When the conversation exceeds this ratio of the model's context budget, older turns are summarized by the LLM. When off, old tool outputs are shortened and the oldest turns are dropped.",
   'settings.agent.cloudMax': 'Cloud model output limit',
-  'settings.agent.cloudMaxDesc': "The maximum number of tokens cloud (possibly paid) models can produce in a single response. Prevents a stuck model that produces a very long response from causing unexpected charges; if the model's own limit is smaller, that one applies. If a response is cut off at the limit, a warning appears in the chat. Not applied to local models.",
+  'settings.agent.cloudMaxDesc': "The maximum number of tokens cloud (possibly paid) models can produce in a single response. Prevents a stuck model that produces a very long response from causing unexpected charges; if the model's own limit is smaller, that one applies. If a response is cut off at the limit, a warning appears in the chat. Not applied to local or free cloud models; they use the model's own limit.",
   'settings.agent.temperature': 'Temperature',
   'settings.agent.temperatureDesc': 'Lower values produce more consistent code.',
 

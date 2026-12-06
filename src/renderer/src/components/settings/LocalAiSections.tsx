@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Download, Loader2, Play, Power, PowerOff, RefreshCw, Trash2, X } from 'lucide-react'
 import type { LocalAiStatus, OllamaPullProgress, TtsResult, TtsStyle, VoiceStatus } from '@shared/types'
 import { TTS_STYLES } from '@shared/types'
+import { LOCAL_MODEL_CATALOG, localModelFit, type LocalModelFit, type LocalModelUse } from '@shared/local-model-catalog'
 import { call, errorMessage, subscribe } from '../../lib/api'
 import { cn, formatBytes } from '../../lib/utils'
 import { t as tt, useLang, useT, type MessageKey } from '../../lib/i18n'
@@ -35,6 +36,18 @@ function VramBar({ total, used }: { total: number; used: number }) {
       <div className={cn('h-full', pct > 90 ? 'bg-danger' : pct > 70 ? 'bg-warn' : 'bg-accent')} style={{ width: `${pct}%` }} />
     </div>
   )
+}
+
+const USE_LABEL: Record<LocalModelUse, MessageKey> = {
+  general: 'set1.Local.use.general',
+  vision: 'set1.Local.use.vision',
+  code: 'set1.Local.use.code',
+  reasoning: 'set1.Local.use.reasoning'
+}
+const FIT_BADGE: Record<LocalModelFit, { tone: 'ok' | 'warn'; label: MessageKey; tip: MessageKey }> = {
+  gpu: { tone: 'ok', label: 'set1.Local.fit.gpu', tip: 'set1.Local.fit.gpuTip' },
+  partial: { tone: 'warn', label: 'set1.Local.fit.partial', tip: 'set1.Local.fit.partialTip' },
+  cpu: { tone: 'warn', label: 'set1.Local.fit.cpu', tip: 'set1.Local.fit.cpuTip' }
 }
 
 const pctOf = (p: OllamaPullProgress | undefined): number | null => (p?.total && p.completed !== null ? Math.round((p.completed / p.total) * 100) : null)
@@ -86,6 +99,14 @@ export function LocalModelManager() {
     } finally {
       setBusy(null)
     }
+  }
+
+  const startPull = (name: string): void => {
+    void call('localAi:pull', { name })
+      .then((r) => {
+        if (r.started) setPulls((p) => ({ ...p, [name]: { status: t('set1.Local.starting'), digest: null, total: null, completed: null, error: null } }))
+      })
+      .catch((e) => toast.error(errorMessage(e)))
   }
 
   const gpu = st?.gpus[0]
@@ -141,14 +162,7 @@ export function LocalModelManager() {
             <Button
               data-testid="pull-start"
               disabled={!pullName.trim() || !!pulls[pullName.trim()]}
-              onClick={() => {
-                const name = pullName.trim()
-                void call('localAi:pull', { name })
-                  .then((r) => {
-                    if (r.started) setPulls((p) => ({ ...p, [name]: { status: t('set1.Local.starting'), digest: null, total: null, completed: null, error: null } }))
-                  })
-                  .catch((e) => toast.error(errorMessage(e)))
-              }}
+              onClick={() => startPull(pullName.trim())}
             >
               <Download /> {t('set1.Local.pull')}
             </Button>
@@ -173,7 +187,36 @@ export function LocalModelManager() {
               )}
             </div>
           ))}
-          <div className="mt-3 overflow-hidden rounded-lg border border-border">
+          <div className="mt-4 mb-1 text-[13px] font-semibold">{t('set1.Local.recTitle')}</div>
+          <div className="mb-2 text-[12px] text-muted">{gpu ? t('set1.Local.recDesc', { vram: nf(gpu.totalMB) }) : t('set1.Local.recDescNoGpu')}</div>
+          <div className="overflow-hidden rounded-lg border border-border" data-testid="model-catalog">
+            {LOCAL_MODEL_CATALOG.map((c) => {
+              const installed = st.ollama.models.some((m) => m.name === c.name)
+              const fit = FIT_BADGE[localModelFit(c.sizeGB, gpu?.totalMB ?? null)]
+              return (
+                <div key={c.name} className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5 last:border-b-0" data-testid="catalog-model-row">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-[13px] font-medium">
+                      <span className="font-mono">{c.name}</span>
+                      <Badge tone={fit.tone} title={t(fit.tip)}>
+                        {t(fit.label)}
+                      </Badge>
+                    </div>
+                    <div className="text-[12px] text-muted">{[...c.uses.map((u) => t(USE_LABEL[u])), formatBytes(c.sizeGB * 1e9)].join(' · ')}</div>
+                  </div>
+                  {installed ? (
+                    <Badge tone="ok">{t('set1.Local.installed')}</Badge>
+                  ) : (
+                    <Button size="sm" variant="ghost" data-testid="catalog-pull" disabled={!!pulls[c.name]} onClick={() => startPull(c.name)}>
+                      {pulls[c.name] ? <Loader2 className="animate-spin" /> : <Download />} {t('set1.Local.pull')}
+                    </Button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+          <div className="mt-4 mb-1 text-[13px] font-semibold">{t('set1.Local.installedTitle')}</div>
+          <div className="overflow-hidden rounded-lg border border-border">
             {st.ollama.models.length === 0 && <div className="px-4 py-3 text-[12px] text-muted">{t('set1.Local.noModels')}</div>}
             {st.ollama.models.map((m) => {
               const needMB = m.sizeBytes ? (m.sizeBytes / 1048576) * 1.2 : null

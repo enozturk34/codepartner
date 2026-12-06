@@ -10,6 +10,7 @@ import type { ModelRef } from '@shared/types'
 import type { CandidateScore, RoutingDecision } from '@shared/routing-types'
 import { sameRef } from './select'
 import { currentLang, mt } from '../orchestrator/i18n'
+import { DAILY_QUOTA_RE, nextUtcMidnight, parseResetHeader } from '@shared/limit-notice'
 
 const PROVIDER_FAILURE = /(HTTP\s*(5\d\d|429|404|408)|ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed|ulaşılamadı|could not be reached|zaman aşımı|timeout|timed out|socket hang up|model ['"]?[^'"]*['"]? not found|model bulunamadı|overloaded|rate limit|service unavailable|bad gateway)/i
 
@@ -19,7 +20,6 @@ export function isProviderFailure(message: string): boolean {
 }
 
 /** OpenRouter ücretsiz model GÜNLÜK kotası (hesap bazlı: tüm :free modeller aynı kotayı paylaşır) */
-const DAILY_QUOTA = /free-models-per-day|openrouter_free_tier_daily|free.models?.per.day/i
 
 export interface DailyQuotaInfo {
   /** Kota sıfırlanma zamanı (epoch ms) */
@@ -28,15 +28,8 @@ export interface DailyQuotaInfo {
 
 /** Hata metni günlük ücretsiz kota tükenmesi mi? Sıfırlanma zamanı X-RateLimit-Reset'ten (yoksa sonraki UTC gece yarısı) alınır. */
 export function parseDailyQuota(message: string, now = Date.now()): DailyQuotaInfo | null {
-  if (!DAILY_QUOTA.test(message)) return null
-  const m = /X-RateLimit-Reset"?\s*[:=]\s*"?(\d{9,16})/i.exec(message)
-  let resetAt = m ? Number(m[1]) : NaN
-  if (Number.isFinite(resetAt) && resetAt < 1e11) resetAt *= 1000 // saniye → ms
-  if (!Number.isFinite(resetAt) || resetAt <= now) {
-    const d = new Date(now)
-    resetAt = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)
-  }
-  return { resetAt }
+  if (!DAILY_QUOTA_RE.test(message)) return null
+  return { resetAt: parseResetHeader(message, now) ?? nextUtcMidnight(now) }
 }
 
 /** Kullanıcıya gösterilen sıfırlanma zamanı: Türkiye saati (UTC+3), bilgisayarın saat diliminden bağımsız */

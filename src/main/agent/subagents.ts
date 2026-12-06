@@ -4,7 +4,7 @@ import type { SubagentRole } from '@shared/types'
 
 const READ = ['list_files', 'read_file', 'inspect_file', 'search_files', 'search_in_files']
 const GIT_READ = ['git_status', 'git_diff', 'git_log']
-const WRITE = ['create_file', 'write_file', 'edit_file', 'apply_patch', 'delete_file', 'rename_file', 'move_file', 'create_directory']
+const WRITE = ['create_file', 'write_file', 'append_file', 'edit_file', 'apply_patch', 'delete_file', 'rename_file', 'move_file', 'create_directory']
 const TERMINAL = ['run_command', 'start_terminal_session', 'read_terminal_output', 'send_terminal_input', 'stop_process', 'list_processes']
 /** Medya araçları (Aşama 10.1–10.3); yalnızca ayar açık ve bileşen kuruluysa sunulur (runtime.toolEnabled) */
 const MEDIA = ['text_to_speech', 'generate_image', 'create_video', 'creative_catalog', 'creative_run']

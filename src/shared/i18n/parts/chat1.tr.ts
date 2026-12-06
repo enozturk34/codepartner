@@ -158,5 +158,13 @@ export const chat1Tr = {
   'chat1.store.questionExpired': 'Bu soru artık yanıt beklemiyor.',
   'chat1.store.routerApplied': 'Model yönlendirici: {model} seçildi — {reason}',
   'chat1.store.routerSuggestion': 'Model önerisi: {model}. {reason}',
-  'chat1.store.modelError': 'Model hatası: {error}'
+  'chat1.store.modelError': 'Model hatası: {error}',
+  "chat1.limit.daily": "Ücretsiz modellerin günlük kullanım kotası doldu",
+  "chat1.limit.weekly": "Haftalık kullanım kotası doldu",
+  "chat1.limit.rate": "Kısa süreli istek sınırına takıldı",
+  "chat1.limit.resetAt": "Kota {time} sıfırlanacak.",
+  "chat1.limit.resetSoon": "Sınır kısa süre içinde (genellikle bir dakikada) sıfırlanır.",
+  "chat1.limit.hint": "Bekleyebilir ya da yerel veya ücretli bir modele geçip devam edebilirsiniz.",
+  "chat1.limit.details": "Ayrıntı",
+  "chat1.MessageItem.autoNote": "Yanıt çıktı sınırında kesildi; model dosyayı parçalara bölerek yazmaya yönlendirildi.",
 }

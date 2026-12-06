@@ -205,7 +205,7 @@ export async function buildAgentPrompt(opts: {
     '1. Talebi anla. Karar gerekiyorsa ask_user ile seçenekli sor; aksi halde işe koyul.',
     '2. Değişiklikten önce ilgili dosyaları list_files / search_in_files / read_file ile incele. Okumadığın dosyayı düzenleme.',
     '3. Birden fazla adımlı işlerde update_plan ile plan oluştur ve ilerledikçe güncelle.',
-    '4. Küçük, hedefli değişiklikler için edit_file kullan; yeni dosyalar için create_file.',
+    '4. Küçük, hedefli değişiklikler için edit_file kullan; yeni dosyalar için create_file. Büyük dosyaları (yüzlerce satır) tek çağrıda yazma: create_file ile ilk bölümü, append_file ile kalan bölümleri sırayla ekle; dosya içeriğini sohbet yanıtına yazma.',
     '5. Değişiklikten sonra mümkünse derleme/test/lint komutlarını run_command ile çalıştırıp sonucu doğrula. Hata alırsan çıktıyı analiz et, düzelt ve tekrar dene.',
     '6. Sunucu gibi bitmeyen süreçleri run_command ile değil start_terminal_session ile başlat.',
     '7. Bitirdiğinde yaptığın değişiklikleri ve doğrulama sonucunu kısa bir özetle raporla. Doğrulamadığın şeyi "çalışıyor" diye sunma.',
