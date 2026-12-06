@@ -2,6 +2,26 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
+## 2.1.1
+
+Tarih: 2026-12-06 · Önceki sürüm: 2.1.0 · Kurulum dosyası: `CodePartner-Setup-2.1.1.exe` · Veritabanı şeması: 14 (değişmedi)
+
+### Yerel modeller
+- **Eski konuşmayı ve kalan işleri hatırlama:** Ollama modelleri istekte pencere belirtilmediği için 4096 token ile çalışıyor, uzun sohbet sessizce baştan kesiliyordu; model "devam et" denince ne yapacağını bilemiyordu. Artık pencere açıkça istenir: 12 GB ve üzeri ekran kartında 32K, daha küçükte 16K (Ayarlar → Yerel yapay zekâ → Bağlam penceresi). Sığmayan eski kısım, tamamlanan ve kalan işleri koruyan bir özete dönüştürülür.
+- **Daha az ekran kartı yükü:** Yerel modele yalnızca gereken araçlar gönderilir (dosya, terminal, git, ajan, MCP); tarayıcı, masaüstü ve görsel/ses araçları istek bunları gerektiriyorsa ya da oturumda kullanıldıysa eklenir.
+- **Önerilen modeller:** Ayarlar'da donanıma uygunluğu gösterilen önerilen yerel modeller listesi; tek tıkla indirme.
+
+### Creative Studio
+- **Z-Image Turbo tek tıkla kurulum:** Karttaki "Kur" düğmesi onay sonrası ComfyUI ve modelleri indirir, ilerlemeyi gösterir ve bitince görsel üretimini açar. "Denetle" eksik bileşenleri kırmızı hata yerine kartta listeler; aynı bildirim iki kez gösterilmez.
+
+### Kullanım ve limitler
+- **OpenRouter hesap bakiyesi:** Kullanım ekranında hesabın toplam kalan kredisi gösterilir (anahtar limitinden ayrı).
+- **Anlaşılır limit uyarıları:** Ücretsiz modellerin günlük kotası dolunca sıfırlanma saati; API anahtarı harcama limiti (403) ve yetersiz bakiye (402) için ne yapılacağını söyleyen uyarı (ham hata yerine).
+
+### Ajan ve arayüz
+- **Büyük dosyalar parça parça yazılır:** Çıktı sınırında kesilen dosya yazımı çalıştırılmaz; model `append_file` ile dosyayı bölümler halinde yazmaya yönlendirilir. Ücretsiz bulut modellerinde modelin kendi çıktı sınırı kullanılır.
+- **Yazma kutusu:** Ajan çalışırken düzen değişmez; dar pencerede düğmeler ezilmez. Model seçicide son kullanılan 10 OpenRouter modeli.
+
 ## 2.1.0
 
 Tarih: 2026-12-06 · Önceki sürüm: 2.0.0 (yayından kaldırıldı; düzeltmeleri bu sürümdedir) · Kurulum dosyası: `CodePartner-Setup-2.1.0.exe` · Veritabanı şeması: 14 (kullanım kaydına gerçek sağlayıcı sütunu; otomatik geçiş)
