@@ -17,6 +17,8 @@ let seq = 0
 export const useToasts = create<ToastState>((set, get) => ({
   toasts: [],
   push(kind, text) {
+    // Aynı bildirim zaten ekrandaysa tekrar gösterilmez (art arda gelen aynı hata çift görünmesin)
+    if (get().toasts.some((t) => t.kind === kind && t.text === text)) return
     const id = ++seq
     set({ toasts: [...get().toasts, { id, kind, text }].slice(-4) })
     setTimeout(() => get().dismiss(id), kind === 'error' ? 7000 : 3500)

@@ -275,5 +275,12 @@ export const miscEn: Record<keyof typeof miscTr, string> = {
   'misc.Creative.th.lastError': 'Last error',
   'misc.Creative.th.enabled': 'Enabled',
   'misc.Creative.noGpu': 'No GPU',
-  'misc.Creative.loading': 'Loading…'
+  'misc.Creative.loading': 'Loading…',
+  "misc.Creative.depsMissingToast": "{name}: some components are missing — see the card for what is missing and how to install it.",
+  "misc.Creative.zimageInstall": "Install (~{gb} GB)",
+  "misc.Creative.zimageTitle": "Downloads and installs ComfyUI and the Z-Image Turbo models; image generation is turned on when done",
+  "misc.Creative.zimageConfirm": "ComfyUI + Z-Image Turbo will be downloaded (~{gb} GB, needs an NVIDIA GPU). Continue?",
+  "misc.Creative.zimageStart": "Download and install",
+  "misc.Creative.zimageEnable": "Turn on image generation",
+  "misc.Creative.zimageReady": "Z-Image Turbo is installed and image generation is on.",
 }

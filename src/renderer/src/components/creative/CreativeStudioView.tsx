@@ -16,6 +16,7 @@ import { call, errorMessage, subscribe } from '../../lib/api'
 import { toast } from '../../stores/toast'
 import { cn, relativeTime } from '../../lib/utils'
 import { t as tg, useT } from '../../lib/i18n'
+import { useApp } from '../../stores/app'
 import { Button } from '../ui/button'
 import { Badge, Switch } from '../ui/primitives'
 import { Card } from '../agents/charts'
@@ -66,6 +67,84 @@ function Chip({ children, tone = 'neutral', title }: { children: React.ReactNode
   )
 }
 
+/** Z-Image Turbo: ComfyUI + model kurulumu ve "Görsel üretimi" ayarı doğrudan karttan (Ayarlar'a gitmeden) */
+function ZImageSetup({ c, onDone }: { c: CreativeCapability; onDone(): void }) {
+  const t = useT()
+  const update = useApp((x) => x.updateSettings)
+  const [busy, setBusy] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const [gb, setGb] = useState<number | null>(null)
+  const [progress, setProgress] = useState<string | null>(null)
+  const installed = c.dependencies.find((d) => d.id === 'comfyui')?.ok ?? false
+  const enabled = c.dependencies.find((d) => d.id === 'setting')?.ok ?? false
+  useEffect(() => {
+    void call('image:status')
+      .then((s) => {
+        setGb(s.downloadGB)
+        if (s.installing) setBusy(true)
+      })
+      .catch(() => {})
+    return subscribe('localAi:event', (ev) => {
+      if (ev.type === 'image-download') setProgress(`${ev.name} ${Math.round((ev.done / Math.max(1, ev.total)) * 100)}%`)
+      if (ev.type === 'image-install') setProgress(ev.line.slice(0, 120))
+      if (ev.type === 'image-install-done') {
+        setBusy(false)
+        setProgress(null)
+        if (ev.ok) {
+          // Kurulum bitince görsel üretimi otomatik açılır: kullanıcı ek bir ayar aramak zorunda kalmaz
+          void update({ image: { enabled: true } }).finally(onDone)
+          toast.success(t('misc.Creative.zimageReady'))
+        } else {
+          toast.error(ev.error ?? t('set1.Image.installFailed'))
+          onDone()
+        }
+      }
+    })
+  }, [])
+  if (installed && enabled) return null
+  if (installed)
+    return (
+      <Button size="sm" variant="secondary" data-testid="creative-zimage-enable" onClick={() => void update({ image: { enabled: true } }).then(onDone)}>
+        <CheckCircle2 /> {t('misc.Creative.zimageEnable')}
+      </Button>
+    )
+  if (busy)
+    return (
+      <span className="flex min-w-0 items-center gap-1 text-[11.5px] text-muted" data-testid="creative-zimage-progress">
+        <Loader2 className="size-3.5 shrink-0 animate-spin" /> <span className="truncate">{progress ?? t('misc.Creative.installing')}</span>
+      </span>
+    )
+  if (confirm)
+    return (
+      <span className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+        <span className="text-muted">{t('misc.Creative.zimageConfirm', { gb: gb ?? 16 })}</span>
+        <Button
+          size="sm"
+          variant="primary"
+          data-testid="creative-zimage-confirm"
+          onClick={() => {
+            setConfirm(false)
+            setBusy(true)
+            void call('image:install').catch((e) => {
+              setBusy(false)
+              toast.error(errorMessage(e))
+            })
+          }}
+        >
+          <Download /> {t('misc.Creative.zimageStart')}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+          {t('misc.Creative.cancel')}
+        </Button>
+      </span>
+    )
+  return (
+    <Button size="sm" variant="primary" data-testid="creative-zimage-install" onClick={() => setConfirm(true)} title={t('misc.Creative.zimageTitle')}>
+      <Download /> {t('misc.Creative.zimageInstall', { gb: gb ?? 16 })}
+    </Button>
+  )
+}
+
 function CapabilityCard({ c, onToggle, onChecked }: { c: CreativeCapability; onToggle(v: boolean): void; onChecked(): void }) {
   const t = useT()
   const [open, setOpen] = useState(false)
@@ -87,7 +166,14 @@ function CapabilityCard({ c, onToggle, onChecked }: { c: CreativeCapability; onT
   const check = (deep: boolean): void => {
     setChecking(deep ? 'deep' : 'deps')
     void call('creative:check', { id: c.id, deep })
-      .then((h) => (h.ok ? toast.success(`${c.name}: ${h.detail}`) : toast.error(`${c.name}: ${h.detail}`)))
+      .then((h) => {
+        if (h.ok) toast.success(`${c.name}: ${h.detail}`)
+        // Eksik bağımlılık bir hata değil: kısa uyarı verip eksik listesini (ve kurulum düğmesini) kartta açarız
+        else if (h.level === 'deps') {
+          toast.info(t('misc.Creative.depsMissingToast', { name: c.name }))
+          setOpen(true)
+        } else toast.error(`${c.name}: ${h.detail}`)
+      })
       .catch((e) => toast.error(errorMessage(e)))
       .finally(() => {
         setChecking(null)
@@ -153,6 +239,7 @@ function CapabilityCard({ c, onToggle, onChecked }: { c: CreativeCapability; onT
           <ChevronDown className={cn('size-3.5 transition-transform', !open && '-rotate-90')} /> {t('misc.Creative.deps', { ok: c.dependencies.filter((d) => d.ok).length, total: c.dependencies.length })}
         </button>
         <div className="flex-1" />
+        {adapter && c.id === 'z-image' && <ZImageSetup c={c} onDone={onChecked} />}
         {adapter && installable && (
           <Button size="sm" variant="secondary" data-testid={`creative-install-${c.id}`} disabled={installing || !!checking} onClick={install} title={t('misc.Creative.installTitle')}>
             {installing ? <Loader2 className="animate-spin" /> : <Download />} {installing ? t('misc.Creative.installing') : c.id === 'lemo-opuscar' ? t('misc.Creative.installChrome') : t('misc.Creative.installDeps')}

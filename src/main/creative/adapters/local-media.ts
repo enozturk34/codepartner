@@ -62,8 +62,8 @@ export function zImageAdapter(d: ZImageDeps): CreativeAdapter<typeof zInput> {
           source: 'src/main/image/comfy-install.ts'
         },
         dependencies: [
-          dep('comfyui', 'ComfyUI + Z-Image Turbo kurulumu', installed, installed ? 'kurulu' : 'kurulu değil (Ayarlar → Görsel üretimi → Kur; kullanıcı onayıyla)'),
-          dep('setting', 'Görsel üretimi ayarı', d.enabled(), d.enabled() ? 'açık' : 'kapalı (Ayarlar → Görsel üretimi)')
+          dep('comfyui', 'ComfyUI + Z-Image Turbo kurulumu', installed, installed ? 'kurulu' : 'kurulu değil (karttaki Kur düğmesiyle, kullanıcı onayıyla)'),
+          dep('setting', 'Görsel üretimi ayarı', d.enabled(), d.enabled() ? 'açık' : 'kapalı (karttaki "Görsel üretimini aç" düğmesiyle)')
         ],
         styles: []
       }

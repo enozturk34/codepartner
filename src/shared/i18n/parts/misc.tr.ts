@@ -274,5 +274,12 @@ export const miscTr = {
   'misc.Creative.th.lastError': 'Son hata',
   'misc.Creative.th.enabled': 'Etkin',
   'misc.Creative.noGpu': 'GPU yok',
-  'misc.Creative.loading': 'Yükleniyor…'
+  'misc.Creative.loading': 'Yükleniyor…',
+  "misc.Creative.depsMissingToast": "{name}: bazı bileşenler eksik — eksikler ve kurulum seçeneği kartta gösterildi.",
+  "misc.Creative.zimageInstall": "Kur (~{gb} GB)",
+  "misc.Creative.zimageTitle": "ComfyUI ve Z-Image Turbo modellerini indirip kurar; bitince görsel üretimi açılır",
+  "misc.Creative.zimageConfirm": "ComfyUI + Z-Image Turbo indirilecek (~{gb} GB, NVIDIA GPU gerekir). Devam edilsin mi?",
+  "misc.Creative.zimageStart": "İndir ve kur",
+  "misc.Creative.zimageEnable": "Görsel üretimini aç",
+  "misc.Creative.zimageReady": "Z-Image Turbo kuruldu ve görsel üretimi açıldı.",
 }

@@ -1749,6 +1749,17 @@ try {
     }
     // Görsel düzenleme: entegre yetenek yok ve nedeni yazılı
     assert.match(await page.getByTestId('creative-empty-image_editing').innerText(), /img2img/)
+    // Z-Image: ComfyUI kurulu değilse kartta onaylı kurulum düğmesi; Denetle kırmızı hata değil, eksik listesini açar
+    const zi = caps.find((c) => c.id === 'z-image')
+    if (zi && !zi.dependencies.find((d) => d.id === 'comfyui')?.ok) {
+      const card = page.getByTestId('creative-cap-z-image')
+      await card.getByTestId('creative-zimage-install').click()
+      await card.getByTestId('creative-zimage-confirm').waitFor({ timeout: 5000 })
+      await card.getByRole('button', { name: /İptal|Cancel/ }).click()
+      await card.getByTestId('creative-zimage-install').waitFor({ timeout: 5000 })
+      await card.getByRole('button', { name: /Denetle|Check/ }).click()
+      await card.locator('[data-dep="comfyui"]').waitFor({ timeout: 10000 })
+    }
     const mg = caps.find((c) => c.id === 'mg-styles')
     const lemo = caps.find((c) => c.id === 'lemo-opuscar')
     console.log(`    (mg-styles: ${mg?.availability} · lemo-opuscar: ${lemo?.availability} · z-image: ${caps.find((c) => c.id === 'z-image')?.availability} · entegre olmayan: ${caps.filter((c) => c.integration === 'discovered').map((c) => c.id).join(', ') || 'yok'})`)
