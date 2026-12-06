@@ -407,7 +407,7 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     const s = e.repos.sessions.create(pid, 'claude', 'claude-agent', 'opus')
     await e.agent.send(s.id, 'README dosyasını oku').done
     const log = e.readLog()
-    expect(log.args[log.args.indexOf('--model') + 1]).toBe('opus')
+    expect(log.args[log.args.indexOf('--model') + 1]).toBe('claude-opus-5-5')
     expect(log.tools).toEqual(expect.arrayContaining(['read_file', 'edit_file', 'run_command']))
     const last = e.repos.messages.list(s.id).filter((m) => m.role === 'assistant').at(-1)!
     expect(last.meta?.providerId).toBe('anthropic')
@@ -419,12 +419,33 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     const s2 = e.repos.sessions.create(pid, 'claude2', 'claude-agent', 'default')
     await e.agent.send(s2.id, 'README dosyasını oku').done
     const log2 = e.readLog()
-    expect(log2.args[log2.args.indexOf('--model') + 1]).toBe('sonnet')
+    expect(log2.args[log2.args.indexOf('--model') + 1]).toBe('claude-sonnet-5-5')
     // Free: Claude ücretli kaynak → CLI başlatılmaz (uygun $0 model yoksa kontrollü durur)
     settings.update({ modes: { default: 'free' } })
     rmSync(e.log, { force: true })
     await e.agent.send(s2.id, 'README dosyasını oku').done
     expect(existsSync(e.log)).toBe(false)
+  }, 30_000)
+
+  it('1.0.14: hesap tam model kimliğini kabul etmezse bir kez takma adla yeniden denenir ve bu hatırlanır', async () => {
+    const e = setup({ mode: 'auto' })
+    const models = path.join(base, 'models.txt')
+    process.env.FAKE_CLAUDE_MODE = 'reject-full'
+    process.env.FAKE_CLAUDE_MODELS = models
+    try {
+      const pid = e.repos.sessions.get(e.sessionId).projectId!
+      const s = e.repos.sessions.create(pid, 'claude-red', 'claude-agent', 'opus')
+      await e.agent.send(s.id, 'README dosyasını oku').done
+      const tried = (): string[] => readFileSync(models, 'utf8').trim().split(/\r?\n/)
+      expect(tried()).toEqual(['claude-opus-5-5', 'opus'])
+      expect(e.repos.agents.list({ rootSessionId: s.id }).find((a) => a.role === 'main')!.status).toBe('completed')
+      // İkinci istekte reddedilen kimlik hiç denenmez
+      rmSync(models, { force: true })
+      await e.agent.send(s.id, 'README dosyasını yine oku').done
+      expect(tried()).toEqual(['opus'])
+    } finally {
+      delete process.env.FAKE_CLAUDE_MODELS
+    }
   }, 30_000)
 
   it("1.0.4: resim eki Claude Code'a stdin üzerinden image bloğu olarak gider (istem argümanda değil); uzun istem de stdin'den", async () => {
@@ -493,7 +514,7 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     const s = e.repos.sessions.create(pid, 'claude-intelligent', 'claude-agent', 'opus')
     await e.agent.send(s.id, 'README dosyasını oku').done
     const log = e.readLog()
-    expect(log.args[log.args.indexOf('--model') + 1]).toBe('haiku')
+    expect(log.args[log.args.indexOf('--model') + 1]).toBe('claude-haiku-5-5')
     const main = e.repos.agents.list({ rootSessionId: s.id }).find((a) => a.role === 'main')!
     // Ajan kaydı CLI'ın init olayında bildirdiği gerçek modeli gösterir (sahte CLI sabit ad bildirir)
     expect(main.modelId).toBe('claude-sonnet-x')
@@ -511,7 +532,7 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     await e.agent.send(s3.id, 'README dosyasını oku').done
     expect(e.repos.sessions.get(s3.id)).toMatchObject({ providerId: 'claude-agent', modelId: 'opus' })
     const log3 = e.readLog()
-    expect(log3.args[log3.args.indexOf('--model') + 1]).toBe('haiku')
+    expect(log3.args[log3.args.indexOf('--model') + 1]).toBe('claude-haiku-5-5')
     settings.update({ router: { mode: 'manual' } })
     // Manual: kademe değişmez, seçilen Opus kullanılır
     settings.update({ modes: { default: 'manual' } })
@@ -519,7 +540,7 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
     const s2 = e.repos.sessions.create(pid, 'claude-manual', 'claude-agent', 'opus')
     await e.agent.send(s2.id, 'README dosyasını oku').done
     const log2 = e.readLog()
-    expect(log2.args[log2.args.indexOf('--model') + 1]).toBe('opus')
+    expect(log2.args[log2.args.indexOf('--model') + 1]).toBe('claude-opus-5-5')
   }, 30_000)
 
   it('1.0.6: Claude seçiliyken çok görevli plan — Manual: görevler seçilen Claude ile CLI\'da çalışır ("Bilinmeyen sağlayıcı" yok); Intelligent: görevler Claude kademelerine dağıtılır', async () => {
@@ -556,7 +577,7 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
       expect(subs.every((a) => a.backend === 'claude-agent' && a.providerId === 'anthropic')).toBe(true)
       const m = readCalls()
       expect(m.length).toBeGreaterThanOrEqual(4) // plan + 3 görev (+ sentez)
-      expect(m.every((c) => c.model === 'opus')).toBe(true)
+      expect(m.every((c) => c.model === 'claude-opus-5-5')).toBe(true)
       // Intelligent + Claude Opus: plan en fazla Sonnet; görevler işin büyüklüğüne göre Haiku/Sonnet/Opus
       rmSync(calls, { force: true })
       settings.update({ modes: { default: 'intelligent' } })
@@ -565,11 +586,11 @@ describe('Alt ajan arka ucu olarak Claude Agent — izin köprüsüyle (sahte CL
       const o2 = e.agent.orchestrations(s2.id)[0]!
       expect(o2.tasks.map((t) => t.status)).toEqual(['completed', 'completed', 'completed'])
       const m2 = readCalls()
-      expect(m2.find((c) => c.planner)!.model).toBe('sonnet')
+      expect(m2.find((c) => c.planner)!.model).toBe('claude-sonnet-5-5')
       const taskModel = (id: string): string | null => m2.find((c) => !c.planner && c.prompt.includes(`${id} görevini`))?.model ?? null
-      expect(taskModel('T2')).toBe('opus') // karmaşık işin yüksek öncelikli kod görevi: seçilen model
-      expect(['haiku', 'sonnet']).toContain(taskModel('T1'))
-      expect(['haiku', 'sonnet']).toContain(taskModel('T3'))
+      expect(taskModel('T2')).toBe('claude-opus-5-5') // karmaşık işin yüksek öncelikli kod görevi: seçilen model
+      expect(['claude-haiku-5-5', 'claude-sonnet-5-5']).toContain(taskModel('T1'))
+      expect(['claude-haiku-5-5', 'claude-sonnet-5-5']).toContain(taskModel('T3'))
       expect(o2.tasks.find((t) => t.id === 'T1')!.routing?.rationale.join(' ')).toMatch(/Claude (Haiku|Sonnet) kullanıldı/)
       expect(e.repos.agents.list({ rootSessionId: s2.id }).filter((a) => a.role !== 'main').every((a) => a.backend === 'claude-agent')).toBe(true)
     } finally {

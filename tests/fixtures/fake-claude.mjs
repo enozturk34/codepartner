@@ -1,8 +1,8 @@
 // Testler için sahte Claude Code CLI: resmi stream-json çıktı biçimini (headless dokümanı) taklit eder ve
 // `--mcp-config` ile verilen CodePartner MCP köprüsünü GERÇEK MCP istemcisiyle (Streamable HTTP) çağırır.
 // FAKE_CLAUDE_LOG: argümanların/ortamın kaydedileceği dosya.
-// FAKE_CLAUDE_MODE: ok (read_file) | write (create_file + run_command) | forbidden (role kapalı araç) | hang | error
-import { readFileSync, writeFileSync } from 'node:fs'
+// FAKE_CLAUDE_MODE: ok (read_file) | write (create_file + run_command) | forbidden (role kapalı araç) | hang | error | reject-full
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -22,6 +22,14 @@ const key = process.env.ANTHROPIC_API_KEY ?? ''
 const stdinText = args.includes('--input-format') ? readFileSync(0, 'utf8') : null
 const cfgPath = args[args.indexOf('--mcp-config') + 1]
 const cfg = cfgPath ? JSON.parse(readFileSync(cfgPath, 'utf8')) : null
+// 1.0.14: reject-full — hesap tam model kimliğini kabul etmiyormuş gibi (gerçek CLI hata metni); denenen modeller FAKE_CLAUDE_MODELS'e
+const modelArg = args.includes('--model') ? args[args.indexOf('--model') + 1] : null
+if (process.env.FAKE_CLAUDE_MODELS) appendFileSync(process.env.FAKE_CLAUDE_MODELS, `${modelArg}` + String.fromCharCode(10))
+if (mode === 'reject-full' && modelArg && modelArg.startsWith('claude-')) {
+  const msg = `There's an issue with the selected model (${modelArg}). It may not exist or you may not have access to it. Run /model to pick a different model.`
+  console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: msg, session_id: 'sess-r', num_turns: 1, usage: { input_tokens: 0, output_tokens: 0 } }))
+  process.exit(1)
+}
 const log = (extra = {}) => {
   if (!process.env.FAKE_CLAUDE_LOG) return
   writeFileSync(

@@ -61,7 +61,6 @@ export function ModelBrowser() {
   const turkish = useLang((s) => s.lang) === 'tr'
   const [tr, setTr] = useState<Record<string, string>>({})
   const [trBusy, setTrBusy] = useState<Set<string>>(new Set())
-  const [trError, setTrError] = useState<string | null>(null)
   const [hover, setHover] = useState<ModelInfo | null>(null)
   const trModel = useMemo(() => pickTranslationModel(statuses, orCatalog), [statuses, orCatalog])
   const queue = useRef<{ running: boolean; next: ModelInfo[] | null }>({ running: false, next: null })
@@ -130,10 +129,8 @@ export function ModelBrowser() {
       })
       const r = await Promise.race([call('catalog:translateDescriptions', { model: trModel, items: batch.map((m) => ({ id: m.id, text: m.description! })) }), timeout])
       setTr((p) => ({ ...p, ...r.translations }))
-      const missing = batch.some((m) => !r.translations[m.id])
-      setTrError(r.error ?? (missing && Object.keys(r.translations).length === 0 ? t('chat2.ModelBrowser.trEmpty') : null))
-    } catch (err) {
-      setTrError(err instanceof Error ? err.message : String(err))
+    } catch {
+      // 1.0.14: çeviri hatası (kota, hız sınırı, zaman aşımı) ekrana yazılmaz; İngilizce açıklama görünmeye devam eder
     } finally {
       if (guard) clearTimeout(guard)
       setTrBusy(new Set())
@@ -290,7 +287,6 @@ export function ModelBrowser() {
           busy={!!hover && trBusy.has(hover.id)}
           cloud={trModel?.providerId === 'openrouter'}
           noModel={!trModel}
-          error={trError}
         />
       </div>
     </Dialog>
@@ -301,7 +297,7 @@ export function ModelBrowser() {
 const fmtParams = (b: number | null): string => (b === null ? '—' : b >= 1000 ? `${+(b / 1000).toFixed(1)}T` : b < 1 ? `${Math.round(b * 1000)}M` : `${+b.toFixed(1)}B`)
 
 /** Katalog altındaki açıklama alanı: üzerine gelinen modelin açıklaması (Türkçe çeviri hazırsa Türkçe) */
-function ModelDescription({ m, turkish, text, busy, cloud, noModel, error }: { m: ModelInfo | null; turkish: boolean; text?: string; busy: boolean; cloud: boolean; noModel: boolean; error: string | null }) {
+function ModelDescription({ m, turkish, text, busy, cloud, noModel }: { m: ModelInfo | null; turkish: boolean; text?: string; busy: boolean; cloud: boolean; noModel: boolean }) {
   const t = useT()
   // Markdown bağlantıları [metin](adres) yalnızca metin olarak gösterilir
   const plain = (s: string): string => s.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -317,9 +313,7 @@ function ModelDescription({ m, turkish, text, busy, cloud, noModel, error }: { m
       ? t('chat2.ModelBrowser.noTrModel')
       : busy
         ? t(cloud ? 'chat2.ModelBrowser.translatingCloud' : 'chat2.ModelBrowser.translating')
-        : error
-          ? t('chat2.ModelBrowser.trFailed', { error })
-          : null
+        : null
   }
   return (
     <div data-testid="catalog-description" className="h-[92px] shrink-0 overflow-y-auto border-t border-border bg-panel-2 px-5 py-2 text-[12px] leading-relaxed">

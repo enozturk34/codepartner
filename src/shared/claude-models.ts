@@ -71,3 +71,33 @@ export function claudeLabel(modelId: string, choices: readonly ClaudeChoice[], s
   const p = parseClaudeId(modelId.replace(/^claude-([a-z]+)-(\d+)-(\d+)$/, 'claude-$1-$2.$3'))
   return p ? `Claude ${cap(p.family)} ${p.version}` : `Claude ${cap(modelId)}`
 }
+
+/**
+ * 1.0.14: Bilinen en yeni sürümler (katalog yoksa ya da eskiyse taban). CLI takma adı (sonnet, haiku…) hangi sürüme
+ * gideceğini CLI'ın kendi kuralıyla seçer; eski CLI ya da bazı hesaplarda bu eski sürüm olabiliyor (ör. sonnet →
+ * claude-sonnet-5, haiku → claude-haiku-4-5). Bu yüzden CLI'a takma ad yerine en yeni tam kimlik verilir.
+ */
+export const CLAUDE_LATEST: Readonly<Record<(typeof CLAUDE_ALIASES)[number], string>> = { haiku: '5.5', sonnet: '5.5', opus: '5.5', fable: '5.2' }
+
+/**
+ * CLI'a verilecek model: bilinen takma ad → o ailenin en yeni tam kimliği (katalog ile tabandan büyüğü,
+ * ör. sonnet → claude-sonnet-5-5). Hesap o modeli kabul etmediyse (rejected) takma ad aynen kalır.
+ * 'default', tam kimlik ve bilinmeyen adlar değişmez.
+ */
+export function resolveClaudeModel(model: string, catalogIds: readonly string[] = [], rejected: ReadonlySet<string> = new Set()): string {
+  const family = model.trim().toLowerCase()
+  if (!(CLAUDE_ALIASES as readonly string[]).includes(family)) return model
+  let best = CLAUDE_LATEST[family as (typeof CLAUDE_ALIASES)[number]]
+  for (const id of catalogIds) {
+    if (!id.startsWith('anthropic/')) continue
+    const p = parseClaudeId(id)
+    if (p && p.family === family && cmpVersion(p.version, best) > 0) best = p.version
+  }
+  const full = `claude-${family}-${best.replace(/\./g, '-')}`
+  return rejected.has(full) ? model : full
+}
+
+/** CLI hata metni: seçilen model yok ya da hesabın erişimi yok (takma ada geri dönülür) */
+export function claudeModelRejected(text: string): boolean {
+  return /issue with the selected model|may not exist or you may not have access|model_not_found|ask your admin to enable this model/i.test(text)
+}

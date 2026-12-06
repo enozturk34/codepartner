@@ -499,7 +499,10 @@ export function ollamaServeCommand(appPath = ollamaAppPath(), exists: (p: string
 function defaultStartOllama(): void {
   const cmd = ollamaServeCommand()
   if (!cmd) return
-  const p = spawn(cmd.file, cmd.args, { detached: true, stdio: 'ignore', windowsHide: true })
+  // 1.0.14: Windows'ta detached kullanılmaz. detached süreç konsolsuz başlar; Ollama'nın açılışta başlattığı ~20 alt
+  // süreç (GPU taraması, llama-server) her biri yeni ve görünür bir konsol penceresi açıyordu. windowsHide ile sunucu
+  // gizli bir konsol alır, alt süreçler onu paylaşır. Windows ebeveyn kapanınca alt süreci sonlandırmaz.
+  const p = spawn(cmd.file, cmd.args, { detached: process.platform !== 'win32', stdio: 'ignore', windowsHide: true })
   p.on('error', () => {})
   p.unref()
 }

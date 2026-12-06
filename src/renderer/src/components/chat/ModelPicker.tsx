@@ -24,9 +24,20 @@ export function CapabilityIcons({ m }: { m: ModelInfo }) {
 
 function meta(m: ModelInfo): string {
   if (m.providerId === 'openrouter') {
-    return [m.capabilities.contextLength ? formatTokens(m.capabilities.contextLength) : null, m.free ? null : m.pricing ? `${formatPrice(m.pricing.prompt)}/M` : null].filter(Boolean).join(' · ')
+    // 1.0.14: giriş / çıkış fiyatı birlikte (1M token başına); önceden yalnızca giriş fiyatı etiketsiz gösteriliyordu
+    return [m.capabilities.contextLength ? formatTokens(m.capabilities.contextLength) : null, m.free ? null : m.pricing ? `${formatPrice(m.pricing.prompt)} / ${formatPrice(m.pricing.completion)}` : null].filter(Boolean).join(' · ')
   }
   return [m.parameterSize, m.capabilities.contextLength ? formatTokens(m.capabilities.contextLength) : null, formatBytes(m.sizeBytes)].filter(Boolean).join(' · ')
+}
+
+function Meta({ m }: { m: ModelInfo }) {
+  const t = useT()
+  const priced = m.providerId === 'openrouter' && !m.free && !!m.pricing
+  return (
+    <span className="shrink-0 text-[11px] text-subtle" title={priced ? t('chat2.ModelPicker.priceTitle') : undefined}>
+      {meta(m)}
+    </span>
+  )
 }
 
 /** Bölüm başlığı: ad + rozet (Ücretsiz / Ücretli / Bulut) + açıklama */
@@ -334,7 +345,7 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
                     right={
                       <>
                         <CapabilityIcons m={m} />
-                        <span className="shrink-0 text-[11px] text-subtle">{meta(m)}</span>
+                        <Meta m={m} />
                       </>
                     }
                   />
@@ -419,7 +430,7 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
                     <>
                       <CapabilityIcons m={m} />
                       {m.free ? <span className="shrink-0 rounded bg-ok/15 px-1 text-[10px] font-semibold text-ok">{t('chat2.ModelPicker.badgeFree')}</span> : null}
-                      <span className="shrink-0 text-[11px] text-subtle">{meta(m)}</span>
+                      <Meta m={m} />
                     </>
                   }
                 />
@@ -441,7 +452,7 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
                 <div key={s.providerId}>
                   <ProviderLine s={s} />
                   {s.models.map((m) => (
-                    <Item key={m.id} selected={current?.providerId === m.providerId && current.modelId === m.id} label={m.displayName} onSelect={() => requestModel({ providerId: m.providerId, modelId: m.id })} right={<span className="shrink-0 text-[11px] text-subtle">{meta(m)}</span>} />
+                    <Item key={m.id} selected={current?.providerId === m.providerId && current.modelId === m.id} label={m.displayName} onSelect={() => requestModel({ providerId: m.providerId, modelId: m.id })} right={<Meta m={m} />} />
                   ))}
                 </div>
               ))}

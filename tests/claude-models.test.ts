@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { claudeChoices, claudeLabel, parseClaudeId } from '../src/shared/claude-models'
+import { claudeChoices, claudeLabel, claudeModelRejected, parseClaudeId, resolveClaudeModel } from '../src/shared/claude-models'
 import { streamChat } from '../src/main/providers/openai-compatible'
 import { ACCOUNT_POLICY_RE } from '../src/main/agent/routing/service'
 
@@ -72,5 +72,30 @@ describe('OpenRouter hesap gizlilik engeli', () => {
       server.closeAllConnections()
       server.close()
     }
+  })
+})
+
+describe('resolveClaudeModel (1.0.14)', () => {
+  it('takma adı en yeni tam kimliğe çevirir', () => {
+    expect(resolveClaudeModel('sonnet')).toBe('claude-sonnet-5-5')
+    expect(resolveClaudeModel('haiku')).toBe('claude-haiku-5-5')
+    expect(resolveClaudeModel('opus')).toBe('claude-opus-5-5')
+    expect(resolveClaudeModel('fable')).toBe('claude-fable-5-2')
+  })
+  it('katalogda daha yeni sürüm varsa onu, daha eskisi varsa tabanı kullanır', () => {
+    expect(resolveClaudeModel('sonnet', ['anthropic/claude-sonnet-6', 'anthropic/claude-sonnet-5', 'openai/gpt-5'])).toBe('claude-sonnet-6')
+    expect(resolveClaudeModel('haiku', ['anthropic/claude-haiku-4.5', 'anthropic/claude-haiku-5.5:free'])).toBe('claude-haiku-5-5')
+  })
+  it('tam kimlik, default ve bilinmeyen adlar değişmez', () => {
+    expect(resolveClaudeModel('claude-sonnet-5')).toBe('claude-sonnet-5')
+    expect(resolveClaudeModel('default')).toBe('default')
+    expect(resolveClaudeModel('mythos')).toBe('mythos')
+  })
+  it('hesabın kabul etmediği kimlikte takma ad kalır', () => {
+    expect(resolveClaudeModel('haiku', [], new Set(['claude-haiku-5-5']))).toBe('haiku')
+  })
+  it('CLI model hatasını tanır', () => {
+    expect(claudeModelRejected("There's an issue with the selected model (claude-haiku-5-5). It may not exist or you may not have access to it.")).toBe(true)
+    expect(claudeModelRejected('API Error: 529 overloaded')).toBe(false)
   })
 })

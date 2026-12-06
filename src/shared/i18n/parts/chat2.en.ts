@@ -3,7 +3,6 @@ import type { chat2Tr } from './chat2.tr'
 export const chat2En: Record<keyof typeof chat2Tr, string> = {
   // ---- ModelBrowser ----
   'chat2.ModelBrowser.trTimeout': 'Translation timed out; the model did not respond.',
-  'chat2.ModelBrowser.trEmpty': 'The model returned no translation.',
   'chat2.ModelBrowser.title': 'OpenRouter model catalog',
   'chat2.ModelBrowser.description': 'The list is fetched dynamically from the OpenRouter API. Prices are per 1 million tokens (input / output).',
   'chat2.ModelBrowser.searchPlaceholder': 'Search models (e.g. gemma, claude, qwen coder)',
@@ -44,7 +43,6 @@ export const chat2En: Record<keyof typeof chat2Tr, string> = {
   'chat2.ModelBrowser.noTrModel': 'Turkish translation needs Ollama / LM Studio or an OpenRouter key; showing English for now.',
   'chat2.ModelBrowser.translatingCloud': 'Translating to Turkish with a free OpenRouter model…',
   'chat2.ModelBrowser.translating': 'Translating to Turkish with the local model…',
-  'chat2.ModelBrowser.trFailed': 'Could not translate: {error}',
   'chat2.ModelBrowser.uc.coding.label': 'Coding',
   'chat2.ModelBrowser.uc.coding.hint': 'Writing code, debugging, refactoring. Code-focused models or ones known to be strong at coding.',
   'chat2.ModelBrowser.uc.math.label': 'Math / Logic',
@@ -77,6 +75,7 @@ export const chat2En: Record<keyof typeof chat2Tr, string> = {
   'chat2.ModelPicker.capTools': 'Tool calling',
   'chat2.ModelPicker.capVision': 'Image understanding',
   'chat2.ModelPicker.capReasoning': 'Reasoning',
+  'chat2.ModelPicker.priceTitle': 'Input / output price (per 1M tokens)',
   'chat2.ModelPicker.disabled': 'disabled',
   'chat2.ModelPicker.modelCount': '{n} models',
   'chat2.ModelPicker.down': 'not running',

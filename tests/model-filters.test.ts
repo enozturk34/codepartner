@@ -22,12 +22,18 @@ describe('katalog filtreleri', () => {
     expect(inSizeBand(m('openai/gpt-4o'), 'any')).toBe(true)
   })
   it('fiyat aralığı çıkış fiyatına göre; ücretsiz her aralıkta, fiyatı bilinmeyen yalnızca "tümü"nde', () => {
-    const p = (completion: number) => ({ free: false, pricing: { prompt: completion / 5, completion } }) as never
+    // Katalog fiyatları token başına (OpenRouter API); yardımcı 1M token başına değer alır
+    const p = (perM: number) => ({ free: false, pricing: { prompt: perM / 5 / 1e6, completion: perM / 1e6 } }) as never
+    expect(inPriceBand(p(1), 'p1')).toBe(true)
+    expect(inPriceBand(p(50), 'p1')).toBe(false) // Claude Fable 5: $50 çıkış
+    expect(inPriceBand(p(50), 'p15')).toBe(false)
+    expect(inPriceBand({ free: false, pricing: { prompt: 0.00001, completion: 0.00005 } } as never, 'p5')).toBe(false)
     expect(inPriceBand(p(0.9), 'p1')).toBe(true)
     expect(inPriceBand(p(5), 'p5')).toBe(true)
     expect(inPriceBand(p(10), 'p5')).toBe(false)
     expect(inPriceBand({ free: true, pricing: undefined } as never, 'p1')).toBe(true)
     expect(inPriceBand({ free: false, pricing: undefined } as never, 'p15')).toBe(false)
     expect(inPriceBand({ free: false, pricing: undefined } as never, 'any')).toBe(true)
+    expect(inPriceBand({ free: false, pricingVariable: true, pricing: { prompt: -0.000001, completion: -0.000001 } } as never, 'p1')).toBe(false)
   })
 })

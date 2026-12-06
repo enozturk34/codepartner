@@ -42,12 +42,14 @@ export function paramBillions(m: Pick<ModelInfo, 'id' | 'displayName'>): number 
   return best
 }
 
-export function inPriceBand(m: Pick<ModelInfo, 'free' | 'pricing'>, band: PriceBand): boolean {
+export function inPriceBand(m: Pick<ModelInfo, 'free' | 'pricing' | 'pricingVariable'>, band: PriceBand): boolean {
   const b = PRICE_BANDS.find((x) => x.id === band)
   if (!b || b.max === null) return true
   if (b.max === 0) return !!m.free
   if (m.free) return true
-  return !!m.pricing && m.pricing.completion <= b.max
+  // 1.0.14: fiyatlar token başına (OpenRouter API); aralıklar 1M token başına. Önceden birim çevrilmediği için
+  // her model her aralığa giriyordu. Küçük pay: 0.000001 * 1e6 kayan noktada 1'i biraz aşabilir.
+  return !!m.pricing && !m.pricingVariable && m.pricing.completion >= 0 && m.pricing.completion * 1_000_000 <= b.max + 1e-9
 }
 
 export function inSizeBand(m: Pick<ModelInfo, 'id' | 'displayName'>, band: SizeBand): boolean {

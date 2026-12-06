@@ -2,6 +2,17 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
+## 1.0.14
+
+Tarih: 2026-12-06 · Önceki sürüm: 1.0.13 · Kurulum dosyası: `CodePartner-Setup-1.0.14.exe` · Veritabanı şeması değişmedi (13)
+
+### Düzeltmeler
+- **Açılışta yanıp sönen terminaller:** Uygulama açılırken Ollama sunucusunu başlattığında 15-20 konsol penceresi açılıp kapanıyordu. Sunucu artık gizli bir konsolla başlatılır, alt süreçleri pencere açmaz.
+- **Claude'un en yeni sürümü:** Claude'a "sonnet", "haiku" gibi takma adlar yerine en yeni tam model adı verilir (ör. Sonnet 5.5). Önceden bazı CLI sürümleri ve hesaplarda eski modeller (Sonnet 5, Opus 5, Haiku 4.5) çalışıyordu. Hesap yeni modeli kabul etmezse istek bir kez takma adla tekrarlanır.
+- **Model kataloğunda fiyat filtresi:** "≤ $1 çıkış" gibi filtreler pahalı modelleri de gösteriyordu; artık doğru çalışır. Değişken fiyatlı modeller yalnızca "Tüm fiyatlar"da görünür.
+- **Model seçicide fiyat:** Yalnızca giriş fiyatı etiketsiz gösteriliyordu; artık giriş / çıkış fiyatı birlikte görünür (1M token başına).
+- **Açıklama çevirisi:** Çeviri başarısız olunca (ör. hız sınırı) hata metni yazılmaz; İngilizce açıklama görünmeye devam eder.
+
 ## 1.0.13
 
 Tarih: 2026-12-06 · Önceki sürüm: 1.0.12 · Kurulum dosyası: `CodePartner-Setup-1.0.13.exe` · Veritabanı şeması değişmedi (13)

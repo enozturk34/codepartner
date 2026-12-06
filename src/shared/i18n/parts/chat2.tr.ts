@@ -2,7 +2,6 @@
 export const chat2Tr = {
   // ---- ModelBrowser ----
   'chat2.ModelBrowser.trTimeout': 'Çeviri zaman aşımına uğradı; model yanıt vermedi.',
-  'chat2.ModelBrowser.trEmpty': 'Model çeviri döndürmedi.',
   'chat2.ModelBrowser.title': 'OpenRouter model kataloğu',
   'chat2.ModelBrowser.description': "Liste OpenRouter API'sinden dinamik olarak alınır. Fiyatlar 1 milyon token başınadır (giriş / çıkış).",
   'chat2.ModelBrowser.searchPlaceholder': 'Model ara (ör. gemma, claude, qwen coder)',
@@ -43,7 +42,6 @@ export const chat2Tr = {
   'chat2.ModelBrowser.noTrModel': 'Türkçe çeviri için Ollama / LM Studio ya da OpenRouter anahtarı gerekli; şimdilik İngilizce gösteriliyor.',
   'chat2.ModelBrowser.translatingCloud': 'Ücretsiz bir OpenRouter modeliyle Türkçeye çevriliyor…',
   'chat2.ModelBrowser.translating': 'Yerel modelle Türkçeye çevriliyor…',
-  'chat2.ModelBrowser.trFailed': 'Çevrilemedi: {error}',
   'chat2.ModelBrowser.uc.coding.label': 'Yazılım',
   'chat2.ModelBrowser.uc.coding.hint': 'Kod yazma, hata ayıklama, refactor. Kod odaklı veya kodlamada güçlü bilinen modeller.',
   'chat2.ModelBrowser.uc.math.label': 'Matematik / Mantık',
@@ -76,6 +74,7 @@ export const chat2Tr = {
   'chat2.ModelPicker.capTools': 'Araç çağırma',
   'chat2.ModelPicker.capVision': 'Görsel anlama',
   'chat2.ModelPicker.capReasoning': 'Akıl yürütme',
+  'chat2.ModelPicker.priceTitle': 'Giriş / çıkış fiyatı (1M token başına)',
   'chat2.ModelPicker.disabled': 'devre dışı',
   'chat2.ModelPicker.modelCount': '{n} model',
   'chat2.ModelPicker.down': 'çalışmıyor',
