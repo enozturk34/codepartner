@@ -348,6 +348,8 @@ export interface AgentSettings {
    * gönderilir; 'default' = istekte efor belirtilmez (modelin kendi varsayılanı). Alt ajanlar da aynı değeri kullanır.
    */
   reasoningEffort: ReasoningEffort
+  /** 2.1: Ollama bağlam penceresi (num_ctx); 0 = otomatik */
+  localContext: number
 }
 
 export type ReasoningEffort = 'default' | 'low' | 'medium' | 'high'

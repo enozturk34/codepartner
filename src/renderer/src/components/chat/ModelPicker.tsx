@@ -170,7 +170,7 @@ function OpenRouterEffortPicker({ current, compact }: { current: ModelRef; compa
           title={t('chat2.ModelPicker.orEffortTitle')}
         >
           <Brain className="size-3.5 shrink-0 text-accent" />
-          <span>{effortLabel(t, effort)}</span>
+          <span className={cn(compact && 'hidden @4xl:inline')}>{effortLabel(t, effort)}</span>
           <ChevronDown className="size-3.5 shrink-0 text-subtle" />
         </button>
       </MenuTrigger>
@@ -213,7 +213,7 @@ function LocalEffortPicker({ current, compact }: { current: ModelRef; compact?: 
           title={t('chat2.ModelPicker.localEffortTitle')}
         >
           <Brain className="size-3.5 shrink-0 text-accent" />
-          <span>{effortLabel(t, effort)}</span>
+          <span className={cn(compact && 'hidden @4xl:inline')}>{effortLabel(t, effort)}</span>
           <ChevronDown className="size-3.5 shrink-0 text-subtle" />
         </button>
       </MenuTrigger>
@@ -252,7 +252,7 @@ function ClaudeEffortPicker({ current, compact }: { current: ModelRef | null; co
           title={supported ? t('chat2.ModelPicker.claudeEffortTitle') : t('chat2.ModelPicker.claudeEffortUnsupportedTitle')}
         >
           <Brain className="size-3.5 shrink-0 text-accent" />
-          <span>{effortLabel(t, effort)}</span>
+          <span className={cn(compact && 'hidden @4xl:inline')}>{effortLabel(t, effort)}</span>
           <ChevronDown className="size-3.5 shrink-0 text-subtle" />
         </button>
       </MenuTrigger>

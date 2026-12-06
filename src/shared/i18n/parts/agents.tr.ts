@@ -51,7 +51,7 @@ export const agentsTr = {
   'agents.AccountUsage.limitResets': ' ({period} sıfırlanır)',
   'agents.AccountUsage.freeModelToday': 'Ücretsiz model (bugün)',
   'agents.AccountUsage.freeModelValue': '{used} / {limit} istek',
-  'agents.AccountUsage.orFooter': 'Tüm uygulamalardaki kullanım (yalnızca CodePartner değil) · {ago} alındı. Hesap bakiyesi yönetim anahtarı gerektirir:',
+  "agents.AccountUsage.orFooter": "Tüm uygulamalardaki kullanım (yalnızca CodePartner değil) · {ago} alındı. Kredi yükleme:",
   'agents.AccountUsage.orCredits': 'OpenRouter kredileri',
   'agents.AccountUsage.cliMissing': 'CLI kurulu değil',
   'agents.AccountUsage.claudeAiSub': 'claude.ai (abonelik)',
@@ -444,5 +444,7 @@ export const agentsTr = {
   'agents.AgentsView.exceeded': 'Aşıldı',
   'agents.AgentsView.warning': 'Uyarı',
   'agents.AgentsView.normal': 'Normal',
-  'agents.AgentsView.delete': 'Sil'
+  'agents.AgentsView.delete': 'Sil',
+  "agents.AccountUsage.accountBalance": "Hesap bakiyesi",
+  "agents.AccountUsage.creditsValue": "{left} kaldı (yüklenen {total})",
 }

@@ -1,0 +1,176 @@
+// 2.1: Ollama'nın kendi /api/chat uç noktası. OpenAI uyumlu /v1 yolu `num_ctx` ayarını yok sayar ve modeli Ollama'nın
+// varsayılan (çoğu ekran kartında 4096 token) penceresiyle çalıştırır; uzun sohbet o zaman SESSİZCE baştan kesilir ve model
+// görevi, talimatları ve önceki konuşmayı göremez. Burada pencere (`options.num_ctx`) açıkça istenir.
+// Olay biçimi streamChat ile aynıdır (ProviderChatEvent), ajan döngüsü farkı görmez.
+import type { ChatMessageIn, ProviderChatEvent, StreamChatOptions } from './openai-compatible'
+import { ProviderHttpError, StreamTimeoutError } from './openai-compatible'
+
+/**
+ * Otomatik bağlam penceresi (num_ctx). 16K'da sistem talimatı + araç tanımları (~10K token) sohbete çok az yer bırakır;
+ * ≥ 11 GB ekran kartında 32K kullanılır (RTX 4070 Ti 12 GB + gemma4:12b ölçümü: 16K ve 32K'da ~10,2 GB, tamamı GPU'da).
+ * Daha küçük kartta 16K. Ayarlar'dan elle değiştirilebilir (agent.localContext).
+ */
+export const LOCAL_AUTO_CONTEXT = 16_384
+export const LOCAL_AUTO_CONTEXT_LARGE = 32_768
+let detectedVramMB = 0
+/** Uygulama açılışında okunan en büyük ekran kartı belleği (nvidia-smi) */
+export function setDetectedVram(mb: number): void {
+  detectedVramMB = Number.isFinite(mb) && mb > 0 ? mb : 0
+}
+/** Ayardaki değer (0 = otomatik) → istenecek num_ctx */
+export const localContextSetting = (v: number): number => (v > 0 ? v : detectedVramMB >= 11_000 ? LOCAL_AUTO_CONTEXT_LARGE : LOCAL_AUTO_CONTEXT)
+
+interface NativeMessage {
+  role: string
+  content: string
+  images?: string[]
+  tool_calls?: Array<{ function: { name: string; arguments: Record<string, unknown> } }>
+  tool_name?: string
+}
+
+interface NativeChunk {
+  message?: { content?: string; thinking?: string; tool_calls?: Array<{ function?: { name?: string; arguments?: unknown } }> }
+  done?: boolean
+  done_reason?: string
+  prompt_eval_count?: number
+  eval_count?: number
+  error?: string
+}
+
+const parseArgs = (s: string): Record<string, unknown> => {
+  try {
+    const v = JSON.parse(s || '{}') as unknown
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+/** OpenAI biçimli mesajlar → Ollama yerel biçimi (resimler base64 dizisi, araç argümanları nesne) */
+export function toNativeMessages(messages: ChatMessageIn[]): NativeMessage[] {
+  const names = new Map<string, string>()
+  return messages.map((m): NativeMessage => {
+    if (m.role === 'system') return { role: 'system', content: typeof m.content === 'string' ? m.content : m.content.map((p) => p.text).join('') }
+    if (m.role === 'user') {
+      if (typeof m.content === 'string') return { role: 'user', content: m.content }
+      const images = m.content.flatMap((p) => (p.type === 'image_url' ? [p.image_url.url.replace(/^data:[^,]*,/, '')] : []))
+      return { role: 'user', content: m.content.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n'), ...(images.length ? { images } : {}) }
+    }
+    if (m.role === 'assistant') {
+      for (const c of m.tool_calls ?? []) names.set(c.id, c.function.name)
+      return {
+        role: 'assistant',
+        content: m.content ?? '',
+        ...(m.tool_calls?.length ? { tool_calls: m.tool_calls.map((c) => ({ function: { name: c.function.name, arguments: parseArgs(c.function.arguments) } })) } : {})
+      }
+    }
+    const name = names.get(m.tool_call_id)
+    return { role: 'tool', content: m.content, ...(name ? { tool_name: name } : {}) }
+  })
+}
+
+/** Akıl yürütme eforu (OpenAI `reasoning_effort`) → Ollama `think` */
+function thinkOf(extra: Record<string, unknown> | undefined): string | undefined {
+  const e = extra?.reasoning_effort
+  return e === 'low' || e === 'medium' || e === 'high' ? e : undefined
+}
+
+export async function* streamOllamaNative(opts: StreamChatOptions & { numCtx: number }): AsyncGenerator<ProviderChatEvent> {
+  const root = opts.baseUrl.replace(/\/v1\/?$/, '')
+  const connectMs = opts.connectTimeoutMs ?? 120_000
+  const idleMs = opts.idleTimeoutMs ?? 180_000
+  const timer = new AbortController()
+  let handle: ReturnType<typeof setTimeout> | null = null
+  let timeoutMsg: string | null = null
+  const arm = (ms: number, msg: string): void => {
+    if (handle) clearTimeout(handle)
+    handle = setTimeout(() => {
+      timeoutMsg = msg
+      timer.abort(new StreamTimeoutError(msg))
+    }, ms)
+  }
+  const signal = AbortSignal.any([opts.signal, timer.signal])
+  const asTimeout = (err: unknown): unknown => (timeoutMsg && !opts.signal.aborted ? new StreamTimeoutError(timeoutMsg) : err)
+  const think = thinkOf(opts.extraBody)
+  arm(connectMs, `Ollama ${Math.round(connectMs / 1000)} sn içinde yanıt vermedi`)
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
+  try {
+    let res: Response
+    try {
+      res = await fetch(`${root}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(opts.headers ?? {}) },
+        signal,
+        body: JSON.stringify({
+          model: opts.model,
+          messages: toNativeMessages(opts.messages),
+          stream: opts.stream !== false,
+          ...(opts.tools?.length ? { tools: opts.tools } : {}),
+          ...(think ? { think } : {}),
+          options: {
+            num_ctx: opts.numCtx,
+            ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
+            ...(opts.maxTokens ? { num_predict: opts.maxTokens } : {})
+          }
+        })
+      })
+    } catch (err) {
+      throw asTimeout(err)
+    }
+    if (!res.ok || !res.body) {
+      const text = await res.text().catch(() => '')
+      throw new ProviderHttpError(res.status, `Ollama hatası (HTTP ${res.status}): ${text.slice(0, 500)}`)
+    }
+    arm(idleMs, `Ollama akışı ${Math.round(idleMs / 1000)} sn boyunca veri göndermedi`)
+    reader = res.body.getReader()
+    const dec = new TextDecoder()
+    let buf = ''
+    let finish = 'stop'
+    let n = 0
+    const handle1 = function* (line: string): Generator<ProviderChatEvent> {
+      if (!line.trim()) return
+      let c: NativeChunk
+      try {
+        c = JSON.parse(line) as NativeChunk
+      } catch {
+        return
+      }
+      if (c.error) throw new Error(`Ollama: ${c.error}`)
+      if (c.message?.thinking) yield { type: 'reasoning', delta: c.message.thinking }
+      if (c.message?.content) yield { type: 'text', delta: c.message.content }
+      for (const tc of c.message?.tool_calls ?? []) {
+        if (!tc.function?.name) continue
+        const args = typeof tc.function.arguments === 'string' ? tc.function.arguments : JSON.stringify(tc.function.arguments ?? {})
+        yield { type: 'tool_call', id: `call_${n++}_${Date.now().toString(36)}`, name: tc.function.name, args }
+        finish = 'tool_calls'
+      }
+      if (c.done) {
+        if (c.done_reason === 'length') finish = 'length'
+        if (c.prompt_eval_count || c.eval_count) yield { type: 'usage', promptTokens: c.prompt_eval_count ?? 0, completionTokens: c.eval_count ?? 0 }
+      }
+    }
+    for (;;) {
+      let r: ReadableStreamReadResult<Uint8Array>
+      try {
+        r = await reader.read()
+      } catch (err) {
+        throw asTimeout(err)
+      }
+      if (r.done) break
+      arm(idleMs, `Ollama akışı ${Math.round(idleMs / 1000)} sn boyunca veri göndermedi`)
+      buf += dec.decode(r.value, { stream: true })
+      let i: number
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i)
+        buf = buf.slice(i + 1)
+        yield* handle1(line)
+      }
+      if (opts.signal.aborted) break
+    }
+    if (buf.trim()) yield* handle1(buf)
+    yield { type: 'done', finishReason: opts.signal.aborted ? 'cancelled' : finish }
+  } finally {
+    if (handle) clearTimeout(handle)
+    if (reader) void reader.cancel().catch(() => {})
+  }
+}

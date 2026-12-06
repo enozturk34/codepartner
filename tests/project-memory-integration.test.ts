@@ -468,7 +468,9 @@ describe('AgentRuntime entegrasyonu', () => {
         'CLAUDE.md': '# Claude\n\nLütfen @AGENTS.md dosyasına bakın.',
         'src/db/migrate.ts': 'export {}\n'
       },
-      contextLength: 32_768
+      contextLength: 32_768,
+      // Ollama penceresi varsayılan 16K; bu test modelin tam 32K penceresiyle çalışır
+      agent: { localContext: 32_768 }
     })
     await e.agent.send(e.sessionId, 'src/db/migrate.ts dosyasındaki göçü düzelt').done
     const sys = systemOf(e)

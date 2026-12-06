@@ -504,12 +504,14 @@ export const shellEn: Record<keyof typeof shellTr, string> = {
   'shell.UsageView.remaining': 'Remaining (key limit)',
   'shell.UsageView.unlimited': 'Unlimited',
   'shell.UsageView.limit': 'Limit',
-  'shell.UsageView.spentAccount': 'Spent (account, total)',
+  "shell.UsageView.spentAccount": "Spent (this key, total)",
   'shell.UsageView.notReported': 'not reported',
   'shell.UsageView.intro': "Account info comes from the providers; spend tables are computed from CodePartner's records on this computer. Local models incur no API charges.",
   'shell.UsageView.loadError': 'Could not load usage: {error}',
   'shell.UsageView.loading': 'Loading…',
   'shell.UsageView.cardClaudeCode': 'Claude Code (subscription)',
   'shell.UsageView.orSpendTitle': "CodePartner's OpenRouter spend",
-  'shell.UsageView.orNote': 'Cost reported by the provider or computed from the price table; free models are $0.'
+  'shell.UsageView.orNote': 'Cost reported by the provider or computed from the price table; free models are $0.',
+  "shell.UsageView.accountBalance": "Account balance",
+  "shell.UsageView.creditsTitle": "Purchased {total} · used {used} (all keys)",
 }

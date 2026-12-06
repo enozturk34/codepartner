@@ -98,6 +98,13 @@ export function OpenRouterPanel({ or, freeQuota }: { or: AccountUsageReport['ope
       {or.status === 'error' && <div className="text-[12px] text-danger">{tr('agents.AccountUsage.fetchError', { error: or.error })}</div>}
       {or.status === 'ok' && (
         <>
+          {or.account.credits && (
+            <Row
+              testId="or-credits"
+              label={tr('agents.AccountUsage.accountBalance')}
+              value={tr('agents.AccountUsage.creditsValue', { left: formatCost(Math.max(0, or.account.credits.total - or.account.credits.used)), total: formatCost(or.account.credits.total) })}
+            />
+          )}
           <Row testId="or-daily" label={tr('agents.AccountUsage.todayUtc')} value={usd(or.account.usageDaily)} />
           <Row testId="or-weekly" label={tr('agents.AccountUsage.thisWeek')} value={usd(or.account.usageWeekly)} />
           <Row testId="or-monthly" label={tr('agents.AccountUsage.thisMonth')} value={usd(or.account.usageMonthly)} />

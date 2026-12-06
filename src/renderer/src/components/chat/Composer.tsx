@@ -254,7 +254,7 @@ export function Composer(props: {
             />
             <McpButton />
             {props.streaming && props.maxSteps > 0 && (
-              <span className="text-[11px] text-subtle">
+              <span className="hidden whitespace-nowrap text-[11px] text-subtle @4xl:inline">
                 {t('chat1.Composer.step', { step: props.step, max: props.maxSteps })}
               </span>
             )}

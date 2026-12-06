@@ -142,12 +142,18 @@ const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Numbe
 
 /**
  * GET /key — normal API anahtarıyla erişilebilen kullanım ve limit bilgisi (USD kredi): toplam, bugün (UTC), bu hafta
- * (pazartesi başlangıçlı), bu ay, anahtar limiti/kalan, ücretsiz model günlük istek sayısı. Hesap bakiyesi
- * (`/credits`) yönetim anahtarı gerektirdiği için alınmaz.
+ * (pazartesi başlangıçlı), bu ay, anahtar limiti/kalan, ücretsiz model günlük istek sayısı. Ayrıca hesabın toplam
+ * kredisi (`GET /credits`: yüklenen/harcanan; normal anahtarla da döner) — alınamazsa null, diğer bilgiler yine gösterilir.
  */
 export async function fetchOpenRouterAccount(baseUrl: string, key: string, signal?: AbortSignal): Promise<OpenRouterAccount> {
   try {
-    const r = await fetchJson<{ data?: Record<string, unknown> }>(`${baseUrl}/key`, { signal, timeoutMs: 10_000, headers: { ...OPENROUTER_HEADERS, Authorization: `Bearer ${key}` } })
+    const headers = { ...OPENROUTER_HEADERS, Authorization: `Bearer ${key}` }
+    const [r, cr] = await Promise.all([
+      fetchJson<{ data?: Record<string, unknown> }>(`${baseUrl}/key`, { signal, timeoutMs: 10_000, headers }),
+      fetchJson<{ data?: { total_credits?: unknown; total_usage?: unknown } }>(`${baseUrl}/credits`, { signal, timeoutMs: 10_000, headers }).catch(() => null)
+    ])
+    const ct = numOrNull(cr?.data?.total_credits)
+    const cu = numOrNull(cr?.data?.total_usage)
     const d = r.data ?? {}
     const free = d.free_model_daily_requests as Record<string, unknown> | undefined
     const fu = numOrNull(free?.used)
@@ -164,6 +170,7 @@ export async function fetchOpenRouterAccount(baseUrl: string, key: string, signa
       limitReset: typeof d.limit_reset === 'string' ? d.limit_reset : null,
       isFreeTier: typeof d.is_free_tier === 'boolean' ? d.is_free_tier : null,
       freeModelDaily: fu !== null && fl !== null ? { used: fu, limit: fl, remaining: fr ?? Math.max(0, fl - fu) } : null,
+      credits: ct !== null && cu !== null ? { total: ct, used: cu } : null,
       fetchedAt: Date.now()
     }
   } catch (err) {

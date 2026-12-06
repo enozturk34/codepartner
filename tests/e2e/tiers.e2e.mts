@@ -58,6 +58,7 @@ const mock = await new Promise<{ url: string; close(): void }>((resolve) => {
         return json(200, { capabilities: ['completion', 'tools'], model_info: { 'x.context_length': 131072 } })
       case '/api/generate':
         return json(200, { model: body.model, done: true })
+      case '/api/chat':
       case '/v1/chat/completions': {
         const msgs = (body.messages as Msg[]) ?? []
         const system = text(msgs.find((m) => m.role === 'system')?.content)
@@ -66,6 +67,13 @@ const mock = await new Promise<{ url: string; close(): void }>((resolve) => {
         const c: Chat = { model: String(body.model), system, user, kind }
         chats.push(c)
         const out = answer(c)
+        if (req.url === '/api/chat') {
+          // Ollama yerel uç noktası (NDJSON)
+          res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
+          res.write(JSON.stringify({ message: { role: 'assistant', content: out }, done: false }) + '\n')
+          res.write(JSON.stringify({ message: { role: 'assistant', content: '' }, done: true, done_reason: 'stop', prompt_eval_count: 10, eval_count: 5 }) + '\n')
+          return res.end()
+        }
         res.writeHead(200, { 'Content-Type': 'text/event-stream' })
         res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: out } }] })}\n\n`)
         res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`)

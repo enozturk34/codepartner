@@ -94,10 +94,15 @@ describe('Claude Code rate_limit_event', () => {
 describe('OpenRouter GET /key hesap kullanımı', () => {
   let server: Server | null = null
   afterEach(() => server?.close())
-  const serve = (status: number, body: unknown) =>
+  // credits: GET /credits yanıtı (verilmezse 404 — hesap bakiyesi alınamaz, diğer bilgiler yine döner)
+  const serve = (status: number, body: unknown, credits?: unknown) =>
     new Promise<string>((resolve) => {
       server = createServer((req, res) => {
-        expect(req.url).toBe('/api/v1/key')
+        expect(['/api/v1/key', '/api/v1/credits']).toContain(req.url)
+        if (req.url === '/api/v1/credits') {
+          res.writeHead(credits ? 200 : 404, { 'content-type': 'application/json' })
+          return res.end(JSON.stringify(credits ?? { error: { message: 'not found' } }))
+        }
         res.writeHead(status, { 'content-type': 'application/json' })
         res.end(JSON.stringify(body))
       }).listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${(server!.address() as AddressInfo).port}/api/v1`))
@@ -107,6 +112,14 @@ describe('OpenRouter GET /key hesap kullanımı', () => {
     const base = await serve(200, { data: { label: 'sk-or-v1-abc...xyz', usage: 1.25, usage_daily: 0.01, usage_weekly: 0.2, usage_monthly: 0.9, limit: 10, limit_remaining: 8.75, limit_reset: 'monthly', is_free_tier: false, free_model_daily_requests: { used: 3, limit: 1000, remaining: 997 } } })
     const a = await fetchOpenRouterAccount(base, 'sk-or-v1-gizli')
     expect(a).toMatchObject({ label: 'sk-or-v1-abc...xyz', usage: 1.25, usageDaily: 0.01, usageWeekly: 0.2, usageMonthly: 0.9, limit: 10, limitRemaining: 8.75, limitReset: 'monthly', isFreeTier: false, freeModelDaily: { used: 3, limit: 1000, remaining: 997 } })
+  })
+
+  it('hesabın toplam kredisi /credits ile alınır; alınamazsa null', async () => {
+    const base = await serve(200, { data: { usage: 10.01, limit: 10, limit_remaining: 0 } }, { data: { total_credits: 429, total_usage: 355.765 } })
+    expect((await fetchOpenRouterAccount(base, 'k')).credits).toEqual({ total: 429, used: 355.765 })
+    server!.close()
+    const base2 = await serve(200, { data: { usage: 1 } })
+    expect((await fetchOpenRouterAccount(base2, 'k')).credits).toBeNull()
   })
 
   it('limitsiz anahtar ve eksik alanlar null olur', async () => {

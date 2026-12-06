@@ -51,6 +51,8 @@ import type { PtyManager } from '../terminal/pty-manager'
 import type { ImageContext, ToolContext, VideoContext, VoiceContext } from '../tools/types'
 import { ProjectFiles } from '../tools/project-files'
 import { fetchJson, streamChat } from '../providers/openai-compatible'
+import { localContextSetting } from '../providers/ollama-native'
+import { localToolCategories } from './local-tools'
 import { estimateCost } from '../providers/openrouter'
 import type { ProviderRegistry, ResolvedProvider } from '../providers/registry'
 import type { ChatMessageIn, ProviderChatEvent } from '../providers/openai-compatible'
@@ -507,6 +509,22 @@ export class AgentRuntime {
    * çalışır; ilk deneme, yeniden deneme ve yedek model aynı noktadan geçtiği için her denemede tekrarlanır.
    * Ayrıca OpenRouter isteğine sunucu tarafı $0 fiyat tavanı eklenir ve yanıttaki maliyet $0'dan farklıysa ihlal kaydedilir.
    */
+  /**
+   * 2.1: Ollama modelinin GERÇEKTE kullanacağı bağlam penceresi. Katalogdaki değer modelin eğitim üst sınırıdır (ör. 128K);
+   * Ollama ise num_ctx verilmezse çok daha küçük varsayılanla (çoğunlukla 4096) çalışır ve taşan geçmişi sessizce baştan keser.
+   * İstekte bu pencere açıkça istenir (ollama-native.ts) ve geçmiş bütçesi de buna göre hesaplanır.
+   */
+  private localCtx(ref: ModelRef, info: ModelInfo | null): number | null {
+    if (ref.providerId !== 'ollama') return null
+    const want = localContextSetting(this.d.settings.get().agent.localContext)
+    const max = info?.capabilities.contextLength
+    return max ? Math.min(max, want) : want
+  }
+  private withLocalCtx(ref: ModelRef, info: ModelInfo | null): ModelInfo | null {
+    const ctx = this.localCtx(ref, info)
+    return info && ctx ? { ...info, capabilities: { ...info.capabilities, contextLength: ctx } } : info
+  }
+
   private async *modelStream(run: Run, h: AgentHandle | null | undefined, ref: ModelRef, opts: StreamChatOptions, priority?: WorkloadPriority): AsyncGenerator<ProviderChatEvent> {
     // 1.0.1: bulut modellerinde yanıt başına çıktı üst sınırı (takılıp uzun yanıt üreten model beklenmedik ücret çıkarmasın)
     if (opts.maxTokens === undefined) {
@@ -527,6 +545,10 @@ export class AgentRuntime {
         // Claude modelleri (anthropic/claude-*) katalog bilgisi eksik olsa da reasoning destekler
         if (m?.capabilities.reasoning === 'yes' || /^anthropic\/claude/i.test(ref.modelId)) opts = { ...opts, extraBody: { ...(opts.extraBody ?? {}), reasoning: { effort: eff } } }
       }
+    }
+    if (ref.providerId === 'ollama' && !opts.ollamaNumCtx) {
+      const ctx = this.localCtx(ref, await this.d.catalog.find(ref).catch(() => null))
+      if (ctx) opts = { ...opts, ollamaNumCtx: ctx }
     }
     // Yerel modeller (Ollama / LM Studio): OpenAI uyumlu `reasoning_effort`; yalnızca akıl yürütme destekleyen modele
     if (ref.providerId === 'ollama' || ref.providerId === 'lmstudio') {
@@ -1424,11 +1446,19 @@ export class AgentRuntime {
     let providerId = scope.model?.providerId ?? session.providerId!
     let modelId = scope.model?.modelId ?? session.modelId!
     let provider = this.d.providers.resolve(providerId)
-    let model = await catalog.find({ providerId, modelId }).catch(() => null)
+    let model = this.withLocalCtx({ providerId, modelId }, await catalog.find({ providerId, modelId }).catch(() => null))
     const files = new ProjectFiles(root)
     const cu = settings.get().computerUse
     const computerOn = main && cu.enabled && !!this.d.computer
-    const specs = registry.toOpenAI((t) => this.toolAvailable(t, scope.role, h.depth) && this.modeAllowsTool(run, t))
+    // 2.1: yerel modele yalnızca bu istekte gereken araç kategorileri gider (local-tools.ts); bulut modelleri değişmez
+    let localCats: Set<string> | null = null
+    if (provider.locality === 'local') {
+      const past = repos.messages.list(sid)
+      const userText = [scope.task ?? '', ...past.filter((m) => m.role === 'user').slice(-3).map((m) => m.content)].join(' ')
+      const used = past.flatMap((m) => (m.meta?.toolCalls ?? []).map((c) => registry.get(c.name)?.category ?? '')).filter(Boolean)
+      localCats = localToolCategories(userText, used)
+    }
+    const specs = registry.toOpenAI((t) => this.toolAvailable(t, scope.role, h.depth) && this.modeAllowsTool(run, t) && (!localCats || localCats.has(t.category)))
     const vision = supportsVision(model)
     if (main) run.cloud = provider.locality === 'cloud'
     // 1.0.4: resim okuyamayan modelde ekli resimler yerel görsel modelle (ör. gemma4:12b) açıklanır ve metin olarak eklenir
@@ -1702,7 +1732,7 @@ export class AgentRuntime {
               providerId = alt.ref.providerId
               modelId = alt.ref.modelId
               provider = this.d.providers.resolve(providerId)
-              model = await catalog.find(alt.ref).catch(() => null)
+              model = this.withLocalCtx(alt.ref, await catalog.find(alt.ref).catch(() => null))
               imageOpts.vision = supportsVision(model)
               protocol = !agent.toolsEnabled ? 'none' : agent.protocol === 'native' ? 'native' : agent.protocol === 'text' ? 'text' : model?.capabilities.tools === 'yes' ? 'native' : 'text'
               system = await systemFor()
@@ -3046,7 +3076,7 @@ export class AgentRuntime {
       if (preferLocal) throw new AgentError(mt('mm3.err.privacyCloudCentral'), 'PRIVACY')
       if (!o.cloudAck) throw new AgentError(mt('mm3.err.centralCloudAck'), 'CLOUD_ACK_REQUIRED')
     }
-    const info = await catalog.find(ref).catch(() => null)
+    const info = this.withLocalCtx(ref, await catalog.find(ref).catch(() => null))
     if (pinnedCentral && !info) {
       throw new AgentError(mt('mm3.err.centralUnavailable', { model: `${ref.providerId}/${ref.modelId}` }), 'CENTRAL_UNAVAILABLE')
     }
@@ -3152,7 +3182,7 @@ export class AgentRuntime {
     const small = ladderSmallest(ladder)
     if (cfg.classifier && small && tierUncertain(c, hints)) {
       const info = (await this.modelCandidates().catch(() => [] as ModelCandidate[])).find((x) => x.ref.providerId === small.ref.providerId && x.ref.modelId === small.ref.modelId)
-      const central: CentralModel = { ref: small.ref, kind: 'native', info: info?.info ?? null, locality: info?.locality ?? 'cloud', contextLength: info?.info?.capabilities.contextLength ?? null }
+      const central: CentralModel = { ref: small.ref, kind: 'native', info: info?.info ?? null, locality: info?.locality ?? 'cloud', contextLength: this.withLocalCtx(small.ref, info?.info ?? null)?.capabilities.contextLength ?? null }
       const classified = await this.classifyTier((sys, u) => this.centralComplete(run, h, central, sys, u), lastUserMsg?.content ?? task, sessionText)
       if (classified) c = ladderTierFor(complexity, ladder, { ...hints, classified })
     }
@@ -3564,7 +3594,7 @@ export class AgentRuntime {
     // Claude Code CLI oturumu genel sağlayıcı kaydında yoktur ("Bilinmeyen sağlayıcı: claude-agent"); özet CLI ile yapılır
     const viaClaude = session.providerId === 'claude-agent'
     const provider = viaClaude ? null : this.d.providers.resolve(session.providerId!)
-    const model = viaClaude ? null : await catalog.find({ providerId: session.providerId!, modelId: session.modelId! }).catch(() => null)
+    const model = viaClaude ? null : this.withLocalCtx({ providerId: session.providerId!, modelId: session.modelId! }, await catalog.find({ providerId: session.providerId!, modelId: session.modelId! }).catch(() => null))
     const maxChars = Math.floor((model?.capabilities.contextLength ?? DEFAULT_CONTEXT) * 4 * 0.5)
     let transcript = cand.messages
       .map((m) => {

@@ -234,11 +234,12 @@ export function McpButton() {
     <button
       data-testid="mcp-button"
       onClick={() => setOpen(true)}
-      className="flex h-7 items-center gap-1 rounded-md border border-border bg-panel-2 px-2 text-[11.5px] text-muted hover:border-border-strong hover:text-fg"
+      className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-panel-2 px-2 text-[11.5px] text-muted hover:border-border-strong hover:text-fg"
       title={t('chat1.McpDialog.buttonTitle')}
     >
       <Plug className="size-3.5" />
-      MCP
+      {/* Dar sohbet kutusunda (ajan çalışırken ek düğmeler varken) yalnızca simge */}
+      <span className="hidden @4xl:inline">MCP</span>
       {count && count.total > 0 && <span className="tabular-nums text-subtle">{count.ok}/{count.total}</span>}
       {count?.warn && <AlertTriangle className="size-3 text-warning" />}
     </button>

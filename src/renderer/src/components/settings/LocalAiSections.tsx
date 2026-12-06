@@ -62,6 +62,8 @@ export function LocalModelManager() {
   const [busy, setBusy] = useState<string | null>(null)
   const [confirmDel, setConfirmDel] = useState<{ name: string; typed: string } | null>(null)
   const refreshModels = useModels((s) => s.refresh)
+  const localContext = useApp((s) => s.settings?.agent.localContext ?? 0)
+  const updateSettings = useApp((s) => s.updateSettings)
 
   const load = (): void => {
     setLoading(true)
@@ -146,6 +148,21 @@ export function LocalModelManager() {
           desc={st ? (st.ollama.running ? t('set1.Local.ollamaVersion', { version: st.ollama.version ?? '', url: st.ollama.baseUrl }) : t('set1.Local.ollamaDown', { url: st.ollama.baseUrl })) : '…'}
         >
           <Badge tone={st?.ollama.running ? 'ok' : 'warn'}>{st?.ollama.running ? t('set1.Local.running') : t('set1.Local.off')}</Badge>
+        </Row>
+        {/* 2.1: Ollama bağlam penceresi (num_ctx). Küçük pencere = eski konuşma görülmez; büyük pencere = daha çok ekran kartı belleği */}
+        <Row label={t('set1.Local.ctxTitle')} desc={t('set1.Local.ctxDesc')}>
+          <div data-testid="local-context">
+            <Segmented
+              value={localContext}
+              options={[
+                { value: 0, label: t('set1.Local.ctxAuto') },
+                { value: 8192, label: '8K' },
+                { value: 16384, label: '16K' },
+                { value: 32768, label: '32K' }
+              ]}
+              onChange={(v) => void updateSettings({ agent: { localContext: v } })}
+            />
+          </div>
         </Row>
       </Card>
 

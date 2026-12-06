@@ -428,5 +428,8 @@ export const set1Tr = {
   'set1.Voice.style.empathetic': 'Empatik',
   'set1.Voice.style.sad': 'Üzgün',
   'set1.Voice.style.surprised': 'Şaşkın',
-  'set1.Voice.style.angry': 'Öfkeli'
+  'set1.Voice.style.angry': 'Öfkeli',
+  "set1.Local.ctxTitle": "Bağlam penceresi (Ollama)",
+  "set1.Local.ctxDesc": "Modelin aynı anda görebildiği konuşma uzunluğu. Otomatik: 12 GB ve üzeri ekran kartında 32K, daha küçükte 16K. Büyük pencere eski konuşmayı daha iyi hatırlar ama daha çok ekran kartı belleği kullanır; sığmayan eski kısım otomatik özetlenir.",
+  "set1.Local.ctxAuto": "Otomatik",
 }

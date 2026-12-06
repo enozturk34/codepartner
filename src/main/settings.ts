@@ -45,7 +45,9 @@ export const agentSettingsSchema = z.object({
   /** Bulut modeli yanıt başına en fazla çıktı token'ı (max_tokens); 0 = sınır gönderme (modelin kendi üst sınırı) */
   cloudMaxOutputTokens: z.number().int().min(0).max(200_000),
   /** OpenRouter akıl yürütme eforu (reasoning.effort); 'default' = gönderme */
-  reasoningEffort: z.enum(['default', 'low', 'medium', 'high'])
+  reasoningEffort: z.enum(['default', 'low', 'medium', 'high']),
+  /** 2.1: Ollama bağlam penceresi (num_ctx); 0 = otomatik (16K, modelin üst sınırını aşmadan) */
+  localContext: z.number().int().min(0).max(262_144)
 })
 
 export const permissionModeSchema = z.enum(['ask', 'auto', 'bypass'])
@@ -239,7 +241,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     subagents: true,
     autoCompactRatio: 0.7,
     cloudMaxOutputTokens: 16_384,
-    reasoningEffort: 'default'
+    reasoningEffort: 'default',
+    localContext: 0
   },
   permissions: { defaultMode: 'ask', allowedDirs: [], deniedDirs: [] },
   computerUse: { enabled: false, browser: true, desktop: true, browserChannel: 'msedge', cloudScreenshots: 'ask' },

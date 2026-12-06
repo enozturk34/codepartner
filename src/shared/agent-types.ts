@@ -569,6 +569,8 @@ export interface OpenRouterAccount {
   limitReset: string | null
   isFreeTier: boolean | null
   freeModelDaily: { used: number; limit: number; remaining: number } | null
+  /** Hesabın toplam kredisi (`GET /credits`): yüklenen ve harcanan; kalan = total − used. Alınamazsa null */
+  credits: { total: number; used: number } | null
   fetchedAt: number
 }
 

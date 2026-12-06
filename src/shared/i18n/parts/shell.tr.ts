@@ -503,12 +503,14 @@ export const shellTr = {
   'shell.UsageView.remaining': 'Kalan (anahtar limiti)',
   'shell.UsageView.unlimited': 'Limitsiz',
   'shell.UsageView.limit': 'Limit',
-  'shell.UsageView.spentAccount': 'Harcanan (hesap, toplam)',
+  "shell.UsageView.spentAccount": "Harcanan (bu anahtar, toplam)",
   'shell.UsageView.notReported': 'bildirilmedi',
   'shell.UsageView.intro': "Hesap bilgileri sağlayıcılardan alınır; harcama tabloları CodePartner'ın bu bilgisayardaki kayıtlarından hesaplanır. Yerel modeller API ücreti oluşturmaz.",
   'shell.UsageView.loadError': 'Kullanım alınamadı: {error}',
   'shell.UsageView.loading': 'Yükleniyor…',
   'shell.UsageView.cardClaudeCode': 'Claude Code (abonelik)',
   'shell.UsageView.orSpendTitle': "CodePartner'ın OpenRouter harcaması",
-  'shell.UsageView.orNote': 'Sağlayıcının bildirdiği ya da fiyat tablosundan hesaplanan maliyet; ücretsiz modeller $0.'
+  'shell.UsageView.orNote': 'Sağlayıcının bildirdiği ya da fiyat tablosundan hesaplanan maliyet; ücretsiz modeller $0.',
+  "shell.UsageView.accountBalance": "Hesap bakiyesi",
+  "shell.UsageView.creditsTitle": "Yüklenen {total} · harcanan {used} (tüm anahtarlar)",
 }

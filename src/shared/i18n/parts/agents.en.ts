@@ -52,7 +52,7 @@ export const agentsEn: Record<keyof typeof agentsTr, string> = {
   'agents.AccountUsage.limitResets': ' (resets {period})',
   'agents.AccountUsage.freeModelToday': 'Free model (today)',
   'agents.AccountUsage.freeModelValue': '{used} / {limit} requests',
-  'agents.AccountUsage.orFooter': 'Usage across all apps (not just CodePartner) · fetched {ago}. Account balance requires a management key:',
+  "agents.AccountUsage.orFooter": "Usage across all apps (not just CodePartner) · fetched {ago}. Add credits:",
   'agents.AccountUsage.orCredits': 'OpenRouter credits',
   'agents.AccountUsage.cliMissing': 'CLI not installed',
   'agents.AccountUsage.claudeAiSub': 'claude.ai (subscription)',
@@ -445,5 +445,7 @@ export const agentsEn: Record<keyof typeof agentsTr, string> = {
   'agents.AgentsView.exceeded': 'Exceeded',
   'agents.AgentsView.warning': 'Warning',
   'agents.AgentsView.normal': 'Normal',
-  'agents.AgentsView.delete': 'Delete'
+  'agents.AgentsView.delete': 'Delete',
+  "agents.AccountUsage.accountBalance": "Account balance",
+  "agents.AccountUsage.creditsValue": "{left} left (purchased {total})",
 }

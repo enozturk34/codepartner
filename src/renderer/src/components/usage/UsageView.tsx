@@ -96,6 +96,12 @@ function OpenRouterBalance({ r }: { r: AccountUsageReport }) {
   const a = or.account
   return (
     <div data-testid="usage-or-balance" className="mb-2 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+      {a.credits && (
+        <div data-testid="usage-or-credits" title={t('shell.UsageView.creditsTitle', { total: formatCost(a.credits.total), used: formatCost(a.credits.used) })}>
+          <div className="text-[11px] text-subtle">{t('shell.UsageView.accountBalance')}</div>
+          <div className="text-[18px] font-semibold">{formatCost(Math.max(0, a.credits.total - a.credits.used))}</div>
+        </div>
+      )}
       <div>
         <div className="text-[11px] text-subtle">{t('shell.UsageView.remaining')}</div>
         <div className="text-[18px] font-semibold">{a.limit === null ? t('shell.UsageView.unlimited') : formatCost(a.limitRemaining ?? 0)}</div>

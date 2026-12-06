@@ -164,8 +164,15 @@ const askE2E = (b: Body): ScriptedTurn => {
   const ans = String(tools[1]?.content ?? '')
   return { text: `ASK-E2E tamamlandı (${ans}).` }
 }
+let autoSummaries = 0
 const orchRoute = (b: Body): ScriptedTurn | null => {
   const sys = String(b.messages?.[0]?.content ?? '')
+  // 2.1: yerel modelin gerçek 16K penceresinde geçmiş bütçeyi aşınca otomatik özetleme yerel modelle çalışır (/api/chat,
+  // num_ctx ile). Bu ara özet istekleri senaryodaki sıradaki yanıtı tüketmez; kalan işler başlığıyla sabit özet döner.
+  if (sys.startsWith('Sen bir konuşma özetleyicisisin') && (b as { options?: { num_ctx?: number } }).options?.num_ctx) {
+    autoSummaries++
+    return { text: '### Kullanıcı kararları ve tercihleri\n- yok\n### Aktif görevler\n- E2E senaryosu sürüyor\n### Dosya değişiklikleri\n- yok\n### Komutlar ve test sonuçları\n- yok\n### Diğer önemli bağlam\n- yok' }
+  }
   if (JSON.stringify(b.messages ?? []).includes('KLASORSUZ-E2E')) return { text: 'KLASORSUZ-E2E yanıtı: klasör seçmeden sohbet çalışıyor.' }
   // Yalnızca son kullanıcı isteği ASK-E2E ise (sonraki adımların sohbetleri betikten yürür)
   const lastUser = [...(b.messages ?? [])].reverse().find((m) => m.role === 'user')
@@ -318,6 +325,24 @@ try {
         // Düğme yükseklikleri (h-7/h-8) birkaç piksellik fark yaratır; ikinci satır ≥ 28 px aşağıda olurdu
         assert.ok(Math.max(...tops) - Math.min(...tops) < 12, `çalışırken denetimler tek satırda olmalı: ${tops.join(',')}`)
         await page.getByTestId('composer-controls').locator('xpath=../..').screenshot({ path: path.join(shots, '06b-composer-running.png') })
+        // Dar sohbet kutusunda (≈ yan panel açıkken) da hiçbir denetim ezilip kırpılmaz ve satır dışına taşmaz
+        for (const w of [860, 700]) {
+          const bad = await page.getByTestId('composer-controls').evaluate(async (el, width) => {
+            const box = el.parentElement!.parentElement as HTMLElement
+            const prev = box.style.maxWidth
+            box.style.maxWidth = `${width}px`
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+            const row = el.parentElement!.getBoundingClientRect()
+            const out = [...el.querySelectorAll('button')]
+              .filter((b) => b.offsetParent)
+              .filter((b) => b.scrollWidth > b.clientWidth + 1 || b.getBoundingClientRect().right > row.right + 1)
+              .map((b) => b.getAttribute('data-testid') || b.textContent?.trim() || b.getAttribute('aria-label'))
+            const tops = [...el.children].map((c) => Math.round(c.getBoundingClientRect().top))
+            box.style.maxWidth = prev
+            return { out, spread: Math.max(...tops) - Math.min(...tops) }
+          }, w)
+          assert.deepEqual(bad.out, [], `${w}px: kırpılan/taşan denetim: ${bad.out.join(', ')}`)
+        }
       }
       await card.getByRole('button', { name: 'Onayla', exact: true }).click()
     }
@@ -342,7 +367,7 @@ try {
     await card.getByText(/Komut: node -e/).waitFor({ timeout: 10000 })
     await card.getByRole('button', { name: 'Onayla', exact: true }).click()
     await page.getByText('Görev tamamlandı: notlar/hello.txt oluşturuldu ve düzenlendi.').waitFor({ timeout: 20000 })
-    const last = mock.requests.filter((r) => r.url === '/v1/chat/completions').at(-1)!.body as { messages: Array<{ role: string; content: string }> }
+    const last = mock.requests.filter((r) => r.url === '/v1/chat/completions' || r.url === '/api/chat').at(-1)!.body as { messages: Array<{ role: string; content: string }> }
     assert.ok(last.messages.some((m) => m.role === 'tool' && m.content.includes('cp-agent-ok') && m.content.includes('çıkış kodu 0')), 'komut çıktısı modele iletilmedi')
     const done = await page.locator('[data-testid="tool-card"][data-status="done"]').count()
     assert.equal(done, 4)
@@ -480,21 +505,21 @@ try {
     await box.fill('EK-E2E belgeleri ve grafiği yorumla')
     await box.press('Enter')
     await page.getByText('EK-E2E: belge ve görsel alındı.').waitFor({ timeout: 20000 })
-    // Modele giden istek: belge metinleri içerikte, resim image_url (gemma4:12b görsel okuyabilir)
-    const req = mock.requests.slice(before).find((r) => r.url.includes('/chat/completions') && JSON.stringify(r.body).includes('EK-E2E belgeleri'))!
-    const userMsg = [...((req.body as Body).messages ?? [])].reverse().find((m) => m.role === 'user')!
-    const parts = userMsg.content as Array<{ type: string; text?: string; image_url?: { url: string } }>
-    assert.ok(Array.isArray(parts), 'resimli mesaj çok parçalı olmalı')
-    assert.match(parts[0]!.text!, /<ek_belge ad="rapor\.pdf" tür="PDF" sayfa="1">[\s\S]*EK-E2E ceyrek gelir 4\.2 milyon/)
-    assert.match(parts[0]!.text!, /<ek_belge ad="notlar\.md" tür="Metin">[\s\S]*teslim tarihi cuma/)
-    assert.doesNotMatch(parts[0]!.text!, /GONDERILMEMELI-E2E/, 'kaldırılan ek gönderilmemeli')
-    assert.equal(parts[1]!.image_url!.url, `data:image/png;base64,${png.toString('base64')}`)
+    // Modele giden istek (Ollama yerel /api/chat): belge metinleri içerikte, resimler `images` dizisinde base64
+    // (gemma4:12b görsel okuyabilir)
+    const req = mock.requests.slice(before).find((r) => r.url === '/api/chat' && JSON.stringify(r.body).includes('EK-E2E belgeleri'))!
+    const userMsg = [...((req.body as { messages?: Array<{ role: string; content: string; images?: string[] }> }).messages ?? [])].reverse().find((m) => m.role === 'user')!
+    const images = userMsg.images ?? []
+    assert.match(userMsg.content, /<ek_belge ad="rapor\.pdf" tür="PDF" sayfa="1">[\s\S]*EK-E2E ceyrek gelir 4\.2 milyon/)
+    assert.match(userMsg.content, /<ek_belge ad="notlar\.md" tür="Metin">[\s\S]*teslim tarihi cuma/)
+    assert.doesNotMatch(userMsg.content, /GONDERILMEMELI-E2E/, 'kaldırılan ek gönderilmemeli')
+    assert.equal(images[0], png.toString('base64'))
     // Sohbette yalnızca yazılan metin + ek kartları (belge metni gösterilmez); yazma kutusu boşalır
     const sent = page.getByTestId('message-attachments').last()
     assert.equal(await sent.getByTestId('attachment-chip').count(), 4)
     // Küçültülmüş fotoğraf modele JPEG olarak (≤ 1,5 MB) gider
-    const bigPart = parts.find((x, i) => i > 1 && x.type === 'image_url')
-    assert.ok(bigPart && /^data:image\/(jpeg|png);base64,/.test(bigPart.image_url!.url) && bigPart.image_url!.url.length < 2_100_000, 'küçültülmüş fotoğraf modele gitmeli')
+    const big = images[1]
+    assert.ok(big && /^(\/9j\/|iVBORw0KGgo)/.test(big) && big.length < 2_100_000, 'küçültülmüş fotoğraf (JPEG/PNG) modele gitmeli')
     assert.equal(await page.getByText('teslim tarihi cuma').count(), 0)
     assert.equal(await page.getByTestId('composer-attachments').count(), 0)
     rmSync(dir, { recursive: true, force: true })
@@ -925,6 +950,7 @@ try {
     assert.match(await page.getByTestId('or-daily').innerText(), /\$0\.0021/)
     assert.match(await page.getByTestId('or-weekly').innerText(), /\$0\.0045/)
     assert.match(await page.getByTestId('or-total').innerText(), /\$0\.0123/)
+    assert.match(await page.getByTestId('or-credits').innerText(), /\$20\.25 kaldı \(yüklenen \$25\.00\)/)
     assert.match(await page.getByTestId('or-limit').innerText(), /\$10\.00 · kalan \$9\.99/)
     const keyReq = mock.requests.filter((r) => r.url === '/api/v1/key')
     assert.ok(keyReq.length > 0, 'GET /key çağrılmadı')
@@ -945,6 +971,7 @@ try {
     await view.waitFor({ timeout: 10000 })
     for (const id of ['usage-card-claude-code', 'usage-card-claude-api', 'usage-card-openrouter']) await page.getByTestId(id).waitFor({ timeout: 15000 })
     await view.locator('[data-testid="account-openrouter"][data-status="ok"]').waitFor({ timeout: 15000 })
+    assert.match(await page.getByTestId('usage-or-credits').innerText(), /Hesap bakiyesi\s*\$20\.25/)
     assert.match(await page.getByTestId('usage-or-balance').innerText(), /Kalan \(anahtar limiti\)\s*\$9\.99[\s\S]*Limit\s*\$10\.00/)
     // OpenRouter'a bulut modeliyle bir sohbet gönderildi: CodePartner harcamasında en az bir çağrı görünür
     const orTotal = await page.getByTestId('usage-or-spend-Toplam').innerText()

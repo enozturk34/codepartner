@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, globalShortcut, Notification, safeStorage, shell } from 'electron'
+import { localContextSetting, setDetectedVram } from './providers/ollama-native'
 import os from 'node:os'
 import { Notifier } from './notifier'
 import path from 'node:path'
@@ -194,7 +195,12 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     const ttsRef = tts
     // Görsel üretimi (Aşama 10.2): ComfyUI yalnızca ilk kullanımda başlar, boşta kapanır.
     // VRAM: önceki "görselden önce tüm LLM'leri boşalt" kancası yerine zamanlayıcı yalnızca BOŞTAKİ modelleri boşaltır.
-    const ollamaMgr = new OllamaManager(() => settings.get().providers.ollama.baseUrl)
+    // 2.1: ekran kartı belleği → Ollama otomatik bağlam penceresi (16K / 32K)
+    void readGpus().then((g) => setDetectedVram(Math.max(0, ...g.map((x) => x.totalMB)))).catch(() => {})
+    const ollamaMgr = new OllamaManager(
+      () => settings.get().providers.ollama.baseUrl,
+      () => localContextSetting(settings.get().agent.localContext)
+    )
     comfy = new ComfyService({
       runtimeDir: process.env.CODEPARTNER_COMFY_RUNTIME || path.join(app.getPath('userData'), 'runtimes', 'comfyui'),
       gate: (meta, signal) => rm!.gateImage(meta, signal),

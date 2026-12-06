@@ -1,6 +1,7 @@
 // OpenAI uyumlu /chat/completions SSE istemcisi. Tüm sağlayıcılar bunun üzerine kurulur.
 import { withSystemBreakpoint } from './prompt-cache'
 import { mt } from '../agent/orchestrator/i18n'
+import { streamOllamaNative } from './ollama-native'
 
 export interface WireToolCall {
   id: string
@@ -62,6 +63,8 @@ export interface StreamChatOptions {
   extraBody?: Record<string, unknown>
   /** Prompt önbelleği (Aşama 9.3) — yalnızca prompt-cache.ts planının izin verdiği alanlar */
   cache?: { topLevel?: { type: 'ephemeral'; ttl?: '1h' }; systemBreakpoint?: { type: 'ephemeral' }; sessionId?: string }
+  /** 2.1: Ollama — verilirse istek /api/chat yerel uç noktasına bu bağlam penceresiyle (num_ctx) gider (ollama-native.ts) */
+  ollamaNumCtx?: number
 }
 
 /** Sağlayıcı hata gövdesinde olası anahtar sızıntısını önlemek için kısaltır ve maskeler */
@@ -194,6 +197,10 @@ export async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator
 }
 
 export async function* streamChat(opts: StreamChatOptions): AsyncGenerator<ProviderChatEvent> {
+  if (opts.ollamaNumCtx) {
+    yield* streamOllamaNative({ ...opts, numCtx: opts.ollamaNumCtx })
+    return
+  }
   const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...opts.headers }
   if (opts.apiKey) headers.Authorization = `Bearer ${opts.apiKey}`
 
