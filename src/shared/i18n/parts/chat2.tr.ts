@@ -95,7 +95,7 @@ export const chat2Tr = {
   'chat2.ModelPicker.capVision': 'Görsel anlama',
   'chat2.ModelPicker.capReasoning': 'Akıl yürütme',
   'chat2.ModelPicker.priceTitle': 'Giriş / çıkış fiyatı (1M token başına)',
-  'chat2.ModelPicker.historyCost': 'gerçek {cost}/görev',
+  'chat2.ModelPicker.historyCost': 'gerçek {cost}',
   'chat2.ModelPicker.historyTitle': 'Bu bilgisayarda {n} görev; gerçekleşen maliyet ortalaması (tamamlanan görev başına), cache {cache}',
   'chat2.ModelPicker.disabled': 'devre dışı',
   'chat2.ModelPicker.modelCount': '{n} model',

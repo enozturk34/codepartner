@@ -96,7 +96,7 @@ export const chat2En: Record<keyof typeof chat2Tr, string> = {
   'chat2.ModelPicker.capVision': 'Image understanding',
   'chat2.ModelPicker.capReasoning': 'Reasoning',
   'chat2.ModelPicker.priceTitle': 'Input / output price (per 1M tokens)',
-  'chat2.ModelPicker.historyCost': 'actual {cost}/task',
+  'chat2.ModelPicker.historyCost': 'actual {cost}',
   'chat2.ModelPicker.historyTitle': '{n} tasks on this computer; actual average cost (per completed task), cache {cache}',
   'chat2.ModelPicker.disabled': 'disabled',
   'chat2.ModelPicker.modelCount': '{n} models',
