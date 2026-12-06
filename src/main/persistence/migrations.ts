@@ -428,5 +428,23 @@ export const MIGRATIONS: readonly string[] = [
   // 14 (2.1): OpenRouter'ın isteği yönlendirdiği gerçek sağlayıcı (yanıtın `provider` alanı); bilinmiyorsa NULL
   `
   ALTER TABLE usage_records ADD COLUMN upstream_provider TEXT;
+  `,
+  // 15 (2.1.1): yabancı anahtar sütunlarına indeks. Proje/oturum silinirken zincirleme silme (CASCADE / SET NULL)
+  // her satır için indekssiz tabloyu baştan sona tarıyordu; büyük projede uygulama dakikalarca donuyordu
+  `
+  CREATE INDEX IF NOT EXISTS idx_tool_calls_message ON tool_calls(message_id);
+  CREATE INDEX IF NOT EXISTS idx_file_changes_project ON file_changes(project_id);
+  CREATE INDEX IF NOT EXISTS idx_file_changes_tool_call ON file_changes(tool_call_id);
+  CREATE INDEX IF NOT EXISTS idx_checkpoints_session ON checkpoints(session_id);
+  CREATE INDEX IF NOT EXISTS idx_project_memory_session ON project_memory(session_id);
+  CREATE INDEX IF NOT EXISTS idx_agents_retry_of ON agents(retry_of);
+  CREATE INDEX IF NOT EXISTS idx_agents_project ON agents(project_id);
+  CREATE INDEX IF NOT EXISTS idx_agents_session ON agents(session_id);
+  CREATE INDEX IF NOT EXISTS idx_response_cache_project ON response_cache(project_id);
+  CREATE INDEX IF NOT EXISTS idx_command_log_project ON command_log(project_id);
+  CREATE INDEX IF NOT EXISTS idx_usage_records_pricing ON usage_records(pricing_id);
+  CREATE INDEX IF NOT EXISTS idx_usage_records_project ON usage_records(project_id);
+  CREATE INDEX IF NOT EXISTS idx_run_modes_project ON run_modes(project_id);
+  CREATE INDEX IF NOT EXISTS idx_cost_guard_session ON cost_guard_events(session_id);
   `
 ]

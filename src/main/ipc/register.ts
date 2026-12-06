@@ -4,7 +4,7 @@ import os from 'node:os'
 import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs'
 import { revertChange, revertSession } from '../changes/revert'
 import { createCheckpoint, restoreCheckpoint } from '../changes/checkpoints'
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { readFile, writeFile, mkdir, access } from 'node:fs/promises'
 import type { AccountUsageReport, AppInfo, ChatAttachment, ChatAttachmentDraft, PermissionMode, ToolCallView, ToolRisk } from '@shared/types'
 import type { ChatAttachmentStore } from '../attachments/chat-attachments'
 import { CLAUDE_CODE_PROVIDER } from '@shared/types'
@@ -119,7 +119,19 @@ export function registerIpc(router: IpcRouter, ctx: MainContext): void {
   router.handle('settings:update', S['settings:update'], (patch) => settings.update(patch))
 
   // ---------- Projeler ----------
-  router.handle('projects:list', S['projects:list'], () => repos.projects.list().map((p) => (existsSync(p.path) ? p : { ...p, missing: true })))
+  // Klasör varlığı asenkron ve zaman aşımlı denetlenir: \wsl.localhost\… gibi ağ/WSL yollarında senkron existsSync
+  // ana süreci saniyelerce kilitleyip pencereyi "Yanıt Vermiyor" yapıyordu. Yanıt gelmezse son bilinen durum kullanılır.
+  const missingCache = new Map<string, boolean>()
+  const pathMissing = async (dir: string): Promise<boolean> => {
+    const check = access(dir).then(() => false, () => true).then((m) => (missingCache.set(dir, m), m))
+    const timeout = new Promise<boolean>((r) => setTimeout(() => r(missingCache.get(dir) ?? false), 1500).unref())
+    return Promise.race([check, timeout])
+  }
+  router.handle('projects:list', S['projects:list'], async () => {
+    const list = repos.projects.list()
+    const missing = await Promise.all(list.map((p) => pathMissing(p.path)))
+    return list.map((p, i) => (missing[i] ? { ...p, missing: true } : p))
+  })
   router.handle('projects:pickAndAdd', S['projects:pickAndAdd'], async () => {
     const win = ctx.getWindow()
     // WSL seçiliyse pencere dağıtımın \\wsl$\<dağıtım>\home konumunda açılır (yol seçimi doğru ortamdan başlar)
