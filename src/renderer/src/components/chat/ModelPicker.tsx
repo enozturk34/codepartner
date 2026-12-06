@@ -76,7 +76,7 @@ function Item({ selected, label, right, onSelect, testId, warn }: { selected: bo
   return (
     <MenuItem testId={testId} onSelect={onSelect}>
       <Check className={cn(selected ? 'text-accent' : 'invisible')} />
-      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span className="min-w-[7rem] flex-1 truncate" title={label}>{label}</span>
       {warn && (
         <span title={warn} className="flex">
           <AlertTriangle className="size-3.5 text-warning" />
@@ -332,7 +332,7 @@ export function ModelPicker({ current, compact }: { current: ModelRef | null; co
           <ChevronDown className="size-3.5 shrink-0 text-subtle" />
         </button>
       </MenuTrigger>
-      <MenuContent align="end" className="max-h-[75vh] w-[380px] overflow-y-auto">
+      <MenuContent align="end" className="max-h-[75vh] w-[min(540px,92vw)] overflow-y-auto">
         {statuses.length === 0 && <div className="px-2 py-3 text-xs text-muted">{loading ? t('chat2.ModelPicker.checking') : t('chat2.ModelPicker.notChecked')}</div>}
 
         {/* 1) Ücretsiz · yerel modeller */}
