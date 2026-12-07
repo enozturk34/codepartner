@@ -12,8 +12,10 @@ import type { AgentView } from '@shared/types'
 
 // ---------------- Plan kartı ----------------
 
-function StepIcon({ status }: { status: PlanStep['status'] }) {
+function StepIcon({ status, active }: { status: PlanStep['status']; active: boolean }) {
   const t = useT()
+  // Ajan durmuşsa (iptal/hata/bitti) yarım kalan adım dönmez; duraklamış olarak gösterilir
+  if (status === 'in_progress' && !active) return <span data-testid="step-stopped" className="block size-4 shrink-0 rounded-full border-2 border-subtle" aria-label={t('chat1.AgentProgress.pending')} />
   if (status === 'done')
     return (
       <span className="cp-pop flex size-4 shrink-0 items-center justify-center rounded-full bg-accent text-bg">
@@ -24,7 +26,7 @@ function StepIcon({ status }: { status: PlanStep['status'] }) {
   return <span className="block size-4 shrink-0 rounded-full border-[1.5px] border-dashed border-subtle" aria-label={t('chat1.AgentProgress.pending')} />
 }
 
-export function PlanCard({ steps }: { steps: PlanStep[] }) {
+export function PlanCard({ steps, active = true }: { steps: PlanStep[]; active?: boolean }) {
   const t = useT()
   const done = steps.filter((s) => s.status === 'done').length
   // Yeni eklenen adımlar kayarak gelir; var olanlar yeniden canlandırılmaz
@@ -57,9 +59,9 @@ export function PlanCard({ steps }: { steps: PlanStep[] }) {
             style={fresh.has(s.title) ? { animationDelay: `${Math.min(i, 8) * 45}ms` } : undefined}
           >
             <span className="mt-0.5 block">
-              <StepIcon status={s.status} />
+              <StepIcon status={s.status} active={active} />
             </span>
-            <span className={cn('min-w-0', s.status === 'done' && 'text-muted', s.status === 'pending' && 'text-muted', s.status === 'in_progress' && 'cp-shimmer font-medium')}>{s.title}</span>
+            <span className={cn('min-w-0', s.status === 'done' && 'text-muted', s.status === 'pending' && 'text-muted', s.status === 'in_progress' && (active ? 'cp-shimmer font-medium' : 'text-muted'))}>{s.title}</span>
           </li>
         ))}
       </ol>

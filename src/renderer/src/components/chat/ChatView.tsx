@@ -191,7 +191,7 @@ export function ChatView() {
                 return (
                   <Fragment key={m.id}>
                     <UserMessage m={m} busy={!!stream} />
-                    {i === lastUserIdx && plan && <PlanCard steps={plan} />}
+                    {i === lastUserIdx && plan && <PlanCard steps={plan} active={!!stream} />}
                     {orchByUser.get(m.id)?.map((o) => (
                       <ChatOrchestration key={o.id} o={o} />
                     ))}

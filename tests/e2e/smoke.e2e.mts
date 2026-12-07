@@ -1908,6 +1908,8 @@ try {
     await opts.first().click()
     await page.getByText(/ASK-E2E tamamlandı \(Kullanıcı seçti: Hızlı çözüm\)/).waitFor({ timeout: 20000 })
     await page.locator('[data-testid="question-card"][data-status="answered"]').last().getByTestId('question-answer').filter({ hasText: 'Hızlı çözüm' }).waitFor()
+    // Görev bitince (ya da durdurulunca) yarım kalan adım artık dönen simgeyle gösterilmez
+    await page.waitForFunction(() => { const p = document.querySelectorAll('[data-testid="plan-card"]'); const c = p[p.length - 1]; return !!c && !c.querySelector('.animate-spin') }, null, { timeout: 10000 })
     assert.deepEqual(await plan.locator('li').evaluateAll((els) => els.map((e) => e.getAttribute('data-status'))), ['done', 'done', 'done'])
     // Satır görev bitince eşzamansız kalkar: anlık sayım yerine kaybolması beklenir (yarış önlenir)
     await page.getByTestId('activity-line').first().waitFor({ state: 'detached', timeout: 10000 }).catch(() => {})
