@@ -71,6 +71,7 @@ import { buildAgentPrompt, CHAT_ONLY_PROMPT, computerSection, contextForRequest,
 import { extractTestRuns, type ProjectMemoryService, type TaskBaseline } from './project-memory'
 import { planCache, type CachePlan } from '../providers/prompt-cache'
 import { VerifyGate } from './verify-gate'
+import { ContinueGate } from './continue-gate'
 import { ReadDedupe } from './read-dedupe'
 import { freshReplay, projectSnapshot, responseCacheEligible, responseCacheKey } from './response-cache'
 import { routeModel, type RouteCandidate } from './router'
@@ -1597,6 +1598,7 @@ export class AgentRuntime {
     const dedupe = new ReadDedupe()
     let capNudges = 0
     const gate = new VerifyGate()
+    const cont = new ContinueGate()
     for (step = 1; ; step++) {
       if (signal.aborted) break
       if (main) run.step = step
@@ -1850,6 +1852,15 @@ export class AgentRuntime {
           if (main) this.d.emit({ type: 'message', sessionId: run.sessionId, requestId, message: note })
           continue
         }
+        // Devam kapısı: planda bitmemiş adım varken ya da yalnızca "devam edeyim mi?" diye sorup durmaz
+        const why = signal.aborted ? null : cont.check(content)
+        if (why) {
+          if (main) this.d.emit({ type: 'message', sessionId: run.sessionId, requestId, message: assistant })
+          const text = why === 'plan' ? mt('mm3.chat.continuePlan', { steps: cont.remaining().join('; ') }) : mt('mm3.chat.continueAsk')
+          const note = repos.messages.add(sid, 'user', text, { interjection: true, autoNote: true })
+          if (main) this.d.emit({ type: 'message', sessionId: run.sessionId, requestId, message: note })
+          continue
+        }
         final = assistant
         break
       }
@@ -1865,6 +1876,7 @@ export class AgentRuntime {
 
       const persist = (call: ToolCallRef, result: { output: string; isError: boolean; attachments?: string[] }): void => {
         gate.onTool(call.name, call.args, result.isError)
+        cont.onTool(call.name, call.args, result.isError)
         const m = repos.messages.add(sid, 'tool', clipForModel(dedupe.process(call.name, call.args, result.output, result.isError)), {
           toolCallId: call.id,
           toolName: call.name,
