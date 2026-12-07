@@ -115,8 +115,13 @@ describe('otomatik pencere: model boyutuna göre', () => {
     expect(f(0, 8.99e9)).toBe(16384) // qwen2.5-coder:14b (8K'ya inmez: araçlar sığmaz)
     expect(f(0, null)).toBe(32768)
     expect(f(16384, 8.99e9)).toBe(16384) // elle seçilen aynen
+    expect(f(0, 36.08e9, 'qwen4:35b-a3b-q4_K_M')).toBe(32768) // MoE: çoğu işlemcide, 32K'da yavaşlamıyor
+    expect(f(0, 36.08e9, 'qwen4:35b-a3b')).toBe(32768)
+    expect(f(0, 8.99e9, 'qwen2.5-coder:14b')).toBe(16384) // yoğun model: kural aynı
+    expect(f(16384, 36.08e9, 'qwen4:35b-a3b')).toBe(16384) // elle seçilen aynen
     setV(8192)
     expect(f(0, 2.5e9)).toBe(16384) // küçük kartta en fazla 16K
+    expect(f(0, 36.08e9, 'qwen4:35b-a3b')).toBe(16384) // MoE de küçük kartta en fazla 16K
     setV(0)
   })
 })

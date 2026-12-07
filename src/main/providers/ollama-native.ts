@@ -24,11 +24,16 @@ export function setDetectedVram(mb: number): void {
  * pencere büyüdükçe KV önbelleği büyür; ağırlıklar kartın çoğunu dolduruyorsa büyük pencere modeli işlemciye taşırır
  * (ör. qwen2.5-coder:14b ~9 GB, 12 GB kartta 32K'da taşar, çok yavaşlar). Boyut bilinmiyorsa yalnızca karta bakılır.
  *   ağırlık ≤ %55 kart → 32K, daha büyük → 16K (8K'da sistem talimatı + araçlar sığmaz) · kart < 11 GB ise en fazla 16K
+ * MoE modeller (adında "-a3b" gibi etkin parametre eki) zaten çoğunlukla işlemcide çalışır; pencere büyüdükçe yavaşlamaz:
+ * qwen4:35b-a3b ölçümü (12 GB kart): 16K ve 32K'da 43 tok/s, RAM farkı 0,2 GB → kart ≥ 11 GB ise 32K.
  */
-export function localContextSetting(v: number, sizeBytes?: number | null): number {
+export function isMoeModelName(id?: string | null): boolean {
+  return !!id && /[-_:]a\d+(?:\.\d+)?b(?:$|[-_:])/i.test(id)
+}
+export function localContextSetting(v: number, sizeBytes?: number | null, modelId?: string | null): number {
   if (v > 0) return v
   const max = detectedVramMB >= 11_000 ? LOCAL_AUTO_CONTEXT_LARGE : LOCAL_AUTO_CONTEXT
-  if (!sizeBytes || !detectedVramMB) return max
+  if (!sizeBytes || !detectedVramMB || isMoeModelName(modelId)) return max
   const ratio = sizeBytes / 1_048_576 / detectedVramMB
   const byModel = ratio <= 0.55 ? LOCAL_AUTO_CONTEXT_LARGE : LOCAL_AUTO_CONTEXT
   return Math.min(max, byModel)

@@ -29,7 +29,7 @@ export class OllamaManager {
   /** numCtx: modeli ajanın kullanacağı pencereyle yükler; farklı pencereyle yüklenen model ilk istekte yeniden yüklenirdi */
   constructor(
     private readonly baseUrl: () => string,
-    private readonly numCtx?: (sizeBytes: number | null) => number
+    private readonly numCtx?: (sizeBytes: number | null, name: string) => number
   ) {}
 
   private root(): string {
@@ -105,7 +105,7 @@ export class OllamaManager {
   /** Modeli belleğe yükler (boş istem) ve keepAlive süresince tutar */
   async load(name: string, keepAlive: string | number = '10m', signal?: AbortSignal): Promise<void> {
     if (!validModelName(name)) throw new Error('Geçersiz model adı')
-    await fetchJson(`${this.root()}/api/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: name, keep_alive: keepAlive, ...(this.numCtx ? { options: { num_ctx: this.numCtx(await this.sizeOf(name)) } } : {}) }), signal, timeoutMs: 10 * 60_000 })
+    await fetchJson(`${this.root()}/api/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: name, keep_alive: keepAlive, ...(this.numCtx ? { options: { num_ctx: this.numCtx(await this.sizeOf(name), name) } } : {}) }), signal, timeoutMs: 10 * 60_000 })
   }
 
   /** Modeli bellekten boşaltır (VRAM'i serbest bırakır); dosya silinmez */

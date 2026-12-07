@@ -268,6 +268,25 @@ export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBa
     conv = build()
     compacted = true
   }
+  // 4) Uzun tek tur (onlarca araç çağrısı): son KEEP_RECENT mesaj dışındaki araç çıktıları özet satıra, uzun araç argümanları
+  //    (ör. write_file içeriği) kısa geçerli JSON'a indirilir. Yine sığmazsa yalnızca son 2 mesaj tam kalır.
+  //    Bu aşama olmadan istem pencereyi aşıyor, sağlayıcı istemi kendisi kesiyor ve yanıta yer kalmıyordu (boş yanıt).
+  for (const keep of [KEEP_RECENT, 2]) {
+    if (sysTokens + size(conv) <= budgetTokens) break
+    const cutoff = msgs.length - keep
+    msgs = msgs.map((m, i) => {
+      if (i >= cutoff) return m
+      if (m.role === 'tool' && m.content.length > 200) return { ...m, content: `${m.content.slice(0, 160)}
+… (eski araç çıktısı bağlam sınırı nedeniyle çıkarıldı; gerekirse yeniden oku)` }
+      const calls = m.meta?.toolCalls
+      if (m.role === 'assistant' && calls?.some((c) => c.args.length > 400)) {
+        return { ...m, meta: { ...m.meta, toolCalls: calls.map((c) => (c.args.length > 400 ? { ...c, args: shrinkArgs(c.args) } : c)) } }
+      }
+      return m
+    })
+    conv = build()
+    compacted = true
+  }
   // 2.1: sistem istemi adımlar arasında bayt bayt aynı kalır (önek önbelleği). Sıkıştırma özeti ve kırpma notu sistem
   // istemine eklenmez; konuşmanın başına (ilk kullanıcı mesajının önüne) konur. İkinci bir system mesajı kullanılmaz:
   // bazı yerel model şablonları (ör. Gemma) system mesajının yalnızca başta olmasını şart koşar.
@@ -277,6 +296,24 @@ export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBa
   ].filter((s): s is string => !!s)
   const out = notes.length ? withLeadingNote(conv, notes.join('\n\n')) : conv
   return { messages: [{ role: 'system', content: systemBase }, ...out], estimatedTokens: estimateTokens(systemBase) + size(out), compacted }
+}
+
+/** Uzun araç argümanını geçerli, kısa JSON'a indirir: kısa alanlar (path, command…) kalır, uzunlar uzunluk notuna döner */
+export function shrinkArgs(args: string): string {
+  try {
+    const o = JSON.parse(args) as unknown
+    if (o && typeof o === 'object' && !Array.isArray(o)) {
+      const out: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
+        const str = typeof v === 'string' ? v : JSON.stringify(v)
+        out[k] = str !== undefined && str.length > 200 ? `… (${str.length} karakter, bağlam sınırı nedeniyle kısaltıldı)` : v
+      }
+      return JSON.stringify(out)
+    }
+  } catch {
+    /* geçersiz JSON: aşağıda kısaltılır */
+  }
+  return JSON.stringify({ kisaltildi: `${args.length} karakterlik argüman bağlam sınırı nedeniyle kısaltıldı` })
 }
 
 /** Notu konuşmanın ilk kullanıcı mesajının başına ekler (ilk mesaj kullanıcı değilse ayrı bir kullanıcı mesajı açar) */

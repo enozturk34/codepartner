@@ -361,6 +361,8 @@ export interface MediaEngineInfo {
   local: boolean
 }
 const refKeyOf = (r: ModelRef): string => `${r.providerId}/${r.modelId}`
+/** Model başına ölçülen "gerçek istem token'ı / tahmin" oranı (uygulama açık kaldıkça sonraki görevler doğru bütçeyle başlar) */
+const tokenScaleByModel = new Map<string, number>()
 
 /** İsteğe özgü bağlamı (ilgili dosyalar) son kullanıcı metin mesajına ekler; sistem öneki sabit kalır (9.3) */
 function clipForModel(s: string): string {
@@ -521,7 +523,7 @@ export class AgentRuntime {
    */
   private localCtx(ref: ModelRef, info: ModelInfo | null): number | null {
     if (ref.providerId !== 'ollama') return null
-    const want = localContextSetting(this.d.settings.get().agent.localContext, info?.sizeBytes)
+    const want = localContextSetting(this.d.settings.get().agent.localContext, info?.sizeBytes, ref.modelId)
     const max = info?.capabilities.contextLength
     return max ? Math.min(max, want) : want
   }
@@ -1580,7 +1582,11 @@ export class AgentRuntime {
     // Araç tanımları istekte ayrıca gönderilir; bütçeden düşülür
     const toolsOverhead = protocol === 'native' ? estimateTextTokens(JSON.stringify(specs)) : 0
     let contextWindow = model?.capabilities.contextLength ?? DEFAULT_CONTEXT
-    let budget = Math.max(512, Math.floor(contextWindow * 0.75) - toolsOverhead)
+    // Tahmini token sayısı modelin gerçek tokenizer'ından sapabilir (qwen4:35b-a3b'de ~%35 eksik): sağlayıcının bildirdiği
+    // gerçek istem token'ı tahminden büyükse bütçe o oranda küçültülür, yanıta yer kalır (pencere dolup çıktı boş kesilmesin)
+    let tokenScale = tokenScaleByModel.get(`${providerId}/${modelId}`) ?? 1
+    const budgetFor = (win: number): number => Math.max(512, Math.floor((win * 0.75) / tokenScale) - toolsOverhead)
+    let budget = budgetFor(contextWindow)
     let contextRetries = 0
     const imageOpts = {
       vision,
@@ -1723,6 +1729,14 @@ export class AgentRuntime {
             const { type: _t, ...u } = ev
             usage = u
             meta.usage = { promptTokens: ev.promptTokens, completionTokens: ev.completionTokens }
+            const estimated = history.estimatedTokens + toolsOverhead
+            const scale = ev.promptTokens > 0 && estimated > 0 ? ev.promptTokens / estimated : 0
+            if (scale > tokenScale * 1.05) {
+              tokenScale = Math.min(3, scale)
+              tokenScaleByModel.set(`${providerId}/${modelId}`, tokenScale)
+              budget = budgetFor(contextWindow)
+              log.info(`gerçek istem token'ı tahminin ${scale.toFixed(2)} katı; bağlam bütçesi ${budget} token'a ayarlandı: ${modelId}`)
+            }
             const cost = provider.locality === 'local' ? 0 : (ev.costUsd ?? estimateCost(meta.usage, model?.pricing))
             if (cost !== undefined) meta.costUsd = cost
           } else if (ev.type === 'done') {
@@ -1759,7 +1773,7 @@ export class AgentRuntime {
           if (next >= 1024 && next < contextWindow) {
             contextRetries++
             contextWindow = next
-            budget = Math.max(512, Math.floor(next * 0.75) - toolsOverhead)
+            budget = budgetFor(next)
             log.warn(`bağlam aşımı, ${next} token pencereyle yeniden deneniyor: ${modelId}`)
             this.tracker.event(h.id, 'ContextLimitReached', { model: modelId, window: next, retry: true })
             step--
@@ -1782,7 +1796,7 @@ export class AgentRuntime {
               protocol = !agent.toolsEnabled ? 'none' : agent.protocol === 'native' ? 'native' : agent.protocol === 'text' ? 'text' : model?.capabilities.tools === 'yes' ? 'native' : 'text'
               system = await systemFor()
               contextWindow = model?.capabilities.contextLength ?? DEFAULT_CONTEXT
-              budget = Math.max(512, Math.floor(contextWindow * 0.75) - toolsOverhead)
+              budget = budgetFor(contextWindow)
               if (main) run.cloud = provider.locality === 'cloud'
               this.tracker.update(h.id, { providerId, modelId })
               const reason = mt('mm3.quota.fallback', { from: `${from.providerId}/${from.modelId}`, reset: formatResetTime(quota.resetAt), label: alt.label, to: `${providerId}/${modelId}` })

@@ -1,0 +1,86 @@
+// Gerçek istem token'ı tahmini aşınca bağlam bütçesi küçülür (qwen4:35b-a3b: tahmin ~%35 eksikti, 32K pencere tamamen
+// doluyor, yanıta yer kalmıyordu → boş yanıt / çıktı sınırında kesilme). Gerçek AgentRuntime + SQLite, betiklenmiş model.
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, realpathSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { openDatabase } from '../src/main/persistence/db'
+import { createRepos } from '../src/main/persistence/repositories'
+import { SettingsService } from '../src/main/settings'
+import { SecretStore, type Cipher } from '../src/main/security/secrets'
+import { ProviderRegistry } from '../src/main/providers/registry'
+import { AgentRuntime, type StreamFn } from '../src/main/agent/runtime'
+import { createDefaultRegistry } from '../src/main/tools/registry'
+import { PermissionEngine } from '../src/main/permissions/permission-engine'
+import { PtyManager } from '../src/main/terminal/pty-manager'
+import { BackupStore } from '../src/main/changes/revert'
+import type { ModelCatalog } from '../src/main/providers/catalog'
+import type { ModelInfo, ProviderStatus } from '../src/shared/types'
+import { estimateTextTokens } from '../src/shared/token-estimate'
+
+const cipher: Cipher = { isEncryptionAvailable: () => true, encryptString: (s) => Buffer.from(s).reverse(), decryptString: (b) => Buffer.from(b).reverse().toString() }
+
+let base: string
+let ptys: PtyManager
+beforeEach(() => {
+  base = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'cp-tscale-')))
+  ptys = new PtyManager({ onData: () => {}, onExit: () => {} })
+})
+afterEach(() => {
+  ptys.disposeAll()
+  rmSync(base, { recursive: true, force: true })
+})
+
+function setup(modelId: string, factor: number) {
+  const model: ModelInfo = { providerId: 'ollama', id: modelId, displayName: modelId, capabilities: { text: true, tools: 'yes', streaming: 'yes', vision: 'no', reasoning: 'no', contextLength: 8192 } }
+  const root = path.join(base, 'proj')
+  mkdirSync(root, { recursive: true })
+  writeFileSync(path.join(root, 'README.md'), '# demo\n')
+  const { db } = openDatabase(':memory:')
+  const repos = createRepos(db)
+  const settings = new SettingsService(repos.kv)
+  settings.update({ permissions: { defaultMode: 'auto' }, agent: { toolsEnabled: false, localContext: 8192, autoCompactRatio: 0 } })
+  const sentTokens: number[] = []
+  const stream: StreamFn = async function* (opts) {
+    const est = opts.messages.reduce((a, m) => a + estimateTextTokens(typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? '')), 0)
+    sentTokens.push(est)
+    yield { type: 'text', delta: 'tamam' }
+    // Sağlayıcı gerçek istem token'ını tahminin `factor` katı bildirir
+    yield { type: 'usage', promptTokens: Math.round(est * factor), completionTokens: 2 }
+    yield { type: 'done', finishReason: 'stop' }
+  }
+  const statuses: ProviderStatus[] = [{ providerId: 'ollama', kind: 'ollama', name: 'Ollama', locality: 'local', enabled: true, baseUrl: 'http://localhost:11434', connected: true, models: [model], checkedAt: Date.now() }]
+  const catalog = { find: async () => model, status: async () => statuses, openRouterCatalog: async () => [] } as unknown as ModelCatalog
+  const agent = new AgentRuntime({
+    repos, settings, catalog, registry: createDefaultRegistry(), permissions: new PermissionEngine(), ptys,
+    backups: new BackupStore(path.join(base, 'b')), providers: new ProviderRegistry(settings, new SecretStore(db, cipher), repos.customProviders), stream, emit: () => {}
+  })
+  const p = repos.projects.upsert('proj', root)
+  const s = repos.sessions.create(p.id, 'Sohbet', 'ollama', modelId)
+  // Pencereyi aşan uzun geçmiş: bütçe ne kadar geçmişin gönderileceğini belirler
+  const filler = 'Bu bir önceki konuşma satırıdır; dosya yapısı, testler ve hata ayıklama ayrıntıları içerir. '.repeat(8)
+  for (let i = 0; i < 80; i++) repos.messages.add(s.id, i % 2 ? 'assistant' : 'user', `${i}: ${filler}`)
+  const run = async (task: string) => { await agent.send(s.id, task).done }
+  return { sentTokens, run }
+}
+
+describe('gerçek istem token oranına göre bağlam bütçesi', () => {
+  it('gerçek token tahminin 1,6 katıysa sonraki istekte geçmiş o oranda kısalır', async () => {
+    const e = setup('qwen4:35b-a3b-q4_K_M', 1.6)
+    await e.run('ilk görev')
+    await e.run('ikinci görev')
+    const [first = 0, second = 0] = e.sentTokens
+    expect(first).toBeGreaterThan(4000) // ilk istek: tahmine göre ~%75 pencere
+    // 2. istek: gerçek token (tahmin × 1,6) pencerenin %75'ini aşmamalı
+    expect(second * 1.6).toBeLessThanOrEqual(8192 * 0.75 + 200)
+    expect(second).toBeLessThan(first * 0.7)
+  })
+
+  it('gerçek token tahminle uyumluysa bütçe değişmez', async () => {
+    const e = setup('gemma4:12b-scale-test', 1.0)
+    await e.run('ilk görev')
+    await e.run('ikinci görev')
+    const [first = 0, second = 0] = e.sentTokens
+    expect(Math.abs(second - first)).toBeLessThan(first * 0.1)
+  })
+})

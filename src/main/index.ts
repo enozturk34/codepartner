@@ -199,7 +199,7 @@ if (!app.requestSingleInstanceLock({ openFolder: folderFromArgv(process.argv) })
     void readGpus().then((g) => setDetectedVram(Math.max(0, ...g.map((x) => x.totalMB)))).catch(() => {})
     const ollamaMgr = new OllamaManager(
       () => settings.get().providers.ollama.baseUrl,
-      (size) => localContextSetting(settings.get().agent.localContext, size)
+      (size, name) => localContextSetting(settings.get().agent.localContext, size, name)
     )
     comfy = new ComfyService({
       runtimeDir: process.env.CODEPARTNER_COMFY_RUNTIME || path.join(app.getPath('userData'), 'runtimes', 'comfyui'),
