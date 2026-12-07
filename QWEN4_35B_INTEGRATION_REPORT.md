@@ -160,9 +160,12 @@ Asıl neden (`history.ts`): tek görev turunda onlarca araç çağrısı olunca 
 | Son mesajda dev dosya yazma argümanı | Hiç kısaltılmıyordu (8K bütçeye karşı 144K token) | Son güvence aşaması: son mesajlar dahil uzun argüman/çıktı kısaltılıyor | aynı |
 | Kırpma notunun payı | Bütçe kontrolü baştaki "(Not: …)" satırını saymıyordu (~45 token taşma) | Aşamalar 80 token pay ayırarak kırpıyor | aynı |
 | Yerel modelde yanıt pencere sonuna dayanıyor (uzun düşünme) | Boş yanıt kaydediliyor, buluta özel "parçalara böl" notu ekleniyordu | Boş kaydedilmiyor; yanıt payı %25 → %40 → %55 → %60 büyütülüp adım yeniden deneniyor (en fazla 3) | `token-scale-budget.test.ts` |
+| Düşünme döngüsü (Konalga'da görüldü: model aynı satır numarası listesini tekrar tekrar düşündü, 3.561 token) | Döngü algılayıcı isteği kesince görev hata verip duruyordu; pencere sonu kurtarması döngüye daha çok alan açıyordu | Adım yerel modelde `reasoning_effort: low` (Ollama `think: low`) ile en fazla 2 kez yeniden deneniyor; düşünme pencereyi doldurduysa da efor düşüyor; adım başarılı olunca efor ayara döner | `token-scale-budget.test.ts` |
 | Model hiçbir şey üretmeden durdu (stop, metin/araç yok) | "(boş yanıt)" kaydedilip görev bitiyordu | Önce sessiz yeniden deneme, sonra kısa "devam et" notu (en fazla 2) | aynı |
 
-Tüm yeni testler düzeltme kapatılınca başarısız oluyor. Tüm paket: 855/855 (1 atlandı).
+Tüm yeni testler düzeltme kapatılınca başarısız oluyor. Tüm paket: 856/857 (1 atlandı); tek başarısız `shell-integration` (gerçek `reg.exe`, Ollama CPU'yu kullanırken 5 sn zaman aşımı; değişiklikle ilgisiz).
+
+Arayüz notu: üst çubuktaki "Bağlam ~754k / 1.0M" göstergesi oturumdaki tüm mesajların tahmini toplamını modelin katalog sınırıyla (1M) kıyaslıyor; Ollama'ya giden gerçek istemi (≤ 32K) göstermiyor. Çalışmayı etkilemez, ayrı düzeltme önerilir.
 
 **Gerçek Qwen4 ile uçtan uca** (`tests/live/long-turn.live.test.ts`, 12 GB kart koşulu → 32K): model tek turda 60 dosyayı okudu; 7 istek, en büyük istem 24.440 token, pencere sonunda kesilme 0, boş yanıt 0, istenen toplam **doğru** (30.090), 4,1 dk. Aynı test 16K pencerede (testte VRAM algılanmadığında) değerler kırpılınca model toplamı uydurmuştu (27.050); bu, özetlere sonuç alıntısı eklenmesine yol açtı.
 

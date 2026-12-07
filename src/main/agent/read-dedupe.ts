@@ -12,6 +12,8 @@ export class ReadDedupe {
   private n = 0
   /** Kısaltılan okuma sayısı ve atlanan karakter (ölçüm/rapor için) */
   saved = { reads: 0, chars: 0 }
+  /** Geçmiş kırpılmışken kapatılır: önceki tam içerik modelin gördüğü geçmişte artık tam olmayabilir */
+  enabled = true
 
   constructor(private readonly window = 4) {}
 
@@ -25,7 +27,7 @@ export class ReadDedupe {
     const key = canonicalArgs(args)
     const hash = createHash('sha256').update(output).digest('hex')
     const prev = this.seen.get(key)
-    if (prev && prev.hash === hash && this.n - prev.at <= this.window) {
+    if (this.enabled && prev && prev.hash === hash && this.n - prev.at <= this.window) {
       this.saved.reads++
       this.saved.chars += output.length
       return `(Bu dosya aynı aralıkla ${this.n - prev.at} araç çağrısı önce okundu ve o zamandan beri değişmedi; yukarıdaki read_file çıktısını kullan. İçerik ${output.length} karakter, tekrar gönderilmedi.)`

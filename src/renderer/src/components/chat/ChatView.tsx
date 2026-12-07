@@ -13,6 +13,7 @@ import type { Message, ToolCallRef } from '@shared/types'
 import { ActivityLine, PlanCard, QuestionCard } from './AgentProgress'
 import { McpDialog, useMcpDialog } from './McpDialog'
 import { call } from '../../lib/api'
+import { toast } from '../../stores/toast'
 import { BudgetApprovals } from '../agents/BudgetApprovals'
 import { ChatOrchestration } from '../agents/OrchestrationPanel'
 import { useOrchestrator } from '../../stores/orchestrator'
@@ -64,6 +65,19 @@ export function ChatView() {
     }
     if (cmd === '/skills') {
       app.openSettings('skills')
+      return true
+    }
+    // /clear: Claude Code'daki gibi bağlamı boş yeni sohbet (aynı model); eski sohbet silinmez, kenar çubuğunda kalır
+    if (cmd === '/clear' || cmd === '/temizle') {
+      if (stream) {
+        toast.info(t('chat1.store.clearBusy'))
+        return true
+      }
+      const s = await app.newSession(model)
+      if (s) {
+        await chat.load(s.id)
+        toast.success(t('chat1.store.cleared'))
+      }
       return true
     }
     if (cmd === '/compact') {

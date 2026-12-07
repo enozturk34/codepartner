@@ -3,8 +3,12 @@
 // görevi, talimatları ve önceki konuşmayı göremez. Burada pencere (`options.num_ctx`) açıkça istenir.
 // Olay biçimi streamChat ile aynıdır (ProviderChatEvent), ajan döngüsü farkı görmez.
 import { ReasoningLoopGuard } from './reasoning-loop'
+import { noTimeoutFetch } from './local-fetch'
 import { mt } from '../agent/orchestrator/i18n'
 import type { ChatMessageIn, ProviderChatEvent, StreamChatOptions } from './openai-compatible'
+
+// Uygulama açılışındaki yerleşik fetch; sonradan değiştirildiyse (test taklidi) değiştirilmiş olana uyulur
+const builtinFetch = globalThis.fetch
 import { ProviderHttpError, StreamTimeoutError } from './openai-compatible'
 
 /**
@@ -96,8 +100,10 @@ function thinkOf(extra: Record<string, unknown> | undefined): string | undefined
 
 export async function* streamOllamaNative(opts: StreamChatOptions & { numCtx: number }): AsyncGenerator<ProviderChatEvent> {
   const root = opts.baseUrl.replace(/\/v1\/?$/, '')
-  const connectMs = opts.connectTimeoutMs ?? 120_000
-  const idleMs = opts.idleTimeoutMs ?? 180_000
+  // Yerel sunucu: yanıt başlıkları istem işlendikten sonra gelir. GPU başka bir uygulamayla (oyun, video düzenleme)
+  // paylaşılınca istem işleme 800 → 80 token/sn'ye düşebiliyor (32K istem ~6 dk). Ücret yok; kullanıcı her an durdurabilir.
+  const connectMs = opts.connectTimeoutMs ?? 600_000
+  const idleMs = opts.idleTimeoutMs ?? 300_000
   const timer = new AbortController()
   let handle: ReturnType<typeof setTimeout> | null = null
   let timeoutMsg: string | null = null
@@ -116,7 +122,9 @@ export async function* streamOllamaNative(opts: StreamChatOptions & { numCtx: nu
   try {
     let res: Response
     try {
-      res = await fetch(`${root}/api/chat`, {
+      // Yerleşik fetch 300 sn başlık zaman aşımıyla gelir; yavaş istem işlemede kopmasın diye zaman aşımsız istemci
+      const doFetch = globalThis.fetch === builtinFetch ? noTimeoutFetch : globalThis.fetch
+      res = await doFetch(`${root}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(opts.headers ?? {}) },
         signal,

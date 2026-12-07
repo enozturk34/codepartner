@@ -8,7 +8,8 @@ import { selectActiveProject, selectActiveSession, useApp } from '../../stores/a
 import { useChat } from '../../stores/chat'
 import { useModels, findModel, formatCost, isCloudProvider, providerOf } from '../../stores/models'
 import { t } from '../../lib/i18n'
-import { cn, estimateTokens, formatTokens } from '../../lib/utils'
+import { cn, formatTokens } from '../../lib/utils'
+import { contextUse } from '@shared/context-use'
 import { Button } from '../ui/button'
 import { Badge } from '../ui/primitives'
 import type { ModelRef } from '@shared/types'
@@ -153,8 +154,8 @@ function ContextMeter({ currentRef }: { currentRef: ModelRef | null }) {
     if (currentRef?.providerId === 'openrouter' && !orCatalog) void loadCatalog(false)
   }, [currentRef?.providerId]) // eslint-disable-line react-hooks/exhaustive-deps
   const model = findModel(statuses, currentRef, orCatalog)
-  const used = estimateTokens(messages ?? [], stream?.text ?? '')
-  const max = model?.capabilities.contextLength
+  const { used, window } = contextUse(messages ?? [], stream?.text ?? '', currentRef?.modelId ?? null)
+  const max = window ?? model?.capabilities.contextLength
   const pct = max ? Math.min(100, (used / max) * 100) : 0
   const cost = (messages ?? []).reduce((s, m) => s + (m.meta?.costUsd ?? 0), 0)
   const hasCost = (messages ?? []).some((m) => m.meta?.costUsd !== undefined)

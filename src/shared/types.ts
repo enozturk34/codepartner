@@ -184,6 +184,8 @@ export interface MessageMeta {
   providerId?: string
   modelId?: string
   usage?: { promptTokens: number; completionTokens: number }
+  /** Bu istekte kullanılan gerçek bağlam penceresi (yerel modelde otomatik/ayarlı num_ctx); bağlam göstergesi bunu kullanır */
+  contextWindow?: number
   /** Tahmini maliyet (USD) — sağlayıcı bildirdiyse o, yoksa katalog fiyatından */
   costUsd?: number
   finishReason?: string

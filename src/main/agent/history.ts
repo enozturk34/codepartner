@@ -14,6 +14,13 @@ const KEEP_RECENT = 8
 const NOTE_RESERVE_TOKENS = 80
 
 /**
+ * Bağlam kırpması etiketi: kırpılan her araç çıktısı/argümanı bununla işaretlenir. Model kırpılmış içeriği "dosyanın tamamı"
+ * sanıp geri yazmasın diye açıkça söyler; dosya yazma araçları bu etiketi içeren içeriği reddeder (file-tools.ts).
+ */
+export const TRIM_TAG = '⟦CodePartner bağlam kırpması'
+export const trimNote = (what: string): string => `\n… ${TRIM_TAG}: ${what}; bu içerik tam değil, dosyaya yazmadan önce gereken kısmı yeniden oku⟧`
+
+/**
  * Native tool calling'de araç sonuçları, onları isteyen asistan mesajının hemen ardından gelmelidir.
  * Ajan çalışırken araya giren kullanıcı mesajları bu nedenle bekleyen araç sonuçlarından sonraya alınır.
  */
@@ -51,7 +58,9 @@ export function frameQueuedUserMessages(messages: Message[]): Message[] {
   let start = messages.length
   while (start > 0 && messages[start - 1]!.role === 'user') start--
   const group = messages.slice(start)
-  if (group.length < 2 || !group.some((m) => m.meta?.interjection)) return messages
+  // Otomatik notlar (ilerleme/boş yanıt/doğrulama notu) kullanıcının yazdığı mesaj gibi çerçevelenmez
+  const real = group.filter((m) => !m.meta?.autoNote)
+  if (real.length < 2 || real.length !== group.length || !group.some((m) => m.meta?.interjection)) return messages
   const n = group.length
   const framed = group.map((m, i) => {
     const head = `[Kullanıcı mesajı ${i + 1}/${n}${i === n - 1 ? ' — en son ve öncelikli' : ''}]\n`
@@ -217,12 +226,30 @@ export function applySummary(all: Message[]): { messages: Message[]; summary: st
   return { messages: all.filter((_, i) => i > upToIdx && i !== sIdx), summary: s.content }
 }
 
+/** Elle sıkıştırma, tek uzun turda (az kullanıcı mesajı, yüzlerce araç adımı): son KEEP_IN_TURN mesaj kalır, öncesi özetlenir.
+ * Kesim noktası bir asistan mesajının başıdır (araç çağrısı/sonucu çifti bölünmez). Son kullanıcı isteği özetlenen kısımda
+ * kalırsa metni `task` olarak döner; özete aynen eklenir (görev unutulmasın). */
+const KEEP_IN_TURN = 12
+function inTurnCandidates(visible: Message[], starts: number[]): { messages: Message[]; upTo: Message; task?: string } | null {
+  let cut = visible.length - KEEP_IN_TURN
+  while (cut > 0 && visible[cut]!.role !== 'assistant') cut--
+  if (cut < 6) return null
+  const head = visible.slice(0, cut)
+  const lastUser = starts.length ? visible[starts[starts.length - 1]!]! : null
+  const task = lastUser && starts[starts.length - 1]! < cut ? lastUser.content : undefined
+  return { messages: head, upTo: head[head.length - 1]!, ...(task ? { task } : {}) }
+}
+
 /** Sıkıştırılacak mesajlar: son özetten sonraki, son iki kullanıcı turu hariç kısım (en az 6 mesaj) */
-export function compactionCandidates(all: Message[], keepTurns = 2): { messages: Message[]; upTo: Message } | null {
+export function compactionCandidates(
+  all: Message[],
+  keepTurns = 2,
+  opts: { inTurn?: boolean } = {}
+): { messages: Message[]; upTo: Message; task?: string } | null {
   const { messages } = applySummary(all)
   const visible = messages.filter((m) => m.role !== 'system')
   const starts = visible.map((m, i) => (m.role === 'user' && !m.meta?.interjection ? i : -1)).filter((i) => i >= 0)
-  if (starts.length <= keepTurns) return null
+  if (starts.length <= keepTurns) return opts.inTurn ? inTurnCandidates(visible, starts) : null
   const cut = starts[starts.length - keepTurns]!
   const head = visible.slice(0, cut)
   if (head.length < 6) return null
@@ -250,7 +277,7 @@ export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBa
     const cutoff = msgs.length - KEEP_RECENT
     msgs = msgs.map((m, i) =>
       m.role === 'tool' && i < cutoff && m.content.length > OLD_TOOL_OUTPUT_CHARS
-        ? { ...m, content: `${m.content.slice(0, OLD_TOOL_OUTPUT_CHARS)}\n… (eski araç çıktısı bağlam sınırı nedeniyle kısaltıldı)` }
+        ? { ...m, content: `${m.content.slice(0, OLD_TOOL_OUTPUT_CHARS)}${trimNote(`eski araç çıktısının ilk ${OLD_TOOL_OUTPUT_CHARS} karakteri`)}` }
         : m
     )
     conv = build()
@@ -264,23 +291,17 @@ export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBa
     conv = build()
     compacted = true
   }
-  // 3) Hâlâ sığmıyorsa son turdakiler dahil tüm araç çıktılarını giderek daha sert kırp
-  for (const limit of [4000, 1500, 500]) {
-    if (sysTokens + size(conv) <= target) break
-    msgs = msgs.map((m) => (m.role === 'tool' && m.content.length > limit ? { ...m, content: `${m.content.slice(0, limit)}\n… (araç çıktısı bağlam sınırı nedeniyle kısaltıldı)` } : m))
-    conv = build()
-    compacted = true
-  }
   // 4) Uzun tek tur (onlarca araç çağrısı): son KEEP_RECENT mesaj dışındaki araç çıktıları özet satıra, uzun araç argümanları
   //    (ör. write_file içeriği) kısa geçerli JSON'a indirilir. Yine sığmazsa yalnızca son 2 mesaj tam kalır.
   //    Bu aşama olmadan istem pencereyi aşıyor, sağlayıcı istemi kendisi kesiyor ve yanıta yer kalmıyordu (boş yanıt).
-  for (const keep of [KEEP_RECENT, 2]) {
-    if (sysTokens + size(conv) <= target) break
+  //    Not: en yeni araç çıktıları (az önce okunan dosya) EN SON kırpılır; önce eski adımlar sadeleşir ve çıkarılır. Eskiden
+  //    tüm çıktılar (en yeni dahil) önce 500 karaktere iniyordu: model az önce okuduğunu göremeyip aynı dosyayı tekrar
+  //    tekrar okuyordu (okuma döngüsü) ve kırpılmış içeriği dosyaya geri yazıyordu.
+  const condenseOld = (keep: number): void => {
     const cutoff = msgs.length - keep
     msgs = msgs.map((m, i) => {
       if (i >= cutoff) return m
-      if (m.role === 'tool' && m.content.length > 200) return { ...m, content: `${m.content.slice(0, 160)}
-… (eski araç çıktısı bağlam sınırı nedeniyle çıkarıldı; gerekirse yeniden oku)` }
+      if (m.role === 'tool' && m.content.length > 200) return { ...m, content: `${m.content.slice(0, 160)}${trimNote('eski araç çıktısının yalnızca başı')}` }
       const calls = m.meta?.toolCalls
       if (m.role === 'assistant' && calls?.some((c) => c.args.length > 400)) {
         return { ...m, meta: { ...m.meta, toolCalls: calls.map((c) => (c.args.length > 400 ? { ...c, args: shrinkArgs(c.args) } : c)) } }
@@ -290,6 +311,7 @@ export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBa
     conv = build()
     compacted = true
   }
+  if (sysTokens + size(conv) > target) condenseOld(KEEP_RECENT)
   // 5) Hâlâ sığmıyorsa tek turun içindeki en eski araç çağrısı/çıktı çiftleri tamamen çıkarılır (yüzlerce çağrıda tek satırlık
   //    özetlerin mesaj başı yükü bile pencereyi dolduruyordu). Yerine ne yapıldığını söyleyen tek bir özet mesajı konur.
   if (sysTokens + size(conv) > target) {
@@ -306,12 +328,22 @@ export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBa
       const text = `(Bağlam notu: bu turdaki ilk ${dropped} araç adımı bağlam sınırı nedeniyle çıkarıldı. Yapılanlar ve sonuçlarının başı: ${list}. Ayrıntı gerekirse dosyaları yeniden oku.)`
       return [{ id: 'context-dropped', sessionId: head[0]?.sessionId ?? '', role: 'assistant', content: text, meta: null, createdAt: body[0]?.createdAt ?? 0 }]
     }
-    while (sysTokens + size(conv) > target && body.length > 2) {
+    while (sysTokens + size(conv) > target && body.length > 4) {
       // En eski adımı (araç çağrılı asistan mesajı + yanıtları) bütün olarak çıkar
       const first = body[0]!
+      // Görev sırasında kullanıcının yazdığı mesaj (ör. "X yerine Y kullan") çıkarılmaz, görevin yanına taşınır;
+      // otomatik notlar (ilerleme/boş yanıt notu) eskidiyse atılır
+      if (first.role === 'user') {
+        if (!first.meta?.autoNote) head.push(first)
+        body = body.slice(1)
+        msgs = [...head, ...summary(), ...body]
+        conv = build()
+        compacted = true
+        continue
+      }
       let end = 1
       if (first.role === 'assistant') while (end < body.length && body[end]!.role === 'tool') end++
-      if (body.length - end < 2) break
+      if (body.length - end < 4) break
       const step = body.slice(0, end)
       const results = new Map(step.filter((m) => m.role === 'tool').map((m) => [m.meta?.toolCallId ?? '', m.content]))
       for (const m of step) {
@@ -338,11 +370,18 @@ export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBa
       compacted = true
     }
   }
+  // 3) Hâlâ sığmıyorsa son adımlardakiler dahil araç çıktıları giderek daha sert kırpılır (en büyükten başlayarak)
+  for (const limit of [12000, 6000, 3000, 1500]) {
+    if (sysTokens + size(conv) <= target) break
+    msgs = msgs.map((m) => (m.role === 'tool' && m.content.length > limit ? { ...m, content: `${m.content.slice(0, limit)}${trimNote(`araç çıktısının ilk ${limit} karakteri (tamamı ${m.content.length})`)}` } : m))
+    conv = build()
+    compacted = true
+  }
+  if (sysTokens + size(conv) > target) condenseOld(2)
   // 6) Son güvence: son mesajlar dahil uzun araç argümanları ve çıktıları kısaltılır (kullanıcı metnine dokunulmaz)
   if (sysTokens + size(conv) > target) {
     msgs = msgs.map((m) => {
-      if (m.role === 'tool' && m.content.length > 300) return { ...m, content: `${m.content.slice(0, 300)}
-… (araç çıktısı bağlam sınırı nedeniyle kısaltıldı)` }
+      if (m.role === 'tool' && m.content.length > 300) return { ...m, content: `${m.content.slice(0, 300)}${trimNote('araç çıktısının ilk 300 karakteri')}` }
       const calls = m.meta?.toolCalls
       if (m.role === 'assistant' && calls?.some((c) => c.args.length > 400)) return { ...m, meta: { ...m.meta, toolCalls: calls.map((c) => (c.args.length > 400 ? { ...c, args: shrinkArgs(c.args) } : c)) } }
       return m
@@ -369,14 +408,14 @@ export function shrinkArgs(args: string): string {
       const out: Record<string, unknown> = {}
       for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
         const str = typeof v === 'string' ? v : JSON.stringify(v)
-        out[k] = str !== undefined && str.length > 200 ? `… (${str.length} karakter, bağlam sınırı nedeniyle kısaltıldı)` : v
+        out[k] = str !== undefined && str.length > 200 ? `${TRIM_TAG}: ${str.length} karakterlik argüman kısaltıldı; bu içerik dosyanın gerçek içeriği değil⟧` : v
       }
       return JSON.stringify(out)
     }
   } catch {
     /* geçersiz JSON: aşağıda kısaltılır */
   }
-  return JSON.stringify({ kisaltildi: `${args.length} karakterlik argüman bağlam sınırı nedeniyle kısaltıldı` })
+  return JSON.stringify({ kisaltildi: `${TRIM_TAG}: ${args.length} karakterlik argüman kısaltıldı⟧` })
 }
 
 /** Notu konuşmanın ilk kullanıcı mesajının başına ekler (ilk mesaj kullanıcı değilse ayrı bir kullanıcı mesajı açar) */

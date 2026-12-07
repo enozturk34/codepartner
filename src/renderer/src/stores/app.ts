@@ -81,7 +81,8 @@ interface AppState {
   refreshProjects(): Promise<void>
   revealProject(id: string): Promise<void>
   refreshSessions(): Promise<void>
-  newSession(): Promise<Session | null>
+  /** model verilirse yeni sohbet o modelle açılır (/clear: aynı modelle boş bağlam) */
+  newSession(model?: ModelRef | null): Promise<Session | null>
   /** Yeni sohbet: seçilen klasörde (gerekirse o projeye geçilir) */
   newSessionIn(projectId: string): Promise<Session | null>
   /** Yeni sohbet: klasör seçme penceresiyle yeni klasör ekleyip orada */
@@ -349,12 +350,12 @@ export const useApp = create<AppState>((set, get) => ({
     }
   },
 
-  async newSession() {
+  async newSession(model) {
     const projectId = get().activeProjectId
     // Açık proje yoksa klasör sorulmaz: genel çalışma klasöründe sohbet açılır
     if (!projectId) return get().newGeneralSession()
     try {
-      const s = await call('sessions:create', { projectId })
+      const s = await call('sessions:create', { projectId, ...(model ? { model } : {}) })
       set((st) => ({ sessions: [s, ...st.sessions], allSessions: [s, ...st.allSessions], activeSessionId: s.id, view: 'chat', draft: null }))
       return s
     } catch (err) {

@@ -2,6 +2,27 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
+## 2.1.2
+
+Tarih: 2026-12-07 · Önceki sürüm: 2.1.1 · Kurulum dosyası: `CodePartner-Setup-2.1.2.exe` · Veritabanı şeması: 15 (değişmedi)
+
+Yerel modellerde (Qwen4-35B-A3B, 32K pencere) uzun görevlerin kesilmeden, döngüye girmeden ve dosya bozmadan bitmesi.
+
+### Yerel modeller ve uzun görevler
+- **Qwen4-35B-A3B:** MoE modellerde otomatik 32K bağlam; gerçek istem token'ına göre bağlam bütçesi.
+- **Az önce okunan dosya görünür kalır:** Bağlam dolunca önce eski adımlar sadeleştirilir ve özetlenir, en yeni araç çıktıları en son kırpılır. Eskiden tüm çıktılar (yeni okunan dosya dahil) kısaltılıyor, model okuduğunu göremeyip aynı dosyaları saatlerce tekrar okuyordu.
+- **Dosya bozulmasına karşı koruma:** Kırpılmış içerik açıkça işaretlenir. Kırpma notu, `read_file` satır numarası ya da komut çıktısı notu içeren içerik dosyaya yazılmaz. Büyük bir dosyanın yarısından kısa içerikle üzerine yazılması, açık onay (`confirm_shrink`) olmadan reddedilir.
+- **İlerleme kapısı:** Ajan aynı dosyaları/komutları yazmadan tekrar tekrar çalıştırırsa önce uyarılır, sürerse görev açık bir mesajla durur.
+- **Takılmalara dayanıklılık:** Yerel sunucu istemi geç işlerse (ör. GPU bir oyunla paylaşılıyorsa) istek 5 dakikada kopmaz; akış donar ya da bağlantı koparsa adım yeniden denenir. Boş yanıt, pencere sonunda kesilme ve düşünme döngüsünde görev durmaz, adım ayarlanarak yeniden denenir.
+- **Uzun çıktılar** satır sınırında kesilir ve modele hangi satırdan devam edeceği söylenir.
+
+### Sohbet
+- **Bağlam göstergesi** son isteğin gerçek istem token'ını ve gerçek pencereyi gösterir (ör. ~18K / 32K); oturum toplamı artık sonsuza kadar büyümez.
+- **/compact** tek uzun turda da çalışır (görev metni özete aynen eklenir); önceki özet yeni özete dahil edilir.
+- **/clear** (ya da /temizle): aynı modelle bağlamı boş yeni sohbet; eski sohbet kenar çubuğunda kalır.
+- Görev sırasında yazılan mesajlar bağlam kırpmasında kaybolmaz; otomatik notlar kullanıcı mesajı gibi gösterilmez.
+- Durdurulan ya da biten görevde plan kartındaki yarım adım dönen simgeyle gösterilmez.
+
 ## 2.1.1
 
 Tarih: 2026-12-06 · Önceki sürüm: 2.1.0 · Kurulum dosyası: `CodePartner-Setup-2.1.1.exe` · Veritabanı şeması: 14 (değişmedi)

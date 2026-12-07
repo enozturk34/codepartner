@@ -57,7 +57,7 @@ import { estimateCost } from '../providers/openrouter'
 import type { ProviderRegistry, ResolvedProvider } from '../providers/registry'
 import type { ChatMessageIn, ProviderChatEvent } from '../providers/openai-compatible'
 import { DEFAULT_VISION_FALLBACK_MODEL, pickVisionDescriber, supportsVision } from './vision-fallback'
-import { buildHistory, compactionCandidates, IMAGE_DESCRIBE_PROMPT, imageDescriptionsBlock } from './history'
+import { applySummary, buildHistory, compactionCandidates, IMAGE_DESCRIBE_PROMPT, imageDescriptionsBlock, trimNote } from './history'
 import { claudePlannerModel, claudeTierFor, escalateTier, qualitySensitive, reportsFailure, learnFromFeedback, learnedKey, tierMeta, tierUncertain, type TierClassification, type TierHints } from './routing/claude-tier'
 import { CLAUDE_FAMILIES, TIER_CATEGORIES, type ClaudeFamily, type TierMeta } from '@shared/routing-types'
 import type { Complexity } from '@shared/orchestrator-types'
@@ -73,6 +73,7 @@ import { planCache, type CachePlan } from '../providers/prompt-cache'
 import { VerifyGate } from './verify-gate'
 import { ContinueGate } from './continue-gate'
 import { ReadDedupe } from './read-dedupe'
+import { ProgressGate, progressNudgeText, progressStopText } from './progress-gate'
 import { freshReplay, projectSnapshot, responseCacheEligible, responseCacheKey } from './response-cache'
 import { routeModel, type RouteCandidate } from './router'
 import { inferComplexity } from './model-tiers'
@@ -148,6 +149,12 @@ const CAP_NUDGES = 2
 const MAX_EXHAUST_RETRIES = 3
 /** Model boş yanıt dönerse (metin ve araç çağrısı yok) yeniden deneme sayısı */
 const MAX_EMPTY_RETRIES = 2
+/** Düşünme döngüsünde düşük eforla yeniden deneme sayısı */
+const MAX_LOOP_RETRIES = 2
+// Yerel sunucu akışı donarsa (veri gelmeden boşta kalma süresi doldu) adım yeniden denenir; ardışık en fazla bu kadar
+const MAX_STALL_RETRIES = 2
+// Akış zaman aşımı mesajları (ollama-native: sabit metin; openai-compatible: mm5.prov.streamTimeout, tr/en)
+const STREAM_STALL_RE = /akışı \d+ sn boyunca veri göndermedi|Ollama \d+ sn içinde yanıt vermedi|sağlayıcıdan \d+ sn boyunca veri gelmedi|fetch failed|ECONNRESET|ECONNREFUSED|socket hang up|no data from the provider for \d+ s/i
 
 export type StreamFn = (opts: Parameters<typeof streamChat>[0]) => AsyncIterable<ProviderChatEvent>
 
@@ -369,8 +376,15 @@ const refKeyOf = (r: ModelRef): string => `${r.providerId}/${r.modelId}`
 const tokenScaleByModel = new Map<string, number>()
 
 /** İsteğe özgü bağlamı (ilgili dosyalar) son kullanıcı metin mesajına ekler; sistem öneki sabit kalır (9.3) */
-function clipForModel(s: string): string {
-  return s.length > MAX_TOOL_OUTPUT_FOR_MODEL ? `${s.slice(0, MAX_TOOL_OUTPUT_FOR_MODEL)}\n… (çıktı ${s.length} karakterdi, kısaltıldı)` : s
+export function clipForModel(s: string, max = MAX_TOOL_OUTPUT_FOR_MODEL): string {
+  if (s.length <= max) return s
+  // Satır sınırında kes; read_file çıktısıysa (satır numaralı) gösterilen son satırı ve devam yolunu söyle
+  let shown = s.slice(0, max)
+  const nl = shown.lastIndexOf('\n')
+  if (nl > max * 0.5) shown = shown.slice(0, nl)
+  const lastNo = shown.match(/(?:^|\n)\s*(\d+)\t[^\n]*$/)?.[1]
+  const how = lastNo ? `ilk ${lastNo}. satıra kadar gösterildi; devamı için read_file offset=${Number(lastNo) + 1} kullan` : `ilk ${shown.length} karakteri gösterildi (tamamı ${s.length})`
+  return `${shown}${trimNote(`çıktı uzundu, ${how}`)}`
 }
 
 export class AgentRuntime {
@@ -564,7 +578,8 @@ export class AgentRuntime {
     // Yerel modeller (Ollama / LM Studio): OpenAI uyumlu `reasoning_effort`; yalnızca akıl yürütme destekleyen modele
     if (ref.providerId === 'ollama' || ref.providerId === 'lmstudio') {
       const eff = this.d.settings.get().agent.reasoningEffort
-      if (eff && eff !== 'default') {
+      // Ajan döngüsü bir adım için eforu kendisi düşürdüyse (düşünme döngüsü kurtarması) ayar onu ezmez
+      if (eff && eff !== 'default' && !opts.extraBody?.reasoning_effort) {
         const m = await this.d.catalog.find(ref).catch(() => null)
         if (localSupportsEffort(m, ref.modelId)) opts = { ...opts, extraBody: { ...(opts.extraBody ?? {}), reasoning_effort: eff } }
       }
@@ -1594,6 +1609,10 @@ export class AgentRuntime {
     let outputReserve = 0.25
     let exhaustRetries = 0
     let emptyRetries = 0
+    // Düşünme döngüsü ya da düşünmenin pencereyi doldurması: adım yerel modelde düşük düşünme eforuyla yeniden denenir
+    let thinkDown = false
+    let loopRetries = 0
+    let stallRetries = 0
     const budgetFor = (win: number): number => Math.max(512, Math.floor((win * (1 - outputReserve)) / tokenScale) - toolsOverhead)
     let budget = budgetFor(contextWindow)
     let contextRetries = 0
@@ -1614,6 +1633,8 @@ export class AgentRuntime {
     let capNudges = 0
     const gate = new VerifyGate()
     const cont = new ContinueGate()
+    // Aynı dosyaları tekrar tekrar okuyup yazmadan dönme: önce not, sürerse açık mesajla durma (progress-gate.ts)
+    const progress = new ProgressGate()
     for (step = 1; ; step++) {
       if (signal.aborted) break
       if (main) run.step = step
@@ -1651,11 +1672,14 @@ export class AgentRuntime {
       // Bağlam sınırına yaklaşıldıysa (sıkıştırmadan sonra bile) bir sonraki ajan için HANDOFF.md'ye devir notu
       // (yalnızca görev ilerlerken: ilk adımda sistem istemi büyük olan küçük modeller her görevde not yazmasın)
       if (main && run.memory && step > 1) this.maybeHandoff(run, sid, history.estimatedTokens / budget)
+      // Geçmiş kırpıldıysa "yukarıdaki okuma çıktısını kullan" notu yanlış olur (o çıktı kırpılmış olabilir): tekrar okuma tam gönderilir
+      dedupe.enabled = !history.compacted
 
       let text = ''
+      let reasoningChars = 0
       if (main) run.partial = ''
       let calls: ToolCallRef[] = []
-      const meta: MessageMeta = { providerId, modelId, protocol: protocol === 'none' ? undefined : protocol, ...(scope.tier ? { tier: scope.tier } : {}) }
+      const meta: MessageMeta = { providerId, modelId, contextWindow, protocol: protocol === 'none' ? undefined : protocol, ...(scope.tier ? { tier: scope.tier } : {}) }
       if (main) run.lastMeta = meta
       this.setStatus(h, 'planning', { currentAction: 'Model yanıtı bekleniyor' }, 'PlanningStarted', { step, model: modelId })
       const requestedAt = Date.now()
@@ -1718,7 +1742,7 @@ export class AgentRuntime {
           apiKey: provider.apiKey(),
           headers: extraHeaders,
           stream: provider.streaming(modelId),
-          extraBody: provider.extraBody,
+          extraBody: thinkDown && provider.locality === 'local' ? { ...(provider.extraBody ?? {}), reasoning_effort: 'low' } : provider.extraBody,
           cache: cachePlan.kind === 'none' && !cachePlan.sessionId ? undefined : { topLevel: cachePlan.topLevel, systemBreakpoint: cachePlan.systemBreakpoint, sessionId: cachePlan.sessionId }
         })
         for await (const ev of source) {
@@ -1731,6 +1755,7 @@ export class AgentRuntime {
               this.d.emit({ type: 'text', sessionId: run.sessionId, requestId, delta: ev.delta })
             }
           } else if (ev.type === 'reasoning') {
+            reasoningChars += ev.delta.length
             if (main) this.d.emit({ type: 'reasoning', sessionId: run.sessionId, requestId, delta: ev.delta })
           } else if (ev.type === 'tool_call') {
             calls.push({ id: ev.id, name: ev.name, args: ev.args })
@@ -1767,6 +1792,23 @@ export class AgentRuntime {
         // Free Mode engeli: sağlayıcıya istek gitmedi → kullanım kaydı yok (olay cost_guard_events'te)
         if (!(err instanceof FreeModeBlockedError)) this.recordUsage(h, { ...usageBase, respondedAt: Date.now(), status: signal.aborted ? 'cancelled' : 'error', finishReason: null, usage })
         const msg = err instanceof Error ? err.message : String(err)
+        // Düşünme döngüsü (aynı düşünceler tekrar tekrar): görev hata verip durmaz; adım düşük düşünme eforuyla yeniden denenir
+        if (!signal.aborted && !text && provider.locality === 'local' && msg === mt('mm5.prov.thinkLoop') && loopRetries < MAX_LOOP_RETRIES) {
+          loopRetries++
+          thinkDown = true
+          log.warn(`düşünme döngüsü (${loopRetries}/${MAX_LOOP_RETRIES}); adım düşük düşünme eforuyla yeniden deneniyor: ${modelId}`)
+          if (main) run.partial = ''
+          step--
+          continue
+        }
+        // Yerel sunucu akışı dondu (Ollama bir istekte dakikalarca token üretmedi): görev hata verip durmaz, adım yeniden denenir
+        if (!signal.aborted && provider.locality === 'local' && STREAM_STALL_RE.test(msg) && stallRetries < MAX_STALL_RETRIES) {
+          stallRetries++
+          log.warn(`yerel model akışı dondu (${stallRetries}/${MAX_STALL_RETRIES}); adım yeniden deneniyor: ${modelId}`)
+          if (main) run.partial = ''
+          step--
+          continue
+        }
         // Model native tool calling'i desteklemiyorsa metin protokolüne geç ve adımı tekrarla
         if (protocol === 'native' && !signal.aborted && !text && /does not support tools|tools? (?:is|are) not supported|tool_choice|function calling/i.test(msg)) {
           log.warn(`model native tool calling desteklemiyor, metin protokolüne geçiliyor: ${modelId}`)
@@ -1860,6 +1902,8 @@ export class AgentRuntime {
       if (cut && provider.locality === 'local' && !content.trim() && (!calls.length || cutCall) && exhaustRetries < MAX_EXHAUST_RETRIES && !signal.aborted) {
         exhaustRetries++
         outputReserve = Math.min(0.6, outputReserve + 0.15)
+        // Yanıt düşünmeyle doldurulduysa daha fazla alan döngüye yer açar: düşünme eforu da düşürülür
+        if (reasoningChars > 2000) thinkDown = true
         budget = budgetFor(contextWindow)
         log.warn(`yanıt bağlam penceresinin sonunda kesildi (istem ${usage?.promptTokens ?? '?'}, çıktı ${usage?.completionTokens ?? '?'} token); yanıt payı %${Math.round(outputReserve * 100)}, bütçe ${budget}: ${modelId}`)
         this.tracker.event(h.id, 'ContextLimitReached', { model: modelId, window: contextWindow, retry: true })
@@ -1881,7 +1925,12 @@ export class AgentRuntime {
         step--
         continue
       }
-      if (content.trim() || calls.length) emptyRetries = 0
+      if (content.trim() || calls.length) {
+        emptyRetries = 0
+        stallRetries = 0
+        loopRetries = 0
+        thinkDown = false
+      }
       if (calls.length) meta.toolCalls = calls
       this.setStatus(h, 'running', { currentAction: null })
 
@@ -1927,7 +1976,9 @@ export class AgentRuntime {
       const persist = (call: ToolCallRef, result: { output: string; isError: boolean; attachments?: string[] }): void => {
         gate.onTool(call.name, call.args, result.isError)
         cont.onTool(call.name, call.args, result.isError)
-        const m = repos.messages.add(sid, 'tool', clipForModel(dedupe.process(call.name, call.args, result.output, result.isError)), {
+        progress.onTool(call.name, call.args, result.isError)
+        // Araç çıktısı modele bütçeye göre gider: en fazla bütçenin ~%30'u (32K pencerede ~27K karakter)
+        const m = repos.messages.add(sid, 'tool', clipForModel(dedupe.process(call.name, call.args, result.output, result.isError), Math.min(MAX_TOOL_OUTPUT_FOR_MODEL, Math.max(8000, Math.floor(budget * 1.2)))), {
           toolCallId: call.id,
           toolName: call.name,
           ...(result.attachments?.length ? { attachments: result.attachments } : {}),
@@ -1949,6 +2000,16 @@ export class AgentRuntime {
           }
           persist(call, await this.runTool(run, call, assistant.id, toolCtx, scope))
         }
+      }
+      const stall = signal.aborted ? null : progress.check()
+      if (stall?.kind === 'nudge') {
+        log.warn(`ilerleme yok: ${stall.repeats} tekrar okuma, not ${stall.level} gönderildi: ${modelId}`)
+        const note = repos.messages.add(sid, 'user', progressNudgeText(stall), { interjection: true, autoNote: true })
+        if (main) this.d.emit({ type: 'message', sessionId: run.sessionId, requestId, message: note })
+      } else if (stall?.kind === 'stop') {
+        log.warn(`ilerleme yok: ${stall.repeats} tekrar okuma, görev durduruldu: ${modelId}`)
+        final = repos.messages.add(sid, 'assistant', progressStopText(stall), { providerId, modelId, finishReason: 'stalled' })
+        break
       }
     }
     return { final, steps: step }
@@ -3702,9 +3763,9 @@ export class AgentRuntime {
   // ---------------- Bağlam sıkıştırma ----------------
 
   /** Eski konuşma turlarını LLM ile özetler; özet mesajı kaydedilir, sonraki isteklerde eski mesajların yerini alır. */
-  private async compact(sessionId: string, signal?: AbortSignal, h?: AgentHandle, override?: ModelRef): Promise<Message | null> {
+  private async compact(sessionId: string, signal?: AbortSignal, h?: AgentHandle, override?: ModelRef, inTurn = false): Promise<Message | null> {
     const { repos, catalog } = this.d
-    const cand = compactionCandidates(repos.messages.list(sessionId))
+    const cand = compactionCandidates(repos.messages.list(sessionId), 2, { inTurn })
     if (!cand) return null
     const session0 = repos.sessions.get(sessionId)
     // Orchestrator merkezi modeli kullanılıyorsa özet de aynı modelle yapılır (veri başka sağlayıcıya gitmez)
@@ -3726,6 +3787,12 @@ export class AgentRuntime {
       })
       .join('\n\n')
     if (transcript.length > maxChars) transcript = '…' + transcript.slice(-maxChars)
+    // Önceki özet yeni özetin girdisine eklenir; yoksa her sıkıştırma bir öncekinin bilgisini kaybediyordu (yalnızca son özet uygulanır)
+    const prev = applySummary(repos.messages.list(sessionId)).summary
+    if (prev) transcript = `ÖNCEKİ ÖZET (bunu da yeni özete dahil et):
+${prev.slice(0, Math.floor(maxChars / 3))}
+
+${transcript}`
     let text = ''
     if (!provider) {
       const run = (h ? this.runs.get(h.requestId) : undefined) ?? this.newRun(sessionId)
@@ -3777,8 +3844,13 @@ export class AgentRuntime {
       throw err
     }
     }
-    const summary = text.trim()
+    let summary = text.trim()
     if (!summary) return null
+    // Tek turda sıkıştırma: kullanıcının güncel isteği özetlenen kısımda kaldıysa aynen eklenir
+    if (cand.task) summary += `
+
+Kullanıcının güncel isteği (aynen):
+${cand.task.length > 6000 ? cand.task.slice(0, 6000) + '…' : cand.task}`
     const msg = repos.messages.add(sessionId, 'system', summary, { summary: { upTo: cand.upTo.id, messageCount: cand.messages.length } })
     if (session.projectId) repos.memory.add({ projectId: session.projectId, kind: 'summary', content: summary, source: 'agent', sessionId })
     this.d.emit({ type: 'message', sessionId, requestId: this.runFor(sessionId)?.requestId ?? 'compact', message: msg })
@@ -3789,7 +3861,7 @@ export class AgentRuntime {
   /** Kullanıcının elle başlattığı sıkıştırma (görev çalışmıyorken) */
   async compactNow(sessionId: string): Promise<Message | null> {
     if (this.isBusy(sessionId)) throw new AgentError(mt('mm3.err.busyCompress'), 'BUSY')
-    return this.compact(sessionId)
+    return this.compact(sessionId, undefined, undefined, undefined, true)
   }
 
   /** Ajan/rol için araç kullanılabilir mi */

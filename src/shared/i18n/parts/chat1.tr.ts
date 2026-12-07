@@ -151,6 +151,8 @@ export const chat1Tr = {
   'chat1.store.revertedN': '{n} değişiklik geri alındı.',
   'chat1.store.compacted': 'Bağlam sıkıştırıldı: {n} mesaj özetlendi.',
   'chat1.store.compactTooShort': 'Sıkıştırılacak kadar uzun bir geçmiş yok (son iki tur her zaman korunur).',
+  'chat1.store.cleared': 'Bağlamı boş yeni bir sohbet açıldı. Önceki sohbet kenar çubuğunda duruyor.',
+  'chat1.store.clearBusy': 'Bu sohbette görev çalışıyor; önce durdurun, sonra /clear kullanın.',
   'chat1.store.interjected': 'Mesajınız çalışan göreve iletildi; ajan bir sonraki adımda dikkate alacak.',
   'chat1.store.approvalExpired': 'Bu onay isteği artık geçerli değil.',
   'chat1.store.questionExpired': 'Bu soru artık yanıt beklemiyor.',

@@ -232,6 +232,55 @@ const searchInFiles = defineTool({
 
 // ---------------- Yazma araçları ----------------
 
+// CodePartner'ın bağlam kısaltma notları (history.ts, runtime clipForModel, read-dedupe). Model kırpılmış okuma çıktısını
+// ya da kısaltılmış eski argümanı "dosya içeriği" sanıp aynen yazarsa dosya bozulur (qwen4 + Konalga: runner.ts'in yerine
+// kısaltma notu yazıldı). Bu notları içeren yazma, dosyada zaten yoksa reddedilir.
+const CONTEXT_MARKER = new RegExp(
+  [
+    '⟦CodePartner bağlam kırpması',
+    // eski sürüm notları (oturum geçmişinde hâlâ bulunabilir)
+    '… \\((?:eski )?araç çıktısı bağlam sınırı nedeniyle (?:kısaltıldı|çıkarıldı)',
+    '… \\(\\d+ karakter, bağlam sınırı nedeniyle kısaltıldı\\)',
+    'karakterlik argüman bağlam sınırı nedeniyle kısaltıldı',
+    '… \\(çıktı \\d+ karakterdi, kısaltıldı\\)',
+    '\\(Bu dosya aynı aralıkla \\d+ araç çağrısı önce okundu',
+    '\\[Bağlam notu — kullanıcı isteği değildir\\]',
+    '\\(Bağlam notu: bu turdaki ilk \\d+ araç adımı',
+    // araç çıktısı notları: read_file kesit notu, komut çıktısı kırpma/tekrar notları
+    '… \\(\\d+ satırın \\d+-\\d+ arası gösterildi\\)',
+    '… \\(\\d+ karakter atlandı\\) …',
+    '… \\(bu satır \\d+ kez daha tekrarlandı\\)'
+  ].join('|')
+)
+// read_file çıktısı satır numaralı gelir ("  12\tkod"); model bunu aynen yazarsa dosya bozulur
+const LINE_NUMBERED = /^\s*\d+\t/
+
+export function assertNoContextMarker(text: string, before: string | null, rel: string): void {
+  const m = text.match(CONTEXT_MARKER)
+  if (m && !(before ?? '').includes(m[0])) {
+    throw new ToolError(
+      `Yazılmadı: içerik CodePartner'ın bir kırpma/araç notunu içeriyor ("${m[0].slice(0, 80)}"). Bu not ${rel} dosyasının gerçek içeriği değil; kısaltılmış bir araç çıktısından geliyor. Dosyanın tamamını yeniden yazma: değişecek kısmı read_file ile (offset/limit) oku ve edit_file ile yalnızca o kısmı değiştir.`
+    )
+  }
+  const lines = text.split(/\r?\n/).filter((l) => l.trim())
+  const numbered = lines.filter((l) => LINE_NUMBERED.test(l)).length
+  if (lines.length >= 4 && numbered / lines.length > 0.6 && !(before ?? '').split(/\r?\n/).some((l) => LINE_NUMBERED.test(l))) {
+    throw new ToolError(`Yazılmadı: içeriğin satırları read_file'ın satır numaralarıyla başlıyor ("${lines[0]!.slice(0, 40)}"). Satır numaralarını ve sekmeyi çıkarıp yalnızca kodu yaz.`)
+  }
+}
+
+/** Var olan büyük dosyanın çok kısa bir içerikle üzerine yazılması: çoğunlukla model dosyanın yalnızca kırpılmış kısmını gördü */
+function assertNotTruncatingRewrite(content: string, before: string | null, rel: string, confirmed: boolean): void {
+  if (before === null || confirmed) return
+  const oldLines = before.split(/\r?\n/).length
+  const newLines = content.split(/\r?\n/).length
+  if (oldLines >= 40 && newLines < oldLines * 0.5) {
+    throw new ToolError(
+      `Yazılmadı: ${rel} şu an ${oldLines} satır, yeni içerik ${newLines} satır (yarısından az). Dosyanın tamamını görmeden üzerine yazmak içeriğini siler. Yalnızca bir kısmı değiştirecekseniz edit_file kullanın. Dosyayı bilerek kısaltıyorsanız aynı çağrıyı confirm_shrink=true ile tekrarlayın.`
+    )
+  }
+}
+
 const createFile = defineTool({
   name: 'create_file',
   description: 'Yeni bir dosya oluşturur (üst klasörler otomatik oluşturulur). Dosya zaten varsa hata verir; o durumda edit_file veya write_file kullanın.',
@@ -242,6 +291,7 @@ const createFile = defineTool({
   async execute(a, ctx) {
     const { abs, rel } = resolve(ctx, a.path)
     if (existsSync(abs)) throw new ToolError(`Dosya zaten var: ${rel}. Düzenlemek için edit_file kullanın.`)
+    assertNoContextMarker(a.content, null, rel)
     await atomicWrite(abs, a.content)
     return changeResult(ctx, `${rel} oluşturuldu (${a.content.split(/\r?\n/).length} satır).`, rel, 'create', null, a.content)
   }
@@ -251,12 +301,18 @@ const writeFileTool = defineTool({
   name: 'write_file',
   description: 'Dosyanın tüm içeriğini yazar (yoksa oluşturur, varsa üzerine yazar). Küçük değişiklikler için edit_file tercih edin.',
   category: 'file',
-  schema: z.object({ path: relPath, content: z.string().max(5_000_000) }),
+  schema: z.object({
+    path: relPath,
+    content: z.string().max(5_000_000),
+    confirm_shrink: z.boolean().optional().describe('Var olan dosyayı bilerek yarısından kısaya indiriyorsanız true')
+  }),
   risk: (a, c) => writeRisk(c, a.path),
   summarize: (a) => `Yaz: ${a.path}`,
   async execute(a, ctx) {
     const { abs, rel } = resolve(ctx, a.path)
     const before = existsSync(abs) ? await readText(abs) : null
+    assertNoContextMarker(a.content, before, rel)
+    assertNotTruncatingRewrite(a.content, before, rel, a.confirm_shrink === true)
     await atomicWrite(abs, a.content)
     return changeResult(ctx, `${rel} ${before === null ? 'oluşturuldu' : 'güncellendi'}.`, rel, before === null ? 'create' : 'modify', before, a.content)
   }
@@ -274,6 +330,7 @@ const appendFile = defineTool({
   async execute(a, ctx) {
     const { abs, rel } = resolve(ctx, a.path)
     const before = existsSync(abs) ? await readText(abs) : null
+    assertNoContextMarker(a.content, before, rel)
     const after = (before ?? '') + a.content
     await atomicWrite(abs, after)
     return changeResult(ctx, `${rel} ${before === null ? 'oluşturuldu' : 'sonuna eklendi'} (toplam ${after.split(/\r?\n/).length} satır).`, rel, before === null ? 'create' : 'modify', before, after)
@@ -305,6 +362,7 @@ const editFile = defineTool({
       newS = newS.replace(/\r?\n/g, '\r\n')
     }
     if (oldS === newS) throw new ToolError('old_string ve new_string aynı; değişiklik yok.')
+    assertNoContextMarker(newS, before, rel)
     const count = before.split(oldS).length - 1
     if (count > 1 && !a.replace_all) throw new ToolError(`old_string ${rel} içinde ${count} kez geçiyor. Daha fazla bağlam ekleyin veya replace_all=true kullanın.`)
     let after: string
@@ -370,6 +428,7 @@ const applyPatchTool = defineTool({
       }
       const result = applyPatch(before ?? '', f)
       if (result === false) throw new ToolError(`Yama ${rel} dosyasına uygulanamadı (bağlam satırları eşleşmiyor). Dosyayı yeniden okuyun.`)
+      assertNoContextMarker(result, before, rel)
       plan.push({ rel, abs, before, after: result })
     }
     // 2) Uygula
