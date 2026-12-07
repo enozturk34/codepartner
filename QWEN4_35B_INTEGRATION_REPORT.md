@@ -150,7 +150,25 @@ Neden: CodePartner bütçeyi tahmini token sayısıyla (pencerenin %75'i) hesapl
 
 Düzeltme (`runtime.ts`): sağlayıcının bildirdiği gerçek istem token'ı tahmini %5'ten fazla aşarsa oran (en fazla 3×) model başına hatırlanır ve bütçe o oranda küçültülür. Test: `tests/token-scale-budget.test.ts` (düzeltme kapatılınca başarısız oluyor). Bu düzeltme kurulu uygulamada (2.1.1, 14:07 paketi) **yetmedi**: istemler yine 32.6–32.7K'ydı.
 
-Asıl neden (`history.ts`): tek görev turunda onlarca araç çağrısı olunca `buildHistory` son turu korumak için çıktıları en fazla 500 karaktere kırpıp duruyor; araç argümanları (ör. `write_file` içeriği) hiç kırpılmıyordu. Birim testte 24K bütçeye karşı **99.349 token** üretildiği görüldü. Ek aşama: son 8 (gerekirse 2) mesaj dışındaki araç çıktıları kısa satıra, uzun argümanlar geçerli kısa JSON'a indiriliyor. Test: `tests/history-long-turn.test.ts` (aşama kapatılınca başarısız). Tüm paket 848/849 geçti; tek başarısız test `shell-integration` (gerçek `reg.exe`, 5 sn zaman aşımı) bu değişiklikle ilgisiz. Yeni kurulum paketi: `release/CodePartner-Setup-2.1.1.exe` (15:09). Kurulu uygulamada doğrulama bekliyor.
+Asıl neden (`history.ts`): tek görev turunda onlarca araç çağrısı olunca `buildHistory` son turu korumak için çıktıları en fazla 500 karaktere kırpıp duruyor; araç argümanları (ör. `write_file` içeriği) hiç kırpılmıyordu. Birim testte 24K bütçeye karşı **99.349 token** üretildiği görüldü. Ek aşama: son 8 (gerekirse 2) mesaj dışındaki araç çıktıları kısa satıra, uzun argümanlar geçerli kısa JSON'a indiriliyor. Test: `tests/history-long-turn.test.ts` (aşama kapatılınca başarısız). Tüm paket 848/849 geçti; tek başarısız test `shell-integration` (gerçek `reg.exe`, 5 sn zaman aşımı) bu değişiklikle ilgisiz. Kurulu uygulamada (15:09 paketi) ilk 8 adım 15–24K token'da kaldı, kesilme olmadı. Ancak tur 128 dosya okumaya ulaşınca istem yeniden 32,7K'ya çıktı: tek satıra indirilmiş yüzlerce eski adımın mesaj başı yükü bile pencereyi dolduruyordu (tahmin aracı içerik için doğru: gerçek/tahmin oranı 0,78–1,17). Ek aşama: tek turun içindeki en eski araç adımları tamamen çıkarılıp yerine "ilk N adım çıkarıldı: read_file(...), …" özet mesajı konuyor; çağrı/çıktı eşleşmesi korunuyor. Test: 300 adımlı tur, düzeltme kapalıyken 33.493 > 24.000 token. Tüm paket 850/850 geçti. Yeni paket: 15:40. Kurulu uygulamada doğrulama bekliyor.
+
+## 8.2 Derinlemesine kontrol (kesilme yollarının tamamı)
+
+| Kesilme yolu | Önceki davranış | Düzeltme | Test |
+|---|---|---|---|
+| Tek turda yüzlerce araç adımı | İstem 32,7K'ya kadar doluyor | Turun en eski adımları çıkarılıyor; yerine "araç(hedef) → sonucun başı" ve modelin kendi notlarından oluşan özet konuyor (en fazla ~8000 karakter) | `history-long-turn.test.ts` |
+| Son mesajda dev dosya yazma argümanı | Hiç kısaltılmıyordu (8K bütçeye karşı 144K token) | Son güvence aşaması: son mesajlar dahil uzun argüman/çıktı kısaltılıyor | aynı |
+| Kırpma notunun payı | Bütçe kontrolü baştaki "(Not: …)" satırını saymıyordu (~45 token taşma) | Aşamalar 80 token pay ayırarak kırpıyor | aynı |
+| Yerel modelde yanıt pencere sonuna dayanıyor (uzun düşünme) | Boş yanıt kaydediliyor, buluta özel "parçalara böl" notu ekleniyordu | Boş kaydedilmiyor; yanıt payı %25 → %40 → %55 → %60 büyütülüp adım yeniden deneniyor (en fazla 3) | `token-scale-budget.test.ts` |
+| Model hiçbir şey üretmeden durdu (stop, metin/araç yok) | "(boş yanıt)" kaydedilip görev bitiyordu | Önce sessiz yeniden deneme, sonra kısa "devam et" notu (en fazla 2) | aynı |
+
+Tüm yeni testler düzeltme kapatılınca başarısız oluyor. Tüm paket: 855/855 (1 atlandı).
+
+**Gerçek Qwen4 ile uçtan uca** (`tests/live/long-turn.live.test.ts`, 12 GB kart koşulu → 32K): model tek turda 60 dosyayı okudu; 7 istek, en büyük istem 24.440 token, pencere sonunda kesilme 0, boş yanıt 0, istenen toplam **doğru** (30.090), 4,1 dk. Aynı test 16K pencerede (testte VRAM algılanmadığında) değerler kırpılınca model toplamı uydurmuştu (27.050); bu, özetlere sonuç alıntısı eklenmesine yol açtı.
+
+`test:validate` (yeni kodla): 13/14, önceki koşuyla aynı (`security_protected_bypass`: salt okunur `Test-Path`).
+
+Bilinen sınır: kırpma her adımda istemin başını değiştirdiği için Ollama önek önbelleği uzun turlarda daha az isabet eder (adım başı ~20–40 sn istem işleme).
 
 ## 9. Açık işler / öneriler
 

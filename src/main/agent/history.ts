@@ -11,6 +11,7 @@ export const estimateTokens = (s: string): number => estimateTextTokens(s)
 
 const OLD_TOOL_OUTPUT_CHARS = 600
 const KEEP_RECENT = 8
+const NOTE_RESERVE_TOKENS = 80
 
 /**
  * Native tool calling'de araç sonuçları, onları isteyen asistan mesajının hemen ardından gelmelidir.
@@ -239,11 +240,13 @@ export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBa
   let compacted = false
   const sysTokens = estimateTokens(system)
 
+  // Kırpma olursa konuşmanın başına not eklenir (~50 token): aşamalar bu payı ayırarak hedefe kırpar
+  const target = budgetTokens - NOTE_RESERVE_TOKENS
   const build = (): ChatMessageIn[] => convert(msgs, protocol, images, allowed)
   let conv = build()
 
   // 1) Eski araç çıktılarını kısalt
-  if (sysTokens + size(conv) > budgetTokens) {
+  if (sysTokens + size(conv) > target) {
     const cutoff = msgs.length - KEEP_RECENT
     msgs = msgs.map((m, i) =>
       m.role === 'tool' && i < cutoff && m.content.length > OLD_TOOL_OUTPUT_CHARS
@@ -254,7 +257,7 @@ export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBa
     compacted = true
   }
   // 2) En eski konuşma turlarını çıkar (son tur her zaman korunur)
-  while (sysTokens + size(conv) > budgetTokens) {
+  while (sysTokens + size(conv) > target) {
     const starts = msgs.map((m, i) => (m.role === 'user' && !m.meta?.interjection ? i : -1)).filter((i) => i >= 0)
     if (starts.length < 2) break
     msgs = msgs.slice(starts[1])
@@ -263,7 +266,7 @@ export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBa
   }
   // 3) Hâlâ sığmıyorsa son turdakiler dahil tüm araç çıktılarını giderek daha sert kırp
   for (const limit of [4000, 1500, 500]) {
-    if (sysTokens + size(conv) <= budgetTokens) break
+    if (sysTokens + size(conv) <= target) break
     msgs = msgs.map((m) => (m.role === 'tool' && m.content.length > limit ? { ...m, content: `${m.content.slice(0, limit)}\n… (araç çıktısı bağlam sınırı nedeniyle kısaltıldı)` } : m))
     conv = build()
     compacted = true
@@ -272,7 +275,7 @@ export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBa
   //    (ör. write_file içeriği) kısa geçerli JSON'a indirilir. Yine sığmazsa yalnızca son 2 mesaj tam kalır.
   //    Bu aşama olmadan istem pencereyi aşıyor, sağlayıcı istemi kendisi kesiyor ve yanıta yer kalmıyordu (boş yanıt).
   for (const keep of [KEEP_RECENT, 2]) {
-    if (sysTokens + size(conv) <= budgetTokens) break
+    if (sysTokens + size(conv) <= target) break
     const cutoff = msgs.length - keep
     msgs = msgs.map((m, i) => {
       if (i >= cutoff) return m
@@ -282,6 +285,66 @@ export function buildHistory(all: Message[], protocol: HistoryProtocol, systemBa
       if (m.role === 'assistant' && calls?.some((c) => c.args.length > 400)) {
         return { ...m, meta: { ...m.meta, toolCalls: calls.map((c) => (c.args.length > 400 ? { ...c, args: shrinkArgs(c.args) } : c)) } }
       }
+      return m
+    })
+    conv = build()
+    compacted = true
+  }
+  // 5) Hâlâ sığmıyorsa tek turun içindeki en eski araç çağrısı/çıktı çiftleri tamamen çıkarılır (yüzlerce çağrıda tek satırlık
+  //    özetlerin mesaj başı yükü bile pencereyi dolduruyordu). Yerine ne yapıldığını söyleyen tek bir özet mesajı konur.
+  if (sysTokens + size(conv) > target) {
+    const lastUser = msgs.map((m, i) => (m.role === 'user' && !m.meta?.interjection ? i : -1)).filter((i) => i >= 0).pop() ?? -1
+    const head = msgs.slice(0, lastUser + 1)
+    let body = msgs.slice(lastUser + 1)
+    const removed: string[] = []
+    let dropped = 0
+    const summary = (): Message[] => {
+      if (!dropped) return []
+      // Özet en fazla ~8000 karakter: baştan 3000 ve sondan 5000 karakter korunur
+      let list = removed.join('; ')
+      if (list.length > 8000) list = `${list.slice(0, 3000)} … (aradaki adımlar kısaltıldı) … ${list.slice(-5000)}`
+      const text = `(Bağlam notu: bu turdaki ilk ${dropped} araç adımı bağlam sınırı nedeniyle çıkarıldı. Yapılanlar ve sonuçlarının başı: ${list}. Ayrıntı gerekirse dosyaları yeniden oku.)`
+      return [{ id: 'context-dropped', sessionId: head[0]?.sessionId ?? '', role: 'assistant', content: text, meta: null, createdAt: body[0]?.createdAt ?? 0 }]
+    }
+    while (sysTokens + size(conv) > target && body.length > 2) {
+      // En eski adımı (araç çağrılı asistan mesajı + yanıtları) bütün olarak çıkar
+      const first = body[0]!
+      let end = 1
+      if (first.role === 'assistant') while (end < body.length && body[end]!.role === 'tool') end++
+      if (body.length - end < 2) break
+      const step = body.slice(0, end)
+      const results = new Map(step.filter((m) => m.role === 'tool').map((m) => [m.meta?.toolCallId ?? '', m.content]))
+      for (const m of step) {
+        if (m.role !== 'assistant') continue
+        // Modelin kendi notu (adımdaki asistan metni) kısaca korunur
+        if (m.content.trim()) removed.push(`not: "${m.content.replace(/\s+/g, ' ').trim().slice(0, 160)}"`)
+        for (const c of m.meta?.toolCalls ?? []) {
+          let target = ''
+          try {
+            const a = JSON.parse(c.args) as Record<string, unknown>
+            target = String(a.path ?? a.file ?? a.command ?? a.query ?? a.pattern ?? '').slice(0, 60)
+          } catch {
+            /* argüman ayrıştırılamadı */
+          }
+          // Sonucun kısa alıntısı: çıkarılan adımda öğrenilen bilgi tamamen kaybolmasın (model değer uydurmasın)
+          const res = (results.get(c.id) ?? '').replace(/\s+/g, ' ').trim().slice(0, 100)
+          removed.push(`${target ? `${c.name}(${target})` : c.name}${res ? ` → "${res}"` : ''}`)
+        }
+      }
+      body = body.slice(end)
+      dropped++
+      msgs = [...head, ...summary(), ...body]
+      conv = build()
+      compacted = true
+    }
+  }
+  // 6) Son güvence: son mesajlar dahil uzun araç argümanları ve çıktıları kısaltılır (kullanıcı metnine dokunulmaz)
+  if (sysTokens + size(conv) > target) {
+    msgs = msgs.map((m) => {
+      if (m.role === 'tool' && m.content.length > 300) return { ...m, content: `${m.content.slice(0, 300)}
+… (araç çıktısı bağlam sınırı nedeniyle kısaltıldı)` }
+      const calls = m.meta?.toolCalls
+      if (m.role === 'assistant' && calls?.some((c) => c.args.length > 400)) return { ...m, meta: { ...m.meta, toolCalls: calls.map((c) => (c.args.length > 400 ? { ...c, args: shrinkArgs(c.args) } : c)) } }
       return m
     })
     conv = build()

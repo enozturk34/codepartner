@@ -144,6 +144,10 @@ const MAX_TOOL_OUTPUT_FOR_MODEL = 40_000
 const DEFAULT_CONTEXT = 32_768
 /** Çıktı sınırında kesilen metin yanıtından sonra en fazla kaç kez otomatik "parçalı yaz" yönlendirmesi yapılır */
 const CAP_NUDGES = 2
+/** Yerel modelde yanıt pencere sonunda boş kesilirse yanıt payı büyütülerek yeniden deneme sayısı */
+const MAX_EXHAUST_RETRIES = 3
+/** Model boş yanıt dönerse (metin ve araç çağrısı yok) yeniden deneme sayısı */
+const MAX_EMPTY_RETRIES = 2
 
 export type StreamFn = (opts: Parameters<typeof streamChat>[0]) => AsyncIterable<ProviderChatEvent>
 
@@ -1585,7 +1589,12 @@ export class AgentRuntime {
     // Tahmini token sayısı modelin gerçek tokenizer'ından sapabilir (qwen4:35b-a3b'de ~%35 eksik): sağlayıcının bildirdiği
     // gerçek istem token'ı tahminden büyükse bütçe o oranda küçültülür, yanıta yer kalır (pencere dolup çıktı boş kesilmesin)
     let tokenScale = tokenScaleByModel.get(`${providerId}/${modelId}`) ?? 1
-    const budgetFor = (win: number): number => Math.max(512, Math.floor((win * 0.75) / tokenScale) - toolsOverhead)
+    // Yanıta ayrılan pay: istem pencerenin en fazla (1 - outputReserve) kadarını kullanır. Yerel modelde yanıt pencerenin
+    // sonuna dayanırsa (uzun düşünme, büyük istem) pay büyütülür ve adım boş kaydedilmeden yeniden denenir.
+    let outputReserve = 0.25
+    let exhaustRetries = 0
+    let emptyRetries = 0
+    const budgetFor = (win: number): number => Math.max(512, Math.floor((win * (1 - outputReserve)) / tokenScale) - toolsOverhead)
     let budget = budgetFor(contextWindow)
     let contextRetries = 0
     const imageOpts = {
@@ -1846,6 +1855,33 @@ export class AgentRuntime {
       const cutCall = cut && calls.length ? calls[calls.length - 1]! : null
       const capTokens = cut ? ((await this.outputCapInfo({ providerId, modelId }))?.cap ?? null) : null
       const chunk = Math.max(1000, Math.floor((capTokens ?? 8000) * 0.5)).toLocaleString(currentLang() === 'en' ? 'en-US' : 'tr-TR')
+      // Yerel model (num_predict yok): 'length' = bağlam penceresi doldu. Metin üretilemediyse (yalnızca düşünme ya da yarım
+      // araç çağrısı) boş yanıt kaydedilmez ve "parçalara böl" notu eklenmez; yanıt payı büyütülüp adım yeniden denenir.
+      if (cut && provider.locality === 'local' && !content.trim() && (!calls.length || cutCall) && exhaustRetries < MAX_EXHAUST_RETRIES && !signal.aborted) {
+        exhaustRetries++
+        outputReserve = Math.min(0.6, outputReserve + 0.15)
+        budget = budgetFor(contextWindow)
+        log.warn(`yanıt bağlam penceresinin sonunda kesildi (istem ${usage?.promptTokens ?? '?'}, çıktı ${usage?.completionTokens ?? '?'} token); yanıt payı %${Math.round(outputReserve * 100)}, bütçe ${budget}: ${modelId}`)
+        this.tracker.event(h.id, 'ContextLimitReached', { model: modelId, window: contextWindow, retry: true })
+        if (main) run.partial = ''
+        step--
+        continue
+      }
+      if (!cut) exhaustRetries = 0
+      // Model hiçbir şey üretmeden bittiyse (yalnızca düşünüp metin/araç çağrısı vermeden durdu) boş yanıt kaydedilip görev
+      // bitirilmez: önce aynı adım yeniden denenir, yine boşsa modele devam etmesini söyleyen kısa bir not eklenir.
+      if (!cut && !content.trim() && !calls.length && !parseErrors.length && !signal.aborted && emptyRetries < MAX_EMPTY_RETRIES) {
+        emptyRetries++
+        log.warn(`model boş yanıt döndürdü (${emptyRetries}/${MAX_EMPTY_RETRIES}), adım yeniden deneniyor: ${modelId}`)
+        if (main) run.partial = ''
+        if (emptyRetries > 1) {
+          const note = repos.messages.add(sid, 'user', 'Önceki yanıtın boş geldi. Göreve kaldığın yerden devam et: gerekiyorsa bir araç çağır, iş bittiyse sonucu yaz.', { interjection: true, autoNote: true })
+          if (main) this.d.emit({ type: 'message', sessionId: run.sessionId, requestId, message: note })
+        }
+        step--
+        continue
+      }
+      if (content.trim() || calls.length) emptyRetries = 0
       if (calls.length) meta.toolCalls = calls
       this.setStatus(h, 'running', { currentAction: null })
 

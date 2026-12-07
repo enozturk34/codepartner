@@ -31,7 +31,7 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true })
 })
 
-function setup(modelId: string, factor: number) {
+function setup(modelId: string, factor: number, script?: (call: number) => Array<Record<string, unknown>>) {
   const model: ModelInfo = { providerId: 'ollama', id: modelId, displayName: modelId, capabilities: { text: true, tools: 'yes', streaming: 'yes', vision: 'no', reasoning: 'no', contextLength: 8192 } }
   const root = path.join(base, 'proj')
   mkdirSync(root, { recursive: true })
@@ -44,6 +44,10 @@ function setup(modelId: string, factor: number) {
   const stream: StreamFn = async function* (opts) {
     const est = opts.messages.reduce((a, m) => a + estimateTextTokens(typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? '')), 0)
     sentTokens.push(est)
+    if (script) {
+      for (const e of script(sentTokens.length)) yield e as never
+      return
+    }
     yield { type: 'text', delta: 'tamam' }
     // Sağlayıcı gerçek istem token'ını tahminin `factor` katı bildirir
     yield { type: 'usage', promptTokens: Math.round(est * factor), completionTokens: 2 }
@@ -61,7 +65,8 @@ function setup(modelId: string, factor: number) {
   const filler = 'Bu bir önceki konuşma satırıdır; dosya yapısı, testler ve hata ayıklama ayrıntıları içerir. '.repeat(8)
   for (let i = 0; i < 80; i++) repos.messages.add(s.id, i % 2 ? 'assistant' : 'user', `${i}: ${filler}`)
   const run = async (task: string) => { await agent.send(s.id, task).done }
-  return { sentTokens, run }
+  const messages = () => repos.messages.list(s.id)
+  return { sentTokens, run, messages }
 }
 
 describe('gerçek istem token oranına göre bağlam bütçesi', () => {
@@ -82,5 +87,47 @@ describe('gerçek istem token oranına göre bağlam bütçesi', () => {
     await e.run('ikinci görev')
     const [first = 0, second = 0] = e.sentTokens
     expect(Math.abs(second - first)).toBeLessThan(first * 0.1)
+  })
+
+  it('yerel model yalnızca düşünüp pencere sonunda kesilirse: boş yanıt kaydedilmez, yanıt payı büyütülüp yeniden denenir', async () => {
+    const e = setup('qwen4:35b-a3b-q4_K_M', 1.0, (call) =>
+      call === 1
+        ? [{ type: 'reasoning', delta: 'uzun uzun düşünüyorum…' }, { type: 'usage', promptTokens: 6000, completionTokens: 2192 }, { type: 'done', finishReason: 'length' }]
+        : [{ type: 'text', delta: 'Görev tamam.' }, { type: 'usage', promptTokens: 4000, completionTokens: 5 }, { type: 'done', finishReason: 'stop' }]
+    )
+    await e.run('görevi yap')
+    const [first = 0, second = 0] = e.sentTokens
+    expect(e.sentTokens.length).toBe(2)
+    expect(second).toBeLessThan(first * 0.85) // yanıta daha çok yer bırakıldı
+    const assistants = e.messages().filter((m) => m.role === 'assistant')
+    expect(assistants.at(-1)?.content).toBe('Görev tamam.')
+    expect(assistants.some((m) => !m.content.trim() && !m.meta?.toolCalls?.length)).toBe(false) // boş yanıt yok
+    expect(e.messages().some((m) => m.meta?.autoNote)).toBe(false) // "parçalara böl" notu eklenmedi
+  })
+
+  it('pencere sonunda üst üste kesilme sınırlıdır (sonsuz döngü yok)', async () => {
+    const e = setup('qwen4:35b-a3b-q4_K_M', 1.0, () => [{ type: 'reasoning', delta: 'düşünce' }, { type: 'done', finishReason: 'length' }])
+    await e.run('görevi yap')
+    expect(e.sentTokens.length).toBeLessThanOrEqual(1 + 3 + 3) // 3 yeniden deneme + mevcut en fazla 2 yönlendirme + son
+  })
+
+  it('model boş yanıt dönerse (stop, metin/araç yok) boş yanıt kaydedilmez, adım yeniden denenir', async () => {
+    const e = setup('qwen4:35b-a3b-q4_K_M', 1.0, (call) =>
+      call === 1
+        ? [{ type: 'reasoning', delta: 'düşündüm' }, { type: 'usage', promptTokens: 4000, completionTokens: 30 }, { type: 'done', finishReason: 'stop' }]
+        : [{ type: 'text', delta: 'Bitti.' }, { type: 'done', finishReason: 'stop' }]
+    )
+    await e.run('görevi yap')
+    expect(e.sentTokens.length).toBe(2)
+    const all = e.messages()
+    const start = all.findIndex((m) => m.role === 'user' && m.content === 'görevi yap')
+    expect(all.slice(start).filter((m) => m.role === 'assistant').map((m) => m.content)).toEqual(['Bitti.'])
+  })
+
+  it('sürekli boş yanıtta yeniden deneme sınırlıdır; ikinci denemede modele devam notu gider', async () => {
+    const e = setup('qwen4:35b-a3b-q4_K_M', 1.0, () => [{ type: 'done', finishReason: 'stop' }])
+    await e.run('görevi yap')
+    expect(e.sentTokens.length).toBe(3) // ilk + 2 yeniden deneme
+    expect(e.messages().filter((m) => m.meta?.autoNote).length).toBe(1)
   })
 })
