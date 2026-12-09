@@ -96,7 +96,7 @@ export interface CommandResult {
  */
 export function runShellCommand(opts: { command: string; cwd: string; shell: 'powershell' | 'cmd'; timeoutMs: number; signal: AbortSignal; onData?: (chunk: string) => void }): Promise<CommandResult> {
   const started = Date.now()
-  const wslCfg = getWslConfig()
+  const wslCfg = getWslConfig(opts.cwd)
   // WSL: cwd'nin wslpath çevirisini önceden hazırla (başarısızsa saf çeviri kullanılır)
   const ready = wslCfg.enabled ? prepareWslCwd(opts.cwd, wslCfg.distro || null).catch(() => {}) : Promise.resolve()
   return ready.then(() => runShellCommandNow(opts, started))
@@ -107,7 +107,7 @@ function runShellCommandNow(opts: { command: string; cwd: string; shell: 'powers
     let file: string
     let args: string[]
     let verbatim = false
-    const wsl = getWslConfig()
+    const wsl = getWslConfig(opts.cwd)
     if (wsl.enabled) {
       // WSL ortamı: komut bash -lc ile Linux tarafında çalışır; cwd --cd ile çevrilir
       file = getShell('wsl').file

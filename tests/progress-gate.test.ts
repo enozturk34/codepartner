@@ -86,3 +86,51 @@ describe('ProgressGate — denetim bulguları', () => {
     expect(g.check()).toBeNull()
   })
 })
+
+describe('ProgressGate — aynı açıklama/düzeltme döngüsü', () => {
+  it('aynı açıklama yazmalara rağmen tekrarlanırsa 3 ve 5te not, 7de durma', () => {
+    const g = new ProgressGate()
+    const seen: string[] = []
+    for (let i = 0; i < 8; i++) {
+      g.onAssistant('Dosya 885 satırda bitiyor ve fonksiyonun kapanış parantezi eksik. Eksik `}` ekliyorum.')
+      g.onTool('edit_file', JSON.stringify({ path: 'src/metrics.ts', old_string: 'a', new_string: `b${i}` }), false)
+      const v = g.check()
+      if (v) seen.push(`${v.kind}@${v.repeats}`)
+      if (v?.kind === 'stop') break
+    }
+    expect(seen).toEqual(['nudge@3', 'nudge@5', 'stop@7'])
+  })
+
+  it('farklı açıklamalar ve kısa metinler döngü sayılmaz', () => {
+    const g = new ProgressGate()
+    for (let i = 0; i < 10; i++) g.onAssistant(`step${String.fromCharCode(97 + i)} metodunu dolduruyorum, kural dosyası okundu: farklı içerik ${'x'.repeat(i)}`)
+    for (let i = 0; i < 10; i++) g.onAssistant('Tamam.')
+    expect(g.check()).toBeNull()
+  })
+})
+
+describe('ProgressGate — dosya yazan aynı komutun tekrarı', () => {
+  it('her seferinde probe dosyası yazan aynı iki komut döngüsü yakalanır', () => {
+    const g = new ProgressGate()
+    const a = cmd('cd packages/simulation; Get-ChildItem node_modules/@types/node -Force | Out-File -Encoding utf8 probe.txt; Get-Content probe.txt')
+    const b = cmd('cd packages/simulation; Get-Content node_modules/@types/node/node | Out-File -Encoding utf8 probe.txt; Get-Content probe.txt')
+    for (let i = 0; i < 4; i++) {
+      g.onTool('run_command', a, false)
+      g.onTool('run_command', b, false)
+    }
+    expect(g.check()?.kind).toBe('nudge')
+  })
+})
+
+describe('ProgressGate — yalnızca sayısı değişen komut', () => {
+  it('tail -n +74, +76, +78… döngüsü yakalanır', () => {
+    const g = new ProgressGate()
+    for (let i = 0; i < 12; i++) g.onTool('run_command', cmd(`sed -n '420,501p' src/metrics.ts | cut -c1-120 | tail -n +${74 + 2 * i} | head -c 2500`), false)
+    expect(g.check()?.kind).toBe('nudge')
+  })
+  it('dosyayı 200er satır parça parça okumak (5 parça) ceza almaz', () => {
+    const g = new ProgressGate()
+    for (let i = 0; i < 5; i++) g.onTool('run_command', cmd(`sed -n '${i * 200 + 1},${i * 200 + 200}p' src/big.ts`), false)
+    expect(g.check()).toBeNull()
+  })
+})

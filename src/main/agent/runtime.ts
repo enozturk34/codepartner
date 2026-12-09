@@ -124,7 +124,7 @@ import { currentLang, mt } from './orchestrator/i18n'
 import type { ModelCandidate } from './orchestrator/plan'
 import { EMPTY_TOTALS, addTotals } from '@shared/types'
 import { ModelRouter } from './routing/service'
-import { formatResetTime, isProviderFailure } from './routing/fallback'
+import { bestLocalFallback, formatResetTime, isProviderFailure } from './routing/fallback'
 import { autoCloudFor, createRoutingHooks, summarizeDecision } from './routing/orchestrator-hooks'
 import { estimateComplexity, matchCategories } from './orchestrator/classify'
 import type { RegistryEntry, RoutingDecision, RoutingDecisionRecord } from '@shared/routing-types'
@@ -1854,6 +1854,9 @@ export class AgentRuntime {
               log.warn(reason)
               this.tracker.event(h.id, 'ModelFallback' as AgentEventType, { from: `${from.providerId}/${from.modelId}`, to: `${providerId}/${modelId}`, reason })
               this.d.emit({ type: 'route', sessionId: run.sessionId, requestId: run.requestId, from, to: alt.ref, applied: true, reason })
+              // Kalıcı uyarı satırı: anlık bildirim kolayca kaçıyordu, model seçici ise hâlâ eski modeli gösteriyor (geçiş yalnızca bu görev için)
+              const notice = repos.messages.add(sid, 'system', reason, { notice: 'modelFallback', providerId, modelId })
+              if (main) this.d.emit({ type: 'message', sessionId: run.sessionId, requestId, message: notice })
               step--
               continue
             }
@@ -1934,6 +1937,8 @@ export class AgentRuntime {
       if (calls.length) meta.toolCalls = calls
       this.setStatus(h, 'running', { currentAction: null })
 
+      // Bazı yerel model şablonlarından sızan kanal etiketi (gemma: "<channel|>") metinden atılır
+      if (content.includes('channel|>')) content = content.replace(/<\|?channel\|>/g, '').trimEnd()
       const assistant = repos.messages.add(sid, 'assistant', content, meta)
       if (main) run.partial = ''
       if (cut && !calls.length && !parseErrors.length && capNudges < CAP_NUDGES && !signal.aborted) {
@@ -2001,6 +2006,7 @@ export class AgentRuntime {
           persist(call, await this.runTool(run, call, assistant.id, toolCtx, scope))
         }
       }
+      if (content.trim()) progress.onAssistant(content)
       const stall = signal.aborted ? null : progress.check()
       if (stall?.kind === 'nudge') {
         log.warn(`ilerleme yok: ${stall.repeats} tekrar okuma, not ${stall.level} gönderildi: ${modelId}`)
@@ -2416,14 +2422,14 @@ export class AgentRuntime {
 
   /**
    * Günlük ücretsiz kota tükendiğinde kullanılacak yedek: kullanılabilir yerel LLM (kota/ücret yok, veri dışarı çıkmaz).
-   * Tercih: gemma4:12b → araç çağırma destekleyen → ilk uygun. Bulut/ücretli modele onaysız geçilmez.
+   * Tercih: araç çağırma destekleyen, sonra en büyük (parametre) yerel model — ajan görevini sürdürebilecek en güçlü model
+   * (eskiden sabit gemma4:12b seçiliyordu; uzun kodlama görevinde döngüye giriyordu). Bulut/ücretli modele onaysız geçilmez.
    */
   private async quotaFallbackModel(failedProvider: string, failedModel: string): Promise<{ ref: ModelRef; label: string } | null> {
     const reg = await this.router.registry(true).catch(() => [] as RegistryEntry[])
     const locals = reg.filter((e) => e.kind === 'llm' && e.locality === 'local' && e.available && e.executable && !(e.ref.providerId === failedProvider && e.ref.modelId === failedModel))
     if (!locals.length) return null
-    const rank = (e: RegistryEntry): number => (/gemma4:12b/i.test(e.ref.modelId) ? 0 : e.capabilities.tool_calling.value === 'yes' ? 1 : 2)
-    const best = [...locals].sort((a, b) => rank(a) - rank(b))[0]!
+    const best = bestLocalFallback(locals)!
     return { ref: best.ref, label: best.displayName }
   }
 

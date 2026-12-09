@@ -1,3 +1,4 @@
+import { parseParamsB } from './registry'
 // Sağlayıcı yedeği (Aşama 10.5). Sağlayıcı hatasında yalnızca şu koşulların HEPSİNİ sağlayan bir adaya geçilir:
 // - seçim otomatik (sabit/manuel model asla otomatik değiştirilmez; kullanıcıya bildirilir)
 // - yerel model başarısızsa yedek de yerel (yerel tercih varken buluta geçilmez)
@@ -99,4 +100,11 @@ export function pickFallback(d: RoutingDecision, failed: ModelRef, opts: Fallbac
     reason: mt('mm1.fb.stopped', { failed: `${failed.providerId}/${failed.modelId}` }),
     options: options.length ? options : [mt('mm1.fb.optRetry')]
   }
+}
+
+/** Kota dolunca yerel yedek: önce araç çağırabilen, sonra en büyük (parametre) model — ajan görevini sürdürebilecek en güçlüsü */
+export function bestLocalFallback<E extends { ref: { modelId: string }; displayName: string; capabilities: { tool_calling: { value: string } } }>(locals: E[]): E | null {
+  const tools = (e: E): number => (e.capabilities.tool_calling.value === 'yes' ? 0 : 1)
+  const size = (e: E): number => parseParamsB(e.ref.modelId, e.displayName) ?? 0
+  return [...locals].sort((a, b) => tools(a) - tools(b) || size(b) - size(a))[0] ?? null
 }

@@ -220,6 +220,8 @@ export interface MessageMeta {
   retryOfAgent?: string
   /** system: bağlam sıkıştırma özeti — `upTo` dahil önceki mesajların yerini tutar */
   summary?: { upTo: string; messageCount: number }
+  /** Sohbette kalıcı bilgi satırı (modele gönderilmez): ör. kota dolunca yerel yedek modele geçiş */
+  notice?: 'modelFallback'
   /** assistant: metin protokolüyle (tool calling olmadan) çalışıldı */
   protocol?: 'native' | 'text'
   /** assistant: Intelligent modda seçilen Claude kademesi ve gerekçesi (1.0.13) */

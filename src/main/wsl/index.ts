@@ -48,7 +48,12 @@ export function effectiveDistro(saved: string, info: Pick<WslInfo, 'distros'>): 
   return !saved || info.distros.some((d) => d.name === saved) ? saved : ''
 }
 
-export function getWslConfig(): WslConfig {
+/**
+ * Etkin çalışma ortamı. cwd verilirse dinamik: proje \wsl$ / \wsl.localhost yolundaysa ayardan bağımsız WSL (o dağıtım);
+ * Windows'tan PowerShell, Linux symlink'lerini (pnpm node_modules) okuyamıyor ve model döngüye giriyordu.
+ */
+export function getWslConfig(cwd?: string | null): WslConfig {
+  if (cwd && process.platform === 'win32' && UNC_WSL.test(cwd)) return { enabled: true, distro: cwd.match(UNC_WSL)?.[1] ?? config.distro }
   return config
 }
 

@@ -67,14 +67,17 @@ export function ChatView() {
       app.openSettings('skills')
       return true
     }
-    // /clear: Claude Code'daki gibi bağlamı boş yeni sohbet (aynı model); eski sohbet silinmez, kenar çubuğunda kalır
+    // /clear: mevcut sohbet temizlenir — aynı modelle boş sohbet açılır, eski sohbet silinir
     if (cmd === '/clear' || cmd === '/temizle') {
       if (stream) {
         toast.info(t('chat1.store.clearBusy'))
         return true
       }
+      const old = session?.id
       const s = await app.newSession(model)
       if (s) {
+        // Eski sohbet silinir: /clear kenar çubuğunda yeni sohbet yığmaz, aynı yerde boş sohbetle devam edilir
+        if (old && old !== s.id) await app.deleteSession(old)
         await chat.load(s.id)
         toast.success(t('chat1.store.cleared'))
       }
@@ -214,6 +217,12 @@ export function ChatView() {
               if (m.role === 'assistant') return <AssistantMessage key={m.id} m={m} tools={tools} hideCalls />
               if (m.role === 'tool' && !(m.meta?.toolCallId && linked.has(m.meta.toolCallId))) return <OrphanToolMessage key={m.id} m={m} />
               if (m.role === 'system' && m.meta?.summary) return <SummaryDivider key={m.id} m={m} />
+              if (m.role === 'system' && m.meta?.notice)
+                return (
+                  <div key={m.id} data-testid="chat-notice" className="my-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12.5px] text-warning">
+                    {m.content}
+                  </div>
+                )
               return null
             })}
             {waitingUnlinked.map((v) => {

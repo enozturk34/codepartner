@@ -56,7 +56,7 @@ export class PtyManager {
 
   create(shellId: ShellId, cwd: string, cols: number, rows: number, owner: 'user' | 'agent' = 'user', projectRoot: string | null = null): TerminalInfo {
     // Ortam WSL ise (ya da kabuk açıkça WSL ise) wsl.exe başlatılır; çalışma dizini --cd ile Linux yoluna çevrilir.
-    const wsl = getWslConfig()
+    const wsl = getWslConfig(cwd)
     const useWsl = process.platform === 'win32' && (wsl.enabled || shellId === 'wsl')
     const shell = getShell(useWsl ? 'wsl' : shellId)
     const args = useWsl ? wslBaseArgs(cwd, wsl.distro || null) : shell.args

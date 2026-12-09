@@ -14,8 +14,14 @@ const unquoted = (cmd: string): string => cmd.replace(/"(?:[^"\\]|\\.)*"|'[^']*'
 /** Not eşikleri (ilerlemesiz tekrar sayısı) ve durma eşiği */
 export const PROGRESS_NUDGE_AT = [6, 14, 24] as const
 export const PROGRESS_STOP_AT = 36
+/** Yalnızca sayıları farklı aynı komut kalıbının cezasız çeşit sayısı */
+export const SHAPE_FREE = 5
 
-export type ProgressVerdict = { kind: 'nudge'; level: number; repeats: number; targets: string[] } | { kind: 'stop'; repeats: number; targets: string[] } | null
+export type ProgressVerdict = { kind: 'nudge'; level: number; repeats: number; targets: string[]; say?: boolean } | { kind: 'stop'; repeats: number; targets: string[]; say?: boolean } | null
+
+/** Aynı açıklamayı ("Eksik } ekliyorum") tekrar tekrar yazıp aynı düzeltmeyi deneme döngüsü: yazma olsa da sayılır */
+export const SAY_NUDGE_AT = [3, 5] as const
+export const SAY_STOP_AT = 7
 
 function parse(args: string): Record<string, unknown> {
   try {
@@ -46,12 +52,24 @@ function targetOf(name: string, args: string): string | null {
 
 export class ProgressGate {
   private seen = new Map<string, number>()
+  /** Rakamları atılmış komut kalıbı: `tail -n +74`, `+76`, `+78`… gibi yalnızca sayısı değişen okuma döngüsü */
+  private shapes = new Map<string, number>()
   private repeats = 0
   private nudges = 0
   /** Yazılan içerikler (yol + içerik): aynı içeriği yeniden yazmak ilerleme değildir */
   private written = new Set<string>()
   /** Yazması başarısız olan dosyalar: ardından gelen yeniden okumalar meşrudur, tekrar sayılmaz */
   private forgiven = new Set<string>()
+  /** Asistan açıklamaları (normalize): yazmalar bunu sıfırlamaz */
+  private said = new Map<string, number>()
+  private sayNudges = 0
+
+  /** Her asistan yanıtından sonra (metin varsa) */
+  onAssistant(text: string): void {
+    const k = text.toLowerCase().replace(/[`*_"'.,:;!?()\[\]{}]/g, '').replace(/\d+/g, '#').replace(/\s+/g, ' ').trim()
+    if (k.length < 15) return
+    this.said.set(k, (this.said.get(k) ?? 0) + 1)
+  }
 
   /** Her araç çağrısından sonra (sonucu kaydedilirken) */
   onTool(name: string, args: string, isError: boolean): void {
@@ -72,20 +90,45 @@ export class ProgressGate {
       this.reset()
       return
     }
-    if (COMMAND_TOOLS.has(name) && !isError && WRITING_CMD.test(unquoted(String(parse(args).command ?? parse(args).input ?? '')))) {
-      this.reset()
+    const t = targetOf(name, args)
+    // Dosya yazan komut ilerlemedir — ama AYNI komutun tekrarı değildir (ör. her denemede Out-File probe.txt yazıp aynı yolu okuma)
+    if (COMMAND_TOOLS.has(name) && !isError && !(t && this.seen.has(t)) && WRITING_CMD.test(unquoted(String(parse(args).command ?? parse(args).input ?? '')))) {
+      // seen korunur: aynı yazan komut tekrar gelirse aşağıda tekrar sayılır
+      this.forgiven.clear()
+      this.repeats = 0
+      this.nudges = 0
+      if (t) this.seen.set(t, 1)
       return
     }
-    const t = targetOf(name, args)
     if (!t) return
     const n = (this.seen.get(t) ?? 0) + 1
     this.seen.set(t, n)
     const file = name === 'read_file' || name === 'inspect_file' ? norm(parse(args).path) : ''
-    if (n > 1 && !(file && this.forgiven.has(file))) this.repeats++
+    let shapeRepeat = false
+    if (COMMAND_TOOLS.has(name)) {
+      // Parça parça okuma (ör. 200'er satır) meşrudur: aynı kalıbın ilk SHAPE_FREE çeşidi ceza almaz
+      const shape = t.replace(/\d+/g, '#')
+      const k = (this.shapes.get(shape) ?? 0) + 1
+      this.shapes.set(shape, k)
+      shapeRepeat = n === 1 && k > SHAPE_FREE
+      if (shapeRepeat) this.seen.set(`${shape} (sayısı değişen)`, k)
+    }
+    if ((n > 1 || shapeRepeat) && !(file && this.forgiven.has(file))) this.repeats++
   }
 
   /** Adımın araç çağrıları işlendikten sonra: not mu, durma mı, hiçbir şey mi */
   check(): ProgressVerdict {
+    const top = [...this.said.entries()].sort((a, b) => b[1] - a[1])[0]
+    if (top) {
+      const [text, n] = top
+      const targets = [`"${text.slice(0, 120)}" (${n} kez)`]
+      if (n >= SAY_STOP_AT) return { kind: 'stop', repeats: n, targets, say: true }
+      const at = SAY_NUDGE_AT[this.sayNudges]
+      if (at != null && n >= at) {
+        this.sayNudges++
+        return { kind: 'nudge', level: this.sayNudges, repeats: n, targets, say: true }
+      }
+    }
     if (this.repeats >= PROGRESS_STOP_AT) return { kind: 'stop', repeats: this.repeats, targets: this.topTargets() }
     const next = PROGRESS_NUDGE_AT[this.nudges]
     if (next != null && this.repeats >= next) {
@@ -106,12 +149,15 @@ export class ProgressGate {
   private reset(): void {
     this.forgiven.clear()
     this.seen.clear()
+    this.shapes.clear()
     this.repeats = 0
     this.nudges = 0
   }
 }
 
-export function progressNudgeText(v: { level: number; repeats: number; targets: string[] }): string {
+export function progressNudgeText(v: { level: number; repeats: number; targets: string[]; say?: boolean }): string {
+  if (v.say)
+    return `İlerleme notu: aynı açıklamayı ${v.repeats} kez yazdın (${v.targets[0]}) ve aynı düzeltmeyi tekrar tekrar deniyorsun; sorun çözülmüyor. Aynı değişikliği bir daha yapma. Önce sorunu doğrula: dosyanın ilgili bölümünü read_file ile baştan sona oku ve derleyiciyi/testi çalıştırıp GERÇEK hata satırını gör. Sonra farklı bir çözüm uygula (ör. bozuk bölümü edit_file ile bütünüyle yeniden yaz).${v.level > 1 ? ' Bu son uyarı; döngü sürerse görev durdurulacak.' : ''}`
   const list = v.targets.length ? ` Tekrar okunanlar: ${v.targets.join(', ')}.` : ''
   if (v.level === 1)
     return `İlerleme notu: bu turda ${v.repeats} kez daha önce okuduğun dosyayı/komutu tekrar çalıştırdın ve henüz hiçbir dosya yazmadın.${list} İçeriği zaten biliyorsun; okumayı bırak ve eldeki bilgiyle değişikliği şimdi yap (write_file/edit_file). Gerçekten eksik bir bilgi varsa yalnızca o satır aralığını oku.`
@@ -120,7 +166,13 @@ export function progressNudgeText(v: { level: number; repeats: number; targets: 
   return `Son ilerleme uyarısı: ${v.repeats} tekrar okuma, hiç yazma yok.${list} Okumaya devam edersen görev durdurulacak. Şimdi ya bir dosya değişikliği yap ya da yapamıyorsan nedenini yazıp bitir.`
 }
 
-export function progressStopText(v: { repeats: number; targets: string[] }): string {
+export function progressStopText(v: { repeats: number; targets: string[]; say?: boolean }): string {
+  if (v.say)
+    return `Görev durduruldu: model aynı açıklamayı ve aynı düzeltmeyi ${v.repeats} kez tekrarladı, iki uyarıya rağmen sorun çözülmedi (döngüye girdi).
+
+Tekrarlanan: ${v.targets[0]}
+
+Öneri: hatalı dosyayı git ile geri alıp görevi daha küçük bir parçayla yeniden verin ya da başka bir model seçin.`
   const list = v.targets.length ? `\n\nTekrar okunanlar: ${v.targets.join(', ')}.` : ''
   return `Görev durduruldu: model ilerleme kaydetmeden aynı dosyaları/komutları ${v.repeats} kez tekrar okudu ve üç uyarıya rağmen hiçbir dosya yazmadı (döngüye girdi).${list}\n\nÖneri: görevi daha küçük bir parçayla yeniden verin (ör. "runner.ts içindeki yalnızca X metodunu yaz"), yeni bir sohbette başlatın ya da daha geniş bağlamlı bir model seçin.`
 }

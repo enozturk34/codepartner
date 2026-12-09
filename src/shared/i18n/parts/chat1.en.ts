@@ -152,7 +152,7 @@ export const chat1En: Record<keyof typeof chat1Tr, string> = {
   'chat1.store.revertedN': '{n} changes reverted.',
   'chat1.store.compacted': 'Context compacted: {n} messages summarized.',
   'chat1.store.compactTooShort': 'The history is not long enough to compact (the last two turns are always kept).',
-  'chat1.store.cleared': 'Started a new chat with an empty context. The previous chat stays in the sidebar.',
+  'chat1.store.cleared': 'Chat cleared.',
   'chat1.store.clearBusy': 'A task is running in this chat; stop it first, then use /clear.',
   'chat1.store.interjected': 'Your message was passed to the running task; the agent will consider it at the next step.',
   'chat1.store.approvalExpired': 'This approval request is no longer valid.',

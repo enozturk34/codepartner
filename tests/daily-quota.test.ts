@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseDailyQuota, pickFallback, isProviderFailure, formatResetTime } from '../src/main/agent/routing/fallback'
+import { parseDailyQuota, pickFallback, isProviderFailure, formatResetTime, bestLocalFallback } from '../src/main/agent/routing/fallback'
 import { ModelRouter } from '../src/main/agent/routing/service'
 
 const BODY = 'HTTP 429: {"error":{"message":"Rate limit exceeded: free-models-per-day. Add 10 credits","code":429,"metadata":{"headers":{"X-RateLimit-Reset":"1796515200000"}}}}'
@@ -44,5 +44,12 @@ describe('günlük kota 429 (T2)', () => {
     const st = pickFallback(d, a.ref, { tried: [], isAvailable: () => false })
     expect(st.action).toBe('stop')
     if (st.action === 'stop') expect(st.reason.length).toBeGreaterThan(10)
+  })
+})
+describe('kota dolunca yerel yedek model', () => {
+  const e = (modelId: string, tools: string) => ({ ref: { modelId }, displayName: modelId, capabilities: { tool_calling: { value: tools } } })
+  it('araç çağırabilen en büyük yerel model seçilir (sabit gemma4:12b değil)', () => {
+    expect(bestLocalFallback([e('gemma4:12b', 'yes'), e('qwen4:35b-a3b-q4_K_M', 'yes'), e('llama3:70b', 'no')])?.ref.modelId).toBe('qwen4:35b-a3b-q4_K_M')
+    expect(bestLocalFallback([])).toBeNull()
   })
 })
