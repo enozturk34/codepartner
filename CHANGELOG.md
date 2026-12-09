@@ -2,6 +2,14 @@
 
 Ayrıntılı aşama ve sürüm raporları git geçmişindedir (1.0.2 öncesi `CODEPARTNER_*.md` dosyaları).
 
+## 2.1.3
+
+Tarih: 2026-12-09 · Önceki sürüm: 2.1.2 · Kurulum dosyası: `CodePartner-Setup-2.1.3.exe` · Veritabanı şeması: 15 (değişmedi)
+
+- WSL ortam değişkenleri çalışma anında aktarılır; terminal ve sağlayıcı ince ayarları.
+- İlerleme kapısı ve günlük kota düzeltmeleri; plan kartı durdurulan görevde dönen simge göstermez.
+- Döngü algılayıcısı, sayısı değişen aynı komutları (ör. `tail -n +74`, `+76`) da yakalar.
+
 ## 2.1.2
 
 Tarih: 2026-12-07 · Önceki sürüm: 2.1.1 · Kurulum dosyası: `CodePartner-Setup-2.1.2.exe` · Veritabanı şeması: 15 (değişmedi)
