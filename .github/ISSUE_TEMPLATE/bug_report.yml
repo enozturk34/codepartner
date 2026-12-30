@@ -1,0 +1,32 @@
+name: Hata bildirimi / Bug report
+description: Çalışmayan veya beklenmedik davranan bir şey
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: CodePartner sürümü / Version
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model ve sağlayıcı / Model and provider
+      placeholder: Ollama · gemma4:12b
+  - type: textarea
+    id: steps
+    attributes:
+      label: Yeniden üretme adımları / Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Beklenen ve olan / Expected and actual
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log veya ekran görüntüsü / Logs or screenshots
+      description: Paylaşmadan önce anahtarları ve kişisel bilgileri silin. / Remove keys and personal data first.

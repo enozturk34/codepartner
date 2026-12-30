@@ -1,8 +1,10 @@
 # CodePartner
 
+[English](#english) · [MIT lisansı](LICENSE) · [Katkı](CONTRIBUTING.md) · [Güvenlik bildirimi](SECURITY.md)
+
 Windows 11 için Türkçe arayüzlü masaüstü AI kodlama ajanı (Electron + React + TypeScript). Yerel modellerle (Ollama, LM Studio), Claude Code ile (abonelik veya Anthropic API anahtarı) ve bulut modellerle (OpenRouter, OpenAI uyumlu özel sağlayıcılar) çalışır.
 
-**Sürüm 1.0.10** · Değişiklikler: [CHANGELOG.md](CHANGELOG.md)
+**Sürüm 2.1.3** · Değişiklikler: [CHANGELOG.md](CHANGELOG.md)
 
 ## Öne çıkanlar
 - **Ajan:** Proje dosyalarını okur, oluşturur, düzenler; terminal ve Git komutları çalıştırır; büyük görevleri alt ajanlara böler; isteğe bağlı olarak tarayıcıyı (Playwright) ve Windows uygulamalarını (UI Automation) kullanır. Her araç çağrısı izin motorundan geçer; değişiklikler diff olarak görünür ve geri alınabilir.
@@ -22,7 +24,7 @@ Windows 11 için Türkçe arayüzlü masaüstü AI kodlama ajanı (Electron + Re
 - **Otomatik Güncelleme:** Ayarlar → Güncellemeler'den GitHub Releases'den yeni sürüm denetlenir, indirilir ve bir tıkla kurulur.
 
 ## Kurulum
-1. `release/CodePartner-Setup-<sürüm>.exe` dosyasını çalıştırın. Eski sürümün üzerine kurulduğunda ayarlar, şifreli anahtarlar, projeler ve sohbetler korunur.
+1. [Sürümler sayfasından](https://github.com/enozturk34/codepartner-releases/releases/latest) `CodePartner-Setup-<sürüm>.exe` dosyasını indirip çalıştırın. Eski sürümün üzerine kurulduğunda ayarlar, şifreli anahtarlar, projeler ve sohbetler korunur.
 2. Kurulum dosyası imzasızdır; Windows SmartScreen uyarısında **Ek bilgi → Yine de çalıştır**.
 3. Gezgin'de "CodePartner ile aç": Ayarlar → Genel.
 
@@ -78,3 +80,16 @@ Ayrıntı: [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md)
 
 ## Dokümanlar
 [PRD](docs/CODEPARTNER_PRD.md) · [Mimari](docs/ARCHITECTURE.md) · [Yol haritası](docs/DEVELOPMENT_ROADMAP.md) · [Güvenlik](docs/SECURITY_MODEL.md) · [Veritabanı](docs/DATABASE_SCHEMA.md) · [Sağlayıcılar](docs/PROVIDER_ARCHITECTURE.md) · [Araçlar](docs/TOOL_REGISTRY.md) · [Önerilen modeller](docs/RECOMMENDED_MODEL_INSTALLATIONS.md) · [Kod İmzalama](docs/CODE_SIGNING.md)
+
+## Katkı ve lisans
+Katkılara açıktır; başlamadan önce [CONTRIBUTING.md](CONTRIBUTING.md) dosyasını okuyun. Kod [MIT lisansı](LICENSE) ile dağıtılır: kullanabilir, değiştirebilir ve paylaşabilirsiniz.
+
+CodePartner bağımsız bir projedir; Anthropic veya diğer model sağlayıcılarıyla bağlantılı değildir. Kullandığınız model ve hizmetlerin kendi koşulları geçerlidir.
+
+## English
+CodePartner is a desktop AI coding agent for Windows 11 (Electron + React + TypeScript) with a Turkish and English interface. It works with local models (Ollama, LM Studio), Claude Code (your own subscription or an Anthropic API key) and cloud models (OpenRouter, OpenAI-compatible providers).
+
+- **Download:** [latest release](https://github.com/enozturk34/codepartner-releases/releases/latest). The installer is unsigned, so Windows SmartScreen may warn: **More info → Run anyway**.
+- **Build from source:** Windows 11 x64, Node.js ≥ 22.12, then `npm install` and `npm run dev`.
+- **Contribute:** see [CONTRIBUTING.md](CONTRIBUTING.md). Issues and pull requests in English are welcome.
+- **License:** [MIT](LICENSE). This is an independent project, not affiliated with Anthropic or any model provider.
